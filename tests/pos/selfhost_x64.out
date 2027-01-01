@@ -1,0 +1,280 @@
+== encodings ==
+[ok] ret
+[ok] leave
+[ok] nop
+[ok] syscall
+[ok] sysretq
+[ok] cqto
+[ok] cltd
+[ok] cltq
+[ok] cwtl
+[ok] int3
+[ok] int $0x80
+[ok] ud2
+[ok] pause
+[ok] cpuid
+[ok] movq $42, %rax
+[ok] movabsq $0x123456789abcdef0, %rax
+[ok] movq $-1, %rax
+[ok] movl $42, %eax
+[ok] movw $0x1234, %ax
+[ok] movb $7, %al
+[ok] movb $7, %dil
+[ok] movb $7, %r15b
+[ok] movq %rdi, %rax
+[ok] movq %r8, %r15
+[ok] movl %edi, %eax
+[ok] movw %ax, %bx
+[ok] movb %al, %bl
+[ok] movb %dil, %sil
+[ok] movb %r8b, %r15b
+[ok] movq 8(%rbp), %rax
+[ok] movq (%r12,%r13,8), %r9
+[ok] movq -256(%rbp), %rax
+[ok] movq (%rsp), %rax
+[ok] movq (%rbp), %rax
+[ok] movq 16(%rsp,%rax,4), %rcx
+[ok] movq (%r13), %rax
+[ok] movq 128(%r13), %rax
+[ok] movq -128(%r13), %rax
+[ok] movq %rax, 8(%rbp)
+[ok] movq %r8, (%r12,%r13,8)
+[ok] movl %eax, (%rdi)
+[ok] movb %dil, 1(%rsi)
+[ok] movq $42, 8(%rbp)
+[ok] movl $42, (%rdi)
+[ok] movq $-200, (%rdi)
+[ok] leaq 8(%rax), %rbx
+[ok] leal (%rax), %eax
+[ok] leaw (%rax), %ax
+[ok] movzbl (%rdi), %eax
+[ok] movzbq (%rdi), %rax
+[ok] movzwq (%rdi), %rax
+[ok] movsbl (%rdi), %eax
+[ok] movswq (%rdi), %rax
+[ok] movslq (%rdi), %rax
+[ok] movzbl %dil, %eax
+[ok] movsbq %sil, %r8
+[ok] movslq %edi, %rax
+[ok] pushq %rax
+[ok] pushq %r8
+[ok] pushq $42
+[ok] pushq $300
+[ok] pushq (%rdi)
+[ok] popq %rax
+[ok] popq %r15
+[ok] popq (%rdi)
+[ok] addq %rsi, %rax
+[ok] addq %r8, %r9
+[ok] addq %rax, (%rdi)
+[ok] addq (%rdi), %rax
+[ok] addq $1, %rax
+[ok] addq $128, %rax
+[ok] addq $-1, %rax
+[ok] addl $5, %eax
+[ok] addw $5, %ax
+[ok] addb $5, %al
+[ok] addb $5, %dil
+[ok] addb %sil, %dil
+[ok] subq %rsi, %rax
+[ok] orq %rsi, %rax
+[ok] andq %rsi, %rax
+[ok] xorq %rsi, %rax
+[ok] cmpq %rsi, %rax
+[ok] cmpq $0, %rax
+[ok] cmpb $0, (%rdi)
+[ok] cmpb $0, %dil
+[ok] xorl %eax, %eax
+[ok] xorl %r8d, %r8d
+[ok] testq %rax, %rax
+[ok] testl %eax, %eax
+[ok] testb %al, %al
+[ok] testb $1, %al
+[ok] testb $1, %dil
+[ok] testq $1000, (%rdi)
+[ok] testb %dil, %sil
+[ok] imulq %rbx, %rax
+[ok] imull %ebx, %eax
+[ok] imulq $3, %rax, %rcx
+[ok] imulq $300, (%rdi), %rcx
+[ok] imulq (%rdi), %rax
+[ok] imulq $5, %rax
+[ok] incq %rax
+[ok] incq (%rdi)
+[ok] incb %dil
+[ok] decq %rax
+[ok] decw %ax
+[ok] negq %rax
+[ok] negb %dil
+[ok] notq %rax
+[ok] notb %sil
+[ok] shlq $1, %rax
+[ok] shlq $2, %rax
+[ok] shlq %cl, %rax
+[ok] salq $3, (%rdi)
+[ok] shrq $1, %r8
+[ok] sarq $2, %rax
+[ok] shlb $1, %dil
+[ok] shrl %cl, %eax
+[ok] shlq %rax
+[ok] rolq $1, %rax
+[ok] rorq $3, %r8
+[ok] roll %cl, %eax
+[ok] rolw $1, %ax
+[ok] rorb $2, %dil
+[ok] idivq %rbx
+[ok] divq %rbx
+[ok] idivl %ecx
+[ok] divb %dil
+[ok] mulq %rbx
+[ok] mull %ecx
+[ok] sete %al
+[ok] setne %dil
+[ok] setl %r8b
+[ok] setle (%rdi)
+[ok] setg %al
+[ok] setge %al
+[ok] setb %al
+[ok] setbe %al
+[ok] seta %al
+[ok] setae %al
+[ok] setp %al
+[ok] setnp %al
+[ok] movss %xmm0, %xmm1
+[ok] movss (%rdi), %xmm0
+[ok] movss %xmm1, (%rdi)
+[ok] movsd %xmm2, %xmm15
+[ok] movsd (%rsp), %xmm8
+[ok] movsd %xmm0, 8(%rbp)
+[ok] addss %xmm1, %xmm0
+[ok] addsd %xmm1, %xmm0
+[ok] subss %xmm1, %xmm0
+[ok] subsd %xmm1, %xmm0
+[ok] mulss %xmm1, %xmm0
+[ok] mulsd %xmm1, %xmm0
+[ok] divss %xmm1, %xmm0
+[ok] divsd %xmm1, %xmm0
+[ok] ucomiss %xmm1, %xmm0
+[ok] ucomisd %xmm1, %xmm0
+[ok] cvtsi2sdq %rax, %xmm0
+[ok] cvtsi2ssq %rax, %xmm0
+[ok] cvtsi2sdl %eax, %xmm0
+[ok] cvtsi2ssl %eax, %xmm0
+[ok] cvtsi2sdq (%rdi), %xmm8
+[ok] cvttsd2siq %xmm0, %rax
+[ok] cvttss2siq %xmm0, %rax
+[ok] cvttsd2sil %xmm0, %eax
+[ok] cvttss2sil %xmm0, %eax
+[ok] cvttsd2siq (%rdi), %r8
+[ok] cvtss2sd %xmm1, %xmm0
+[ok] cvtsd2ss %xmm1, %xmm0
+[ok] xorps %xmm0, %xmm0
+[ok] xorpd %xmm1, %xmm2
+[ok] xorps %xmm8, %xmm15
+[ok] lock addq $1, (%rdi)
+[ok] lock xchgq %rax, (%rdi)
+[ok] xchgq %rax, %rbx
+[ok] lock xaddq %rax, (%rdi)
+[ok] xaddl %eax, (%rdi)
+[ok] lock xaddq %r8, (%r12)
+[ok] lock cmpxchgq %rax, (%rdi)
+[ok] cmpxchgl %eax, (%rdi)
+[ok] cmpxchgq %r9, (%r12)
+[ok] popcntq %rax, %rbx
+[ok] lzcntq %rax, %rbx
+[ok] tzcntl %eax, %ebx
+[ok] bsrq %rax, %rbx
+[ok] bswapq %r15
+[ok] bswapl %eax
+[ok] clflush (%rdi)
+[ok] rep movsb
+[ok] rep stosb
+[ok] movsb
+[ok] movsw
+[ok] stosb
+[ok] lodsb
+[ok] scasb
+[ok] cmpsb
+[ok] movq %cr0, %rax
+[ok] movq %rax, %cr0
+[ok] movq %rax, %cr8
+[ok] movq %dr0, %rax
+[ok] movq %rax, %dr7
+[ok] movw %ax, %ds
+[ok] movw %ds, %ax
+[ok] inb $0x60, %al
+[ok] outb %al, $0x60
+[ok] inb %dx, %al
+[ok] outb %al, %dx
+[ok] lgdt (%rdi)
+[ok] lidt (%rdi)
+[ok] invlpg (%rdi)
+[ok] sldt %ax
+[ok] lmsw %ax
+== labels and fixups ==
+[ok] local labels assemble
+[ok] local labels bytes
+[ok] local fixups resolved
+[ok] label offsets
+[ok] label sections
+[ok] has_label
+[ok] text_len accessor
+== directives ==
+[ok] directives assemble
+[ok] directives data bytes
+[ok] directive label offsets
+[ok] directive label section
+[ok] directive section len
+== object and relocations ==
+[ok] object assemble
+[ok] object fixup counts
+[ok] object text length
+[ok] object data length
+[ok] object bss length
+[ok] object local call displacement
+[ok] object label offsets
+[ok] object label sections
+[ok] object parse sub
+[ok] object save
+[ok] object file open
+[ok] object file size
+[ok] object file bytes roundtrip
+[ok] object deterministic
+[ok] object magic
+[ok] object relocatable x86-64
+[ok] object sections exist
+[ok] object section flags
+[ok] object section types
+[ok] object text size
+[ok] object data size
+[ok] object bss size/align
+[ok] object data literal bytes
+[ok] object local call bytes
+[ok] object data reloc placeholders zero
+[ok] object symbols present
+[ok] object _start binding/type/section
+[ok] object weakfn binding
+[ok] object hiddenfn visibility
+[ok] object msg object
+[ok] object buf object
+[ok] object extfn undefined
+[ok] object localfn local
+[ok] object rela.text header
+[ok] object rela.data header
+[ok] object rela.text entries
+[ok] object rela.data entries
+== errors ==
+[ok] error unsupported instruction
+[ok] error duplicate label
+[ok] error unknown register
+[ok] error missing operand
+[ok] error code16 rejected
+[ok] error unknown directive
+[ok] error bad base
+[ok] error bad scale
+[ok] reset after error
+[ok] Asm alias works
+[ok] new_x64 factory
+[ok] assemble_x64 helper
+[ok] assemble_x64 keeps error
+ALL OK

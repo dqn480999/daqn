@@ -306,7 +306,7 @@ fn main() -> i32 {
     check("reloc hidden_data global hidden", ed > 0 && get_u8(r, ed + 4) == 0x11 && get_u8(r, ed + 5) == 2 && get_u16(r, ed + 6) == 3);
 
     let rela_off: i64 = sh_offset(r, r_rela) as i64;
-    let mut expect_types: [u32; 5] = [1, 2, 4, 10, 14];
+    let mut expect_types: [u32; 5] = [1, 2, 4, 10, 12];
     let mut expect_off: [u64; 5] = [8, 12, 16, 20, 24];
     let mut expect_add: [i64; 5] = [0, -4, -4, 0, 2];
     let mut expect_sym: [u64; 5] = [4, 1, 6, 5, 4];

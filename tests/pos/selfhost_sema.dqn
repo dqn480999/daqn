@@ -1,0 +1,518 @@
+import "std/io.dqn";
+import "std/string.dqn";
+import "selfhost/parser.dqn";
+import "selfhost/sema.dqn";
+
+fn print_errors(r: SemaResult) -> void {
+    print("errors=");
+    print_i64(sema_error_count(r));
+    print("\n");
+    let mut i: i64 = 0;
+    while i < sema_error_count(r) {
+        let e: *SemaError = sema_error_at(r, i);
+        print("  ");
+        print_i64(e.line);
+        print(":");
+        print_i64(e.col);
+        print(" ");
+        println(e.message.cstr());
+        i += 1;
+    }
+}
+
+fn show_case(name: *u8, src: *u8) -> void {
+    print("== ");
+    println(name);
+    let r: SemaResult = analyze_source(src);
+    if r.ok {
+        println("OK");
+    } else {
+        print("FAIL ");
+        print_i64(r.line);
+        print(":");
+        print_i64(r.col);
+        print(" ");
+        println(r.message.cstr());
+        print_errors(r);
+    }
+}
+
+fn dump_type_info(ctx: *SemaCtx, name: *u8) -> void {
+    let t: *Type = sema_type_by_name(ctx, name);
+    if t == null {
+        print("type ");
+        print(name);
+        println(": <missing>");
+        return;
+    }
+    print("type ");
+    print(name);
+    print(" -> ");
+    print(t.name.cstr());
+    print(" kind=");
+    print_i64(t.kind as i64);
+    print(" size=");
+    print_i64(type_size(ctx, t));
+    print(" align=");
+    print_i64(type_align(ctx, t));
+    print("\n");
+    let si: *StructInfo = sema_type_struct_info(ctx, t);
+    if si != null {
+        if si.fields.size() > 0 && si.enum_def == null {
+            print("  fields");
+            let mut i: i64 = 0;
+            let mut flds: Vector<*FieldInfo> = si.fields;
+            while i < flds.size() {
+                let f: *FieldInfo = flds.get(i);
+                print(" ");
+                print(f.name.cstr());
+                print(":");
+                print(f.type.name.cstr());
+                print("@");
+                print_i64(f.offset);
+                i += 1;
+            }
+            print("\n");
+        }
+        if si.is_class {
+            print("  class vtable=");
+            print_bool(si.has_vtable);
+            print(" abstract=");
+            print_bool(si.is_abstract);
+            print(" ifaces=");
+            print_i64(si.ifaces.size());
+            print(" vmethods");
+            let mut j: i64 = 0;
+            let mut vn: Vector<String> = si.vtable_names;
+            while j < vn.size() {
+                print(" ");
+                print(vn.get(j).cstr());
+                j += 1;
+            }
+            print("\n");
+        }
+        if si.enum_def != null {
+            print("  variants");
+            let mut k: i64 = 0;
+            let mut vs: Vector<*VariantInfo> = si.variants;
+            while k < vs.size() {
+                let v: *VariantInfo = vs.get(k);
+                print(" ");
+                print(v.name.cstr());
+                print("(");
+                let mut q: i64 = 0;
+                let mut vf: Vector<*Type> = v.fields;
+                while q < vf.size() {
+                    if q > 0 { print(", "); }
+                    print(vf.get(q).name.cstr());
+                    print("@");
+                    print_i64(v.offsets.get(q));
+                    q += 1;
+                }
+                print(")");
+                k += 1;
+            }
+            print("\n");
+        }
+    }
+}
+
+fn dump_type_key(ctx: *SemaCtx, key: *u8) -> void {
+    let t: *Type = sema_type_by_key(ctx, key);
+    if t == null {
+        print("type key ");
+        print(key);
+        println(": <missing>");
+        return;
+    }
+    print("type key ");
+    print(key);
+    print(" -> ");
+    print(t.name.cstr());
+    print(" size=");
+    print_i64(type_size(ctx, t));
+    print(" align=");
+    print_i64(type_align(ctx, t));
+    println("");
+    let si: *StructInfo = sema_type_struct_info(ctx, t);
+    if si != null && si.fields.size() > 0 {
+        print("  fields");
+        let mut i: i64 = 0;
+        let mut flds: Vector<*FieldInfo> = si.fields;
+        while i < flds.size() {
+            let f: *FieldInfo = flds.get(i);
+            print(" ");
+            print(f.name.cstr());
+            print(":");
+            print(f.type.name.cstr());
+            print("@");
+            print_i64(f.offset);
+            i += 1;
+        }
+        print("\n");
+    }
+}
+
+fn dump_global(ctx: *SemaCtx, name: *u8) -> void {
+    let s: *Symbol = sema_symbol_by_name(ctx, name);
+    print("global ");
+    print(name);
+    if s != null && s.type != null {
+        print(" : ");
+        print(s.type.name.cstr());
+        print(" mut=");
+        print_bool(s.mutable);
+        print(" const=");
+        print_bool(s.is_const);
+        print("\n");
+    } else {
+        println(": <missing>");
+    }
+}
+
+fn dump_func_sig(fi: *FuncInfo) -> void {
+    print(fi.name.cstr());
+    print("(");
+    let mut i: i64 = 0;
+    let mut pts: Vector<*Type> = fi.param_types;
+    while i < pts.size() {
+        if i > 0 { print(", "); }
+        print(pts.get(i).name.cstr());
+        i += 1;
+    }
+    print(") -> ");
+    if fi.ret_type != null {
+        print(fi.ret_type.name.cstr());
+    } else {
+        print("?");
+    }
+}
+
+fn dump_func_info(ctx: *SemaCtx, name: *u8) -> void {
+    let fi: *FuncInfo = sema_func_info_by_name(ctx, name);
+    print("func ");
+    if fi == null {
+        print(name);
+        println(": <missing>");
+        return;
+    }
+    dump_func_sig(fi);
+    print(" defined=");
+    print_bool(fi.is_defined);
+    print(" symbol=");
+    print_i64(fi.sym_id);
+    print("\n");
+}
+
+fn dump_instances(ctx: *SemaCtx) -> void {
+    let mut i: i64 = 0;
+    let mut fis: Vector<*FuncInfo> = ctx.func_infos;
+    while i < fis.size() {
+        let fi: *FuncInfo = fis.get(i);
+        if fi.is_instantiation {
+            print("inst ");
+            dump_func_sig(fi);
+            print(" symbol=");
+            print_i64(fi.sym_id);
+            print(" checked=");
+            print_bool(fi.checked);
+            print("\n");
+        }
+        i += 1;
+    }
+}
+
+fn dump_enum_items(ctx: *SemaCtx, ename: *u8, names: *u8) -> void {
+    print("enum ");
+    print(ename);
+    print(" items");
+    let mut i: i64 = 0;
+    while names[i] != 0 {
+        let mut sb: StrBuf = StrBuf.new();
+        let mut j: i64 = 0;
+        while names[i] != 0 && !(names[i] == 32) {
+            sb.push(names[i]);
+            i += 1;
+            j += 1;
+        }
+        if names[i] == 32 { i += 1; }
+        if j > 0 {
+            let s: *Symbol = sema_enum_item_symbol(ctx, ename, sb.cstr());
+            print(" ");
+            print(sb.cstr());
+            if s != null {
+                print("=");
+                print_i64(s.value_i64);
+            } else {
+                print("=?");
+            }
+        }
+    }
+    print("\n");
+}
+
+fn dump_method_info(ctx: *SemaCtx, tname: *u8, mname: *u8) -> void {
+    let me: *MethodEntry = sema_method_entry(ctx, tname, mname);
+    print("method ");
+    print(tname);
+    print(".");
+    print(mname);
+    if me == null {
+        println(": <missing>");
+        return;
+    }
+    print(" instance=");
+    print_bool(me.is_instance);
+    print(" const=");
+    print_bool(me.is_const);
+    print(" virtual=");
+    print_bool(me.is_virtual);
+    print(" abstract=");
+    print_bool(me.is_abstract);
+    print(" sig=");
+    let f: *Func = me.func;
+    print(f.name.cstr());
+    print("(");
+    let mut i: i64 = 0;
+    while i < f.params.size() {
+        if i > 0 { print(", "); }
+        print(f.params.get(i).name.cstr());
+        i += 1;
+    }
+    println(")");
+}
+
+fn find_func_item(prog: *Program, name: *u8) -> *Func {
+    let mut items: Vector<*Item> = prog.items;
+    let mut i: i64 = 0;
+    while i < items.size() {
+        let it: *Item = items.get(i);
+        if it.kind == ItemKind.Func && it.func != null && it.func.name.eq_cstr(name) && !it.func.is_method {
+            return it.func;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn dump_locals(name: *u8, src: *u8) -> void {
+    print("== ");
+    println(name);
+    let pr: ParseResult = parse(src);
+    if !pr.ok {
+        println("parse failed");
+        return;
+    }
+    let r: SemaResult = analyze(pr.prog);
+    if !r.ok {
+        println("analyze failed");
+        return;
+    }
+    let f: *Func = find_func_item(pr.prog, "run");
+    if f == null {
+        println("no run function");
+        return;
+    }
+    let fi: *FuncInfo = sema_func_info_for(r.ctx, f);
+    if fi == null {
+        println("no func info");
+        return;
+    }
+    let mut stmts: Vector<*Stmt> = f.body.stmts;
+    let mut i: i64 = 0;
+    while i < stmts.size() {
+        let s: *Stmt = stmts.get(i);
+        if s.kind == StmtKind.Let || s.kind == StmtKind.Const {
+            let sym: *Symbol = sema_symbol_of_stmt(r.ctx, fi, s);
+            print("local ");
+            print(s.name.cstr());
+            print(" : ");
+            if sym != null && sym.type != null {
+                print(sym.type.name.cstr());
+            } else {
+                print("?");
+            }
+            if s.kind == StmtKind.Let && s.expr != null && s.expr.kind == ExprKind.Lambda {
+                let lam_type: *Type = sema_type_of_expr(r.ctx, fi, s.expr);
+                let lam_sym: *Symbol = sema_sym_of_expr(r.ctx, fi, s.expr);
+                print(" lambda=");
+                if lam_type != null { print(lam_type.name.cstr()); } else { print("?"); }
+                print(" captures=");
+                if lam_sym != null {
+                    let lfi: *FuncInfo = sema_func_info_for(r.ctx, lam_sym.func);
+                    if lfi != null { print_i64(lfi.captures.size()); } else { print("?"); }
+                } else {
+                    print("?");
+                }
+            }
+            if s.kind == StmtKind.Let && s.expr != null && s.expr.kind == ExprKind.Call {
+                let ci: *CallInfo = sema_call_of_expr(r.ctx, fi, s.expr);
+                let ct: *Type = sema_type_of_expr(r.ctx, fi, s.expr);
+                print(" call->");
+                if ct != null { print(ct.name.cstr()); } else { print("?"); }
+                if ci != null {
+                    print(" args=");
+                    print_i64(ci.arg_order.size());
+                    print(" callee=");
+                    print_i64(ci.callee_sym);
+                    print(" funcinfo=");
+                    print_i64(ci.func_info_id);
+                }
+            }
+            print("\n");
+        }
+        i += 1;
+    }
+}
+
+fn main() -> i32 {
+    show_case("types_layout",
+        "type Point = struct { x: i64, y: i64 };\n"
+        "type Tiny = packed struct { a: u8, b: u32 };\n"
+        "type Pair<A, B> = struct { first: A, second: B };\n"
+        "type IntPair = Pair<i64, u8>;\n"
+        "type Callback = fn(i64, *u8) -> bool;\n"
+        "type Thunk = closure() -> void;\n"
+        "type Bytes = []u8;\n"
+        "let p: Point = Point { x: 1, y: 2 };\n"
+        "let ip: IntPair = Pair<i64, u8> { first: 1, second: 2 };\n"
+        "fn use(cb: Callback, t: Thunk, b: Bytes) -> i64 { return cb(1, \"x\") as i64 + b.len; }\n");
+    let r1: SemaResult = analyze_source(
+        "type Point = struct { x: i64, y: i64 };\n"
+        "type Tiny = packed struct { a: u8, b: u32 };\n"
+        "type Pair<A, B> = struct { first: A, second: B };\n"
+        "type IntPair = Pair<i64, u8>;\n"
+        "type Callback = fn(i64, *u8) -> bool;\n"
+        "type Thunk = closure() -> void;\n"
+        "type Bytes = []u8;\n"
+        "let p: Point = Point { x: 1, y: 2 };\n"
+        "let ip: IntPair = Pair<i64, u8> { first: 1, second: 2 };\n"
+        "fn use(cb: Callback, t: Thunk, b: Bytes) -> i64 { return cb(1, \"x\") as i64 + b.len; }\n");
+    dump_type_info(r1.ctx, "Point");
+    dump_type_info(r1.ctx, "Tiny");
+    dump_type_info(r1.ctx, "IntPair");
+    dump_type_info(r1.ctx, "Callback");
+    dump_type_info(r1.ctx, "Thunk");
+    dump_type_info(r1.ctx, "Bytes");
+    dump_global(r1.ctx, "p");
+    dump_global(r1.ctx, "ip");
+    dump_func_info(r1.ctx, "use");
+    show_case("classes_interfaces",
+        "interface Shape { fn area(self) const -> i64; }\n"
+        "class Base { x: i64, virtual fn area(self) const -> i64 { return self.x; } fn get(self) const -> i64 { return self.x; } }\n"
+        "class Rect : Base, Shape { w: i64, h: i64 = 1, override fn area(self) const -> i64 { return self.w * self.h; } fn bump(self) -> void { self.w += 1; } }\n"
+        "fn total(s: Shape) -> i64 { return s.area(); }\n"
+        "fn main() -> i32 { let mut r: Rect = Rect { x: 0, w: 3, h: 4 }; let p: *Base = &r; let s: Shape = &r; return total(s) as i32; }\n");
+    let r2: SemaResult = analyze_source(
+        "interface Shape { fn area(self) const -> i64; }\n"
+        "class Base { x: i64, virtual fn area(self) const -> i64 { return self.x; } fn get(self) const -> i64 { return self.x; } }\n"
+        "class Rect : Base, Shape { w: i64, h: i64 = 1, override fn area(self) const -> i64 { return self.w * self.h; } fn bump(self) -> void { self.w += 1; } }\n"
+        "fn total(s: Shape) -> i64 { return s.area(); }\n"
+        "fn main() -> i32 { let mut r: Rect = Rect { x: 0, w: 3, h: 4 }; let p: *Base = &r; let s: Shape = &r; return total(s) as i32; }\n");
+    dump_type_info(r2.ctx, "Shape");
+    dump_type_info(r2.ctx, "Base");
+    dump_type_info(r2.ctx, "Rect");
+    dump_method_info(r2.ctx, "Rect", "area");
+    dump_method_info(r2.ctx, "Shape", "area");
+    show_case("generics",
+        "class Box<T> { value: T, fn new(v: T) -> Box<T> { return Box<T> { value: v }; } fn get(self) const -> T { return self.value; } fn map<U>(self, f: fn(T) -> U) const -> Box<U> { return Box<U>.new(f(self.value)); } }\n"
+        "fn max<T>(a: T, b: T) -> T { if a > b { return a; } return b; }\n"
+        "fn main() -> i32 { let mut b: Box<i64> = Box<i64>.new(6); let c: Box<f64> = b.map(fn(x: i64) -> f64 { return x as f64 / 4.0; }); let m: i64 = max(3, 7); let n: u8 = max<u8>(200, 100); return c.get() as i32; }\n");
+    let r3: SemaResult = analyze_source(
+        "class Box<T> { value: T, fn new(v: T) -> Box<T> { return Box<T> { value: v }; } fn get(self) const -> T { return self.value; } fn map<U>(self, f: fn(T) -> U) const -> Box<U> { return Box<U>.new(f(self.value)); } }\n"
+        "fn max<T>(a: T, b: T) -> T { if a > b { return a; } return b; }\n"
+        "fn main() -> i32 { let mut b: Box<i64> = Box<i64>.new(6); let c: Box<f64> = b.map(fn(x: i64) -> f64 { return x as f64 / 4.0; }); let m: i64 = max(3, 7); let n: u8 = max<u8>(200, 100); return c.get() as i32; }\n");
+    dump_instances(r3.ctx);
+    dump_type_key(r3.ctx, "Box$i64");
+    show_case("enums_match",
+        "enum Color { Red, Green = 5, Blue }\n"
+        "enum Mask: u32 { None = 0, Read = 1, Write = 2, Exec = 4, All = Read | Write | Exec }\n"
+        "enum Expr { Int(i64), Pair(i64, i64), Unit }\n"
+        "enum Either<A, B> { Left(A), Right(B) }\n"
+        "const M: u32 = Mask.All;\n"
+        "fn f(e: Expr) -> i64 { match e { Expr.Int(x) => { return x; } Expr.Pair(a, b) => { return a + b; } Expr.Unit => { return 0; } } }\n"
+        "fn g(x: Either<i64, u8>) -> i64 { match x { Either<i64, u8>.Left(a) => { return a; } Either<i64, u8>.Right(b) => { return b as i64; } } }\n");
+    let r4: SemaResult = analyze_source(
+        "enum Color { Red, Green = 5, Blue }\n"
+        "enum Mask: u32 { None = 0, Read = 1, Write = 2, Exec = 4, All = Read | Write | Exec }\n"
+        "enum Expr { Int(i64), Pair(i64, i64), Unit }\n"
+        "enum Either<A, B> { Left(A), Right(B) }\n"
+        "const M: u32 = Mask.All;\n"
+        "fn f(e: Expr) -> i64 { match e { Expr.Int(x) => { return x; } Expr.Pair(a, b) => { return a + b; } Expr.Unit => { return 0; } } }\n"
+        "fn g(x: Either<i64, u8>) -> i64 { match x { Either<i64, u8>.Left(a) => { return a; } Either<i64, u8>.Right(b) => { return b as i64; } } }\n");
+    dump_enum_items(r4.ctx, "Color", "Red Green Blue");
+    dump_enum_items(r4.ctx, "Mask", "None Read Write Exec All");
+    dump_type_info(r4.ctx, "Color");
+    dump_type_info(r4.ctx, "Expr");
+    dump_type_info(r4.ctx, "Mask");
+    dump_global(r4.ctx, "M");
+    dump_locals("annotations_locals",
+        "type Point = struct { x: i64, y: i64 };\n"
+        "fn id<T>(x: T) -> T { return x; }\n"
+        "fn run(a: i64) -> i64 {\n"
+        "    let p: Point = Point { x: 1, y: 2 };\n"
+        "    let arr: [i64; 3] = [1, 2, 3];\n"
+        "    let sl: []i64 = arr[0..2];\n"
+        "    let cb: closure(i64) -> i64 = fn(x: i64) -> i64 { return x + a; };\n"
+        "    let plain: fn(i64) -> i64 = fn(x: i64) -> i64 { return x * 2; };\n"
+        "    let v: i64 = id<i64>(cb(3));\n"
+        "    return v + p.x + sl.len;\n"
+        "}\n");
+    show_case("statics",
+        "type Point = struct { x: i64, y: i64 };\n"
+        "type Tiny = packed struct { a: u8, b: u32 };\n"
+        "static_assert(sizeof(Point) == 16, \"point\");\n"
+        "static_assert(offset_of(Point, y) == 8, \"off\");\n"
+        "static_assert(sizeof(Tiny) == 5, \"tiny\");\n"
+        "static_assert(sizeof([]i64) == 16, \"slice\");\n"
+        "static_assert(sizeof(closure() -> void) == 16, \"closure\");\n"
+        "fn f() -> i64 { const K: i64 = 3; let a: [u8; K] = [0; K]; return a[0] as i64; }\n");
+    show_case("err_duplicates",
+        "type A = i64;\n"
+        "type A = u8;\n"
+        "fn f() -> void { }\n"
+        "fn f() -> void { }\n"
+        "let x: i64 = 1;\n"
+        "let x: i64 = 2;\n");
+    show_case("err_types_literals",
+        "fn f(a: i32, b: i64) -> i64 { let x: u8 = 300; let y: i8 = -129; let z = a + b; return missing; }\n");
+    show_case("err_assign_mut",
+        "type P = struct { x: i64 };\n"
+        "fn f() -> i64 { let x: i64 = 1; x = 2; let p: P = P { x: 1 }; p.x = 3; return x; }\n");
+    show_case("err_returns_control",
+        "fn f(n: i64) -> i64 { if n > 0 { return 1; } }\n"
+        "fn g() -> void { break; continue; }\n"
+        "naked fn h() -> void { let x: i64 = 1; }\n");
+    show_case("err_structs_literals",
+        "type P = struct { x: i64, y: i64 = 1 };\n"
+        "fn f() -> void { let a: P = P { x: 1, x: 2 }; let b: P = P { x: 1, z: 3 }; let c: P = P { y: 2 }; let d: [i64; 2] = [1, 2, 3]; }\n");
+    show_case("err_interface",
+        "interface I { fn f(self, x: i64) const -> i64; }\n"
+        "class Bad : I { fn f(self, x: u8) -> i64 { return x as i64; } }\n"
+        "class Missing : I { }\n");
+    show_case("err_vtable",
+        "class Base { virtual fn f(self, x: i64) -> i64 { return x; } }\n"
+        "class Bad : Base { override fn f(self, x: u8) -> i64 { return x as i64; } }\n"
+        "class NoVirt { fn g(self) -> i64 { return 1; } }\n"
+        "class V : NoVirt { virtual fn h(self) -> i64 { return 2; } }\n");
+    show_case("err_match_tagged",
+        "enum E { A(i64, i64), B, C(i64) }\n"
+        "fn f(e: E) -> i64 { match e { E.A(x) => { return x; } E.A(a, b) => { return a; } E.B => { return 0; } } }\n");
+    show_case("err_match_ranges",
+        "fn f(x: i64, b: bool) -> i64 { match x { 5..1 => { return 1; } 3, q => { return 2; } else => { return 3; } } match b { 1 => { return 1; } else => { return 0; } } }\n");
+    show_case("err_generics",
+        "type Box<T> = struct { value: T = 0 };\n"
+        "fn id<T>(x: T) -> T { return x; }\n"
+        "fn f() -> i64 { let a: Box<i64, u8> = Box<i64, u8> { value: 1 }; let b: Box = Box { value: 1 }; let c: i64 = id(\"s\"); let d: Box<i64> = Box<i64> {}; return 0; }\n");
+    show_case("err_generic_infer",
+        "type P = struct { a: i64, b: i64 };\n"
+        "type Box<T> = struct { value: T = 0 as T };\n"
+        "fn f() -> i64 { let b: Box<P> = Box<P> {}; let a: [i64; 0] = [0; 0]; let c: [i64; 2] = [1, 2, 3]; return 0; }\n");
+    show_case("err_static_cast",
+        "type P = struct { x: i64 };\n"
+        "static_assert(sizeof(P) == 16, \"too small\");\n"
+        "fn f(x: u32, p: P) -> u64 { let a: u8 = x as u8; let b: *void = x as *void; let c: P = p as P; return sizeof(void) + offset_of(i64, x); }\n");
+    show_case("err_closures",
+        "fn outer(a: i64) -> closure(i64) -> i64 { let f: closure(i64) -> i64 = fn(x: i64) -> i64 { return x + a; }; return f; }\n");
+    return 0;
+}

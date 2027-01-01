@@ -1,0 +1,3111 @@
+import "std/str.dqn";
+import "std/string.dqn";
+import "std/vec.dqn";
+import "selfhost/elf.dqn";
+
+const X64_SEC_TEXT: i64 = 0;
+const X64_SEC_RODATA: i64 = 1;
+const X64_SEC_DATA: i64 = 2;
+const X64_SEC_BSS: i64 = 3;
+
+const X64_FIX_PC32: i64 = 1;
+const X64_FIX_PLT32: i64 = 2;
+const X64_FIX_ABS64: i64 = 3;
+const X64_FIX_ABS32: i64 = 4;
+const X64_FIX_ABS16: i64 = 5;
+const X64_FIX_GOTPCREL: i64 = 6;
+const X64_R_X86_64_16: u32 = 12;
+
+const X64_OP_NONE: i64 = 0;
+const X64_OP_REG: i64 = 1;
+const X64_OP_IMM: i64 = 2;
+const X64_OP_MEM: i64 = 3;
+const X64_OP_LABEL: i64 = 4;
+const X64_OP_SPECIAL: i64 = 5;
+
+type X64Label = struct {
+    name: String,
+    defined: bool,
+    sec: i64,
+    offset: i64,
+    size: i64,
+    global: bool,
+    weak: bool,
+    hidden: bool,
+    symtype: i64,
+};
+
+type X64Fixup = struct {
+    sec: i64,
+    offset: i64,
+    kind: i64,
+    sym: String,
+    addend: i64,
+    resolved: bool,
+};
+
+type X64Operand = struct {
+    kind: i64,
+    reg: i64,
+    regsize: i64,
+    special: i64,
+    specode: i64,
+    imm: i64,
+    symbolic: bool,
+    sym: String,
+    sym_addend: i64,
+    base: i64,
+    base_size: i64,
+    index: i64,
+    index_size: i64,
+    scale: i64,
+    disp: i64,
+    rip: bool,
+    got: bool,
+    plt: bool,
+};
+
+type X64Num = struct {
+    ok: bool,
+    val: i64,
+};
+
+type X64SymRef = struct {
+    ok: bool,
+    sym: String,
+    addend: i64,
+    plt: bool,
+    got: bool,
+};
+
+type X64Reg = struct {
+    ok: bool,
+    code: i64,
+    size: i64,
+    special: i64,
+    specode: i64,
+};
+
+type X64AluInfo = struct {
+    ok: bool,
+    ext: i64,
+    size: i64,
+};
+
+fn x64_is_space(c: u8) -> bool {
+    return c == 32 || c == 9 || c == 13 || c == 10;
+}
+
+fn x64_is_digit(c: u8) -> bool {
+    return c >= 48 && c <= 57;
+}
+
+fn x64_is_alpha(c: u8) -> bool {
+    return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+fn x64_is_label_char(c: u8) -> bool {
+    return x64_is_alpha(c) || x64_is_digit(c) || c == 46 || c == 36;
+}
+
+fn x64_hex_val(c: u8) -> i64 {
+    if c >= 48 && c <= 57 {
+        return (c - 48) as i64;
+    }
+    if c >= 97 && c <= 102 {
+        return ((c - 97) as i64) + 10;
+    }
+    if c >= 65 && c <= 70 {
+        return ((c - 65) as i64) + 10;
+    }
+    return -1;
+}
+
+fn x64_ltrim(s: []u8, lo0: i64, hi: i64) -> i64 {
+    let mut lo: i64 = lo0;
+    while lo < hi && x64_is_space(s[lo]) {
+        lo += 1;
+    }
+    return lo;
+}
+
+fn x64_rtrim(s: []u8, lo: i64, hi0: i64) -> i64 {
+    let mut hi: i64 = hi0;
+    while hi > lo && x64_is_space(s[hi - 1]) {
+        hi -= 1;
+    }
+    return hi;
+}
+
+fn x64_slice_string(s: []u8, lo: i64, hi: i64) -> String {
+    let mut r: String = String.new();
+    let mut i: i64 = lo;
+    while i < hi {
+        r.push_byte(s[i]);
+        i += 1;
+    }
+    return r;
+}
+
+fn x64_sub_eq(s: []u8, lo: i64, hi: i64, lit: *u8) -> bool {
+    let mut i: i64 = lo;
+    let mut j: i64 = 0;
+    while lit[j] != 0 {
+        if i >= hi {
+            return false;
+        }
+        if s[i] != lit[j] {
+            return false;
+        }
+        i += 1;
+        j += 1;
+    }
+    return i == hi;
+}
+
+fn x64_parse_num(s: []u8, lo0: i64, hi0: i64) -> X64Num {
+    let mut lo: i64 = x64_ltrim(s, lo0, hi0);
+    let hi: i64 = x64_rtrim(s, lo, hi0);
+    if lo >= hi {
+        return X64Num { ok: false, val: 0 };
+    }
+    let mut neg: bool = false;
+    if s[lo] == 45 {
+        neg = true;
+        lo += 1;
+    } else if s[lo] == 43 {
+        lo += 1;
+    }
+    if lo >= hi {
+        return X64Num { ok: false, val: 0 };
+    }
+    let mut base: i64 = 10;
+    if hi - lo >= 2 && s[lo] == 48 && (s[lo + 1] == 120 || s[lo + 1] == 88) {
+        base = 16;
+        lo += 2;
+    } else if hi - lo >= 2 && s[lo] == 48 && (s[lo + 1] == 98 || s[lo + 1] == 66) {
+        base = 2;
+        lo += 2;
+    } else if s[lo] == 48 && hi - lo > 1 {
+        let mut all_oct: bool = true;
+        let mut k: i64 = lo + 1;
+        while k < hi {
+            if s[k] < 48 || s[k] > 55 {
+                all_oct = false;
+            }
+            k += 1;
+        }
+        if all_oct {
+            base = 8;
+            lo += 1;
+        }
+    }
+    if lo >= hi {
+        return X64Num { ok: false, val: 0 };
+    }
+    let mut acc: u64 = 0;
+    let mut i: i64 = lo;
+    while i < hi {
+        let mut d: i64 = -1;
+        if base == 16 {
+            d = x64_hex_val(s[i]);
+        } else if x64_is_digit(s[i]) {
+            d = (s[i] - 48) as i64;
+        }
+        if d < 0 || d >= base {
+            return X64Num { ok: false, val: 0 };
+        }
+        acc = acc * (base as u64) + (d as u64);
+        i += 1;
+    }
+    let mut val: i64 = acc as i64;
+    if neg {
+        val = 0 - val;
+    }
+    return X64Num { ok: true, val: val };
+}
+
+fn x64_parse_sym_ref(s: []u8, lo0: i64, hi0: i64, allow_suffix: bool) -> X64SymRef {
+    let lo: i64 = x64_ltrim(s, lo0, hi0);
+    let hi: i64 = x64_rtrim(s, lo, hi0);
+    if lo >= hi {
+        return X64SymRef { ok: false, sym: String.new(), addend: 0, plt: false, got: false };
+    }
+    let mut cut: i64 = -1;
+    let mut i: i64 = lo + 1;
+    while i < hi {
+        if s[i] == 43 || s[i] == 45 {
+            cut = i;
+            break;
+        }
+        i += 1;
+    }
+    let mut sym_hi: i64 = hi;
+    let mut addend: i64 = 0;
+    if cut >= 0 {
+        let nr: X64Num = x64_parse_num(s, cut, hi);
+        if !nr.ok {
+            return X64SymRef { ok: false, sym: String.new(), addend: 0, plt: false, got: false };
+        }
+        addend = nr.val;
+        sym_hi = cut;
+    }
+    let mut plt: bool = false;
+    let mut got: bool = false;
+    if allow_suffix {
+        let n: i64 = sym_hi - lo;
+        if n > 4 && x64_sub_eq(s, sym_hi - 4, sym_hi, "@PLT") {
+            plt = true;
+            sym_hi -= 4;
+        } else if n > 9 && x64_sub_eq(s, sym_hi - 9, sym_hi, "@GOTPCREL") {
+            got = true;
+            sym_hi -= 9;
+        }
+    }
+    if sym_hi <= lo {
+        return X64SymRef { ok: false, sym: String.new(), addend: 0, plt: false, got: false };
+    }
+    if !(x64_is_alpha(s[lo]) || s[lo] == 46 || s[lo] == 95 || s[lo] == 36) {
+        return X64SymRef { ok: false, sym: String.new(), addend: 0, plt: false, got: false };
+    }
+    return X64SymRef { ok: true, sym: x64_slice_string(s, lo, sym_hi), addend: addend, plt: plt, got: got };
+}
+
+fn x64_reg_digits(s: []u8, lo: i64, hi: i64) -> X64Num {
+    if lo >= hi {
+        return X64Num { ok: false, val: 0 };
+    }
+    let mut acc: i64 = 0;
+    let mut i: i64 = lo;
+    while i < hi {
+        if !x64_is_digit(s[i]) {
+            return X64Num { ok: false, val: 0 };
+        }
+        acc = acc * 10 + ((s[i] - 48) as i64);
+        i += 1;
+    }
+    return X64Num { ok: true, val: acc };
+}
+
+fn x64_parse_reg(s: []u8, lo: i64, hi: i64) -> X64Reg {
+    let t: String = x64_slice_string(s, lo, hi);
+    if t.eq_cstr("rax") { return X64Reg { ok: true, code: 0, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("rcx") { return X64Reg { ok: true, code: 1, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("rdx") { return X64Reg { ok: true, code: 2, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("rbx") { return X64Reg { ok: true, code: 3, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("rsp") { return X64Reg { ok: true, code: 4, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("rbp") { return X64Reg { ok: true, code: 5, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("rsi") { return X64Reg { ok: true, code: 6, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("rdi") { return X64Reg { ok: true, code: 7, size: 64, special: 0, specode: 0 }; }
+    if t.eq_cstr("eax") { return X64Reg { ok: true, code: 0, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("ecx") { return X64Reg { ok: true, code: 1, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("edx") { return X64Reg { ok: true, code: 2, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("ebx") { return X64Reg { ok: true, code: 3, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("esp") { return X64Reg { ok: true, code: 4, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("ebp") { return X64Reg { ok: true, code: 5, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("esi") { return X64Reg { ok: true, code: 6, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("edi") { return X64Reg { ok: true, code: 7, size: 32, special: 0, specode: 0 }; }
+    if t.eq_cstr("ax") { return X64Reg { ok: true, code: 0, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("cx") { return X64Reg { ok: true, code: 1, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("dx") { return X64Reg { ok: true, code: 2, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("bx") { return X64Reg { ok: true, code: 3, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("sp") { return X64Reg { ok: true, code: 4, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("bp") { return X64Reg { ok: true, code: 5, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("si") { return X64Reg { ok: true, code: 6, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("di") { return X64Reg { ok: true, code: 7, size: 16, special: 0, specode: 0 }; }
+    if t.eq_cstr("al") { return X64Reg { ok: true, code: 0, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("cl") { return X64Reg { ok: true, code: 1, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("dl") { return X64Reg { ok: true, code: 2, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("bl") { return X64Reg { ok: true, code: 3, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("spl") { return X64Reg { ok: true, code: 4, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("bpl") { return X64Reg { ok: true, code: 5, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("sil") { return X64Reg { ok: true, code: 6, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("dil") { return X64Reg { ok: true, code: 7, size: 8, special: 0, specode: 0 }; }
+    if t.eq_cstr("es") { return X64Reg { ok: true, code: 0, size: 16, special: 3, specode: 0 }; }
+    if t.eq_cstr("cs") { return X64Reg { ok: true, code: 1, size: 16, special: 3, specode: 1 }; }
+    if t.eq_cstr("ss") { return X64Reg { ok: true, code: 2, size: 16, special: 3, specode: 2 }; }
+    if t.eq_cstr("ds") { return X64Reg { ok: true, code: 3, size: 16, special: 3, specode: 3 }; }
+    if t.eq_cstr("fs") { return X64Reg { ok: true, code: 4, size: 16, special: 3, specode: 4 }; }
+    if t.eq_cstr("gs") { return X64Reg { ok: true, code: 5, size: 16, special: 3, specode: 5 }; }
+    let b: []u8 = t.slice(0, t.len());
+    if b.len >= 3 && b[0] == 120 && b[1] == 109 && b[2] == 109 {
+        let nr: X64Num = x64_reg_digits(b, 3, b.len);
+        if nr.ok && nr.val >= 0 && nr.val <= 15 {
+            return X64Reg { ok: true, code: nr.val, size: 128, special: 0, specode: 0 };
+        }
+    }
+    if b.len >= 3 && b[0] == 99 && b[1] == 114 {
+        let nr: X64Num = x64_reg_digits(b, 2, b.len);
+        if nr.ok && nr.val >= 0 && nr.val <= 8 {
+            return X64Reg { ok: true, code: nr.val, size: 64, special: 1, specode: nr.val };
+        }
+    }
+    if b.len >= 3 && b[0] == 100 && b[1] == 114 {
+        let nr: X64Num = x64_reg_digits(b, 2, b.len);
+        if nr.ok && nr.val >= 0 && nr.val <= 7 {
+            return X64Reg { ok: true, code: nr.val, size: 64, special: 2, specode: nr.val };
+        }
+    }
+    if b.len >= 2 && b[0] == 114 {
+        let suf: u8 = b[b.len - 1];
+        let mut size: i64 = 0;
+        let mut end: i64 = b.len;
+        if suf == 100 {
+            size = 32;
+            end = b.len - 1;
+        } else if suf == 119 {
+            size = 16;
+            end = b.len - 1;
+        } else if suf == 98 {
+            size = 8;
+            end = b.len - 1;
+        } else {
+            size = 64;
+        }
+        let nr: X64Num = x64_reg_digits(b, 1, end);
+        if nr.ok && nr.val >= 8 && nr.val <= 15 {
+            return X64Reg { ok: true, code: nr.val, size: size, special: 0, specode: 0 };
+        }
+    }
+    return X64Reg { ok: false, code: 0, size: 0, special: 0, specode: 0 };
+}
+
+fn x64_default_op() -> X64Operand {
+    return X64Operand {
+        kind: X64_OP_NONE,
+        reg: -1,
+        regsize: 0,
+        special: 0,
+        specode: 0,
+        imm: 0,
+        symbolic: false,
+        sym: String.new(),
+        sym_addend: 0,
+        base: -1,
+        base_size: 0,
+        index: -1,
+        index_size: 0,
+        scale: 1,
+        disp: 0,
+        rip: false,
+        got: false,
+        plt: false,
+    };
+}
+
+fn x64_alu_ext_name(s: *String) -> i64 {
+    if s.eq_cstr("add") { return 0; }
+    if s.eq_cstr("or") { return 1; }
+    if s.eq_cstr("adc") { return 2; }
+    if s.eq_cstr("sbb") { return 3; }
+    if s.eq_cstr("and") { return 4; }
+    if s.eq_cstr("sub") { return 5; }
+    if s.eq_cstr("xor") { return 6; }
+    if s.eq_cstr("cmp") { return 7; }
+    return -1;
+}
+
+fn x64_suffix_char(sz: u8) -> i64 {
+    if sz == 98 { return 8; }
+    if sz == 119 { return 16; }
+    if sz == 108 { return 32; }
+    if sz == 113 { return 64; }
+    return 0;
+}
+
+fn x64_alu_lookup(mn: String) -> X64AluInfo {
+    let mb: []u8 = mn.slice(0, mn.len());
+    if mb.len > 1 {
+        let sz: i64 = x64_suffix_char(mb[mb.len - 1]);
+        if sz > 0 {
+            let pref: String = x64_slice_string(mb, 0, mb.len - 1);
+            let e: i64 = x64_alu_ext_name(&pref);
+            if e >= 0 {
+                return X64AluInfo { ok: true, ext: e, size: sz };
+            }
+        }
+    }
+    let e2: i64 = x64_alu_ext_name(&mn);
+    if e2 >= 0 {
+        return X64AluInfo { ok: true, ext: e2, size: 0 };
+    }
+    return X64AluInfo { ok: false, ext: -1, size: 0 };
+}
+
+fn x64_mnemonic_suffix(mn: String) -> i64 {
+    let mb: []u8 = mn.slice(0, mn.len());
+    if mb.len < 2 {
+        return 0;
+    }
+    return x64_suffix_char(mb[mb.len - 1]);
+}
+
+fn x64_jcc_code(mn: String) -> i64 {
+    if mn.eq_cstr("je") || mn.eq_cstr("jz") { return 0x84; }
+    if mn.eq_cstr("jne") || mn.eq_cstr("jnz") { return 0x85; }
+    if mn.eq_cstr("jb") || mn.eq_cstr("jc") || mn.eq_cstr("jnae") { return 0x82; }
+    if mn.eq_cstr("jae") || mn.eq_cstr("jnc") || mn.eq_cstr("jnb") { return 0x83; }
+    if mn.eq_cstr("jbe") || mn.eq_cstr("jna") { return 0x86; }
+    if mn.eq_cstr("ja") || mn.eq_cstr("jnbe") { return 0x87; }
+    if mn.eq_cstr("js") { return 0x88; }
+    if mn.eq_cstr("jns") { return 0x89; }
+    if mn.eq_cstr("jo") { return 0x80; }
+    if mn.eq_cstr("jno") { return 0x81; }
+    if mn.eq_cstr("jp") || mn.eq_cstr("jpe") { return 0x8A; }
+    if mn.eq_cstr("jnp") || mn.eq_cstr("jpo") { return 0x8B; }
+    if mn.eq_cstr("jl") || mn.eq_cstr("jnge") { return 0x8C; }
+    if mn.eq_cstr("jge") || mn.eq_cstr("jnl") { return 0x8D; }
+    if mn.eq_cstr("jle") || mn.eq_cstr("jng") { return 0x8E; }
+    if mn.eq_cstr("jg") || mn.eq_cstr("jnle") { return 0x8F; }
+    return -1;
+}
+
+fn x64_setcc_code(mn: String) -> i64 {
+    if mn.eq_cstr("sete") || mn.eq_cstr("setz") { return 0x94; }
+    if mn.eq_cstr("setne") || mn.eq_cstr("setnz") { return 0x95; }
+    if mn.eq_cstr("setb") || mn.eq_cstr("setc") || mn.eq_cstr("setnae") { return 0x92; }
+    if mn.eq_cstr("setae") || mn.eq_cstr("setnc") || mn.eq_cstr("setnb") { return 0x93; }
+    if mn.eq_cstr("setbe") || mn.eq_cstr("setna") { return 0x96; }
+    if mn.eq_cstr("seta") || mn.eq_cstr("setnbe") { return 0x97; }
+    if mn.eq_cstr("setp") || mn.eq_cstr("setpe") { return 0x9A; }
+    if mn.eq_cstr("setnp") || mn.eq_cstr("setpo") { return 0x9B; }
+    if mn.eq_cstr("setl") || mn.eq_cstr("setnge") { return 0x9C; }
+    if mn.eq_cstr("setge") || mn.eq_cstr("setnl") { return 0x9D; }
+    if mn.eq_cstr("setle") || mn.eq_cstr("setng") { return 0x9E; }
+    if mn.eq_cstr("setg") || mn.eq_cstr("setnle") { return 0x9F; }
+    if mn.eq_cstr("seto") { return 0x90; }
+    if mn.eq_cstr("setno") { return 0x91; }
+    if mn.eq_cstr("sets") { return 0x98; }
+    if mn.eq_cstr("setns") { return 0x99; }
+    return -1;
+}
+
+fn x64_rm_code(op: X64Operand) -> i64 {
+    if op.kind == X64_OP_REG {
+        return op.reg;
+    }
+    if op.kind == X64_OP_MEM {
+        if op.base >= 0 {
+            return op.base;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+fn x64_rm_index(op: X64Operand) -> i64 {
+    if op.kind == X64_OP_MEM {
+        return op.index;
+    }
+    return -1;
+}
+
+fn x64_is_xmm(op: X64Operand) -> bool {
+    return op.kind == X64_OP_REG && op.regsize == 128;
+}
+
+fn x64_byte_force(op: X64Operand, reg: i64, reg_byte: bool) -> bool {
+    let mut f: bool = false;
+    if op.kind == X64_OP_REG && op.regsize == 8 && op.reg >= 4 && op.reg < 8 {
+        f = true;
+    }
+    if reg_byte && reg >= 4 && reg < 8 {
+        f = true;
+    }
+    return f;
+}
+
+fn x64_op_at(ops: Vector<X64Operand>, i: i64) -> X64Operand {
+    let mut ov: Vector<X64Operand> = ops;
+    if i >= 0 && i < ov.size() {
+        return ov.get(i);
+    }
+    return x64_default_op();
+}
+
+fn x64_infer_size(ops: Vector<X64Operand>) -> i64 {
+    let mut ov: Vector<X64Operand> = ops;
+    let n: i64 = ov.size();
+    if n >= 2 {
+        let d: X64Operand = ov.get(1);
+        if d.kind == X64_OP_REG && d.regsize != 128 && d.regsize > 0 {
+            return d.regsize;
+        }
+    }
+    if n >= 1 {
+        let a: X64Operand = ov.get(0);
+        if a.kind == X64_OP_REG && a.regsize != 128 && a.regsize > 0 {
+            return a.regsize;
+        }
+    }
+    if n >= 3 {
+        let d: X64Operand = ov.get(2);
+        if d.kind == X64_OP_REG && d.regsize != 128 && d.regsize > 0 {
+            return d.regsize;
+        }
+    }
+    return 0;
+}
+
+class X64 {
+    text: Vector<u8>,
+    rodata: Vector<u8>,
+    data: Vector<u8>,
+    bss_size: i64,
+    cur_sec: i64,
+    text_align: i64,
+    rodata_align: i64,
+    data_align: i64,
+    bss_align: i64,
+    labels: Vector<X64Label>,
+    fixups: Vector<X64Fixup>,
+    failed: bool,
+    err_msg: String,
+    err_line: i64,
+    cur_line: i64,
+    loc_file: i64,
+    loc_line: i64,
+
+    fn new() -> X64 {
+        return X64 {
+            text: Vector<u8>.new(),
+            rodata: Vector<u8>.new(),
+            data: Vector<u8>.new(),
+            bss_size: 0,
+            cur_sec: X64_SEC_TEXT,
+            text_align: 16,
+            rodata_align: 8,
+            data_align: 8,
+            bss_align: 16,
+            labels: Vector<X64Label>.new(),
+            fixups: Vector<X64Fixup>.new(),
+            failed: false,
+            err_msg: String.new(),
+            err_line: 0,
+            cur_line: 1,
+            loc_file: -1,
+            loc_line: 0,
+        };
+    }
+
+    fn reset(self) -> void {
+        self.text.clear();
+        self.rodata.clear();
+        self.data.clear();
+        self.bss_size = 0;
+        self.cur_sec = X64_SEC_TEXT;
+        self.text_align = 16;
+        self.rodata_align = 8;
+        self.data_align = 8;
+        self.bss_align = 16;
+        self.labels.clear();
+        self.fixups.clear();
+        self.failed = false;
+        self.err_msg = String.new();
+        self.err_line = 0;
+        self.cur_line = 1;
+        self.loc_file = -1;
+        self.loc_line = 0;
+    }
+
+    fn fail(self, msg: *u8) -> void {
+        if !self.failed {
+            self.failed = true;
+            self.err_msg = String.from_cstr(msg);
+            self.err_line = self.cur_line;
+        }
+    }
+
+    fn has_error(self) const -> bool {
+        return self.failed;
+    }
+
+    fn error(self) const -> *u8 {
+        return self.err_msg.cstr();
+    }
+
+    fn error_line(self) const -> i64 {
+        return self.err_line;
+    }
+
+    fn cur_offset(self) const -> i64 {
+        if self.cur_sec == X64_SEC_RODATA {
+            return self.rodata.size();
+        }
+        if self.cur_sec == X64_SEC_DATA {
+            return self.data.size();
+        }
+        if self.cur_sec == X64_SEC_BSS {
+            return self.bss_size;
+        }
+        return self.text.size();
+    }
+
+    fn emit8(self, v: u8) -> void {
+        if self.cur_sec == X64_SEC_RODATA {
+            self.rodata.push(v);
+        } else if self.cur_sec == X64_SEC_DATA {
+            self.data.push(v);
+        } else if self.cur_sec == X64_SEC_BSS {
+            self.bss_size += 1;
+        } else {
+            self.text.push(v);
+        }
+    }
+
+    fn emit16(self, v: u64) -> void {
+        self.emit8((v & 255) as u8);
+        self.emit8(((v >> 8) & 255) as u8);
+    }
+
+    fn emit32(self, v: u64) -> void {
+        self.emit8((v & 255) as u8);
+        self.emit8(((v >> 8) & 255) as u8);
+        self.emit8(((v >> 16) & 255) as u8);
+        self.emit8(((v >> 24) & 255) as u8);
+    }
+
+    fn emit64(self, v: u64) -> void {
+        self.emit32(v & 4294967295);
+        self.emit32((v >> 32) & 4294967295);
+    }
+
+    fn emit_imm(self, v: i64, size: i64) -> void {
+        let u: u64 = v as u64;
+        if size == 1 {
+            self.emit8((u & 255) as u8);
+        } else if size == 2 {
+            self.emit16(u);
+        } else if size == 4 {
+            self.emit32(u);
+        } else if size == 8 {
+            self.emit64(u);
+        }
+    }
+
+    fn emit_rex(self, w: bool, reg: i64, index: i64, rm: i64, force: bool) -> void {
+        let mut rex: i64 = 0x40;
+        if w {
+            rex = rex | 8;
+        }
+        if ((reg >> 3) & 1) != 0 {
+            rex = rex | 4;
+        }
+        if index >= 0 && ((index >> 3) & 1) != 0 {
+            rex = rex | 2;
+        }
+        if ((rm >> 3) & 1) != 0 {
+            rex = rex | 1;
+        }
+        let need: bool = w || reg >= 8 || (index >= 0 && index >= 8) || rm >= 8 || force;
+        if need {
+            self.emit8(rex as u8);
+        }
+    }
+
+    fn emit_rex_rm(self, w: bool, reg: i64, rm: X64Operand, force: bool) -> void {
+        self.emit_rex(w, reg, x64_rm_index(rm), x64_rm_code(rm), force);
+    }
+
+    fn emit_modrm_rr(self, reg: i64, rm: i64) -> void {
+        self.emit8((0xC0 | ((reg & 7) << 3) | (rm & 7)) as u8);
+    }
+
+    fn emit_modrm_mem(self, reg: i64, m: X64Operand) -> void {
+        if m.rip {
+            self.emit8((((reg & 7) << 3) | 5) as u8);
+            if m.sym.len() == 0 {
+                self.emit32(0);
+            } else if m.got {
+                self.add_fixup_n(X64_FIX_GOTPCREL, &m.sym, -4, 4);
+            } else {
+                self.add_fixup_n(X64_FIX_PC32, &m.sym, -4, 4);
+            }
+            return;
+        }
+        let base: i64 = m.base;
+        let index: i64 = m.index;
+        let disp: i64 = m.disp;
+        let has_base: bool = base >= 0;
+        let has_idx: bool = index >= 0;
+        let fits8: bool = disp >= -128 && disp <= 127;
+        let mut mod: i64 = 0;
+        if !has_base {
+            mod = 0;
+        } else if (base & 7) == 5 && disp == 0 {
+            mod = 1;
+        } else if disp == 0 {
+            mod = 0;
+        } else if fits8 {
+            mod = 1;
+        } else {
+            mod = 2;
+        }
+        if has_idx && (index & 7) == 4 && index < 8 {
+            self.fail("x64: rsp cannot be used as index");
+            return;
+        }
+        let need_sib: bool = has_idx || (has_base && (base & 7) == 4) || !has_base;
+        if need_sib {
+            self.emit8(((mod << 6) | ((reg & 7) << 3) | 4) as u8);
+            let mut ss: i64 = 0;
+            if has_idx {
+                if m.scale == 8 {
+                    ss = 3;
+                } else if m.scale == 4 {
+                    ss = 2;
+                } else if m.scale == 2 {
+                    ss = 1;
+                } else if m.scale != 1 {
+                    self.fail("x64: invalid SIB scale");
+                    return;
+                }
+            }
+            let mut idxcode: i64 = 4;
+            if has_idx { idxcode = index & 7; }
+            let mut basecode: i64 = 5;
+            if has_base { basecode = base & 7; }
+            self.emit8(((ss << 6) | (idxcode << 3) | basecode) as u8);
+        } else {
+            self.emit8(((mod << 6) | ((reg & 7) << 3) | (base & 7)) as u8);
+        }
+        if mod == 1 {
+            self.emit_imm(disp, 1);
+        } else if mod == 2 {
+            self.emit32(disp as u64);
+        }
+        if !has_base {
+            self.emit32(disp as u64);
+        }
+    }
+
+    fn emit_modrm(self, reg: i64, rm: X64Operand) -> void {
+        if rm.kind == X64_OP_REG {
+            self.emit_modrm_rr(reg, rm.reg);
+        } else if rm.kind == X64_OP_MEM {
+            self.emit_modrm_mem(reg, rm);
+        } else {
+            self.fail("x64: expected register or memory operand");
+        }
+    }
+
+    fn add_fixup_n(self, kind: i64, sym: *String, addend: i64, nbytes: i64) -> void {
+        let off: i64 = self.cur_offset();
+        self.fixups.push(X64Fixup {
+            sec: self.cur_sec,
+            offset: off,
+            kind: kind,
+            sym: String.from_cstr(sym.cstr()),
+            addend: addend,
+            resolved: false,
+        });
+        let mut i: i64 = 0;
+        while i < nbytes {
+            self.emit8(0);
+            i += 1;
+        }
+    }
+
+    fn adjust_last_rip(self, extra: i64) -> void {
+        let n: i64 = self.fixups.size();
+        if n == 0 {
+            return;
+        }
+        let i: i64 = n - 1;
+        let mut f: X64Fixup = self.fixups.get(i);
+        if f.sec == self.cur_sec && (f.kind == X64_FIX_PC32 || f.kind == X64_FIX_GOTPCREL) {
+            f.addend -= extra;
+            self.fixups.set(i, f);
+        }
+    }
+
+    fn find_label(self, name: *String) -> i64 {
+        let mut i: i64 = 0;
+        let n: i64 = self.labels.size();
+        while i < n {
+            let l: X64Label = self.labels.get(i);
+            if l.name.eq_cstr(name.cstr()) {
+                return i;
+            }
+            i += 1;
+        }
+        return -1;
+    }
+
+    fn get_or_add_label(self, name: String) -> i64 {
+        let idx: i64 = self.find_label(&name);
+        if idx >= 0 {
+            return idx;
+        }
+        let n: i64 = self.labels.size();
+        self.labels.push(X64Label {
+            name: name,
+            defined: false,
+            sec: -1,
+            offset: 0,
+            size: 0,
+            global: false,
+            weak: false,
+            hidden: false,
+            symtype: 0,
+        });
+        return n;
+    }
+
+    fn define_label(self, name: String) -> void {
+        let idx: i64 = self.get_or_add_label(name);
+        let mut l: X64Label = self.labels.get(idx);
+        if l.defined {
+            self.fail("x64: duplicate label");
+            return;
+        }
+        l.defined = true;
+        l.sec = self.cur_sec;
+        l.offset = self.cur_offset();
+        self.labels.set(idx, l);
+    }
+
+    fn align_to(self, a: i64) -> void {
+        if a <= 1 {
+            return;
+        }
+        if self.cur_sec == X64_SEC_TEXT && a > self.text_align {
+            self.text_align = a;
+        } else if self.cur_sec == X64_SEC_RODATA && a > self.rodata_align {
+            self.rodata_align = a;
+        } else if self.cur_sec == X64_SEC_DATA && a > self.data_align {
+            self.data_align = a;
+        } else if self.cur_sec == X64_SEC_BSS && a > self.bss_align {
+            self.bss_align = a;
+        }
+        while (self.cur_offset() % a) != 0 {
+            self.emit8(0);
+        }
+    }
+
+    fn parse_operand(self, s: []u8, lo0: i64, hi0: i64) -> X64Operand {
+        let mut lo: i64 = x64_ltrim(s, lo0, hi0);
+        let hi: i64 = x64_rtrim(s, lo, hi0);
+        let mut op: X64Operand = x64_default_op();
+        if lo >= hi {
+            return op;
+        }
+        if s[lo] == 42 {
+            lo += 1;
+            lo = x64_ltrim(s, lo, hi);
+            if lo >= hi {
+                return op;
+            }
+        }
+        if s[lo] == 36 {
+            lo += 1;
+            lo = x64_ltrim(s, lo, hi);
+            let nr: X64Num = x64_parse_num(s, lo, hi);
+            if nr.ok {
+                op.kind = X64_OP_IMM;
+                op.imm = nr.val;
+                return op;
+            }
+            let sr: X64SymRef = x64_parse_sym_ref(s, lo, hi, false);
+            if !sr.ok {
+                self.fail("x64: invalid immediate operand");
+                return op;
+            }
+            op.kind = X64_OP_IMM;
+            op.symbolic = true;
+            op.sym = sr.sym;
+            op.sym_addend = sr.addend;
+            return op;
+        }
+        let mut lp: i64 = -1;
+        let mut i: i64 = lo;
+        while i < hi {
+            if s[i] == 40 {
+                lp = i;
+                break;
+            }
+            i += 1;
+        }
+        if lp >= 0 {
+            let mut rp: i64 = -1;
+            i = hi - 1;
+            while i >= lp {
+                if s[i] == 41 {
+                    rp = i;
+                    break;
+                }
+                i -= 1;
+            }
+            if rp < 0 {
+                self.fail("x64: missing ')' in memory operand");
+                return op;
+            }
+            op.kind = X64_OP_MEM;
+            let dl: i64 = x64_ltrim(s, lo, lp);
+            let dh: i64 = x64_rtrim(s, dl, lp);
+            let il: i64 = lp + 1;
+            let ih: i64 = rp;
+            let mut c1: i64 = ih;
+            let mut c2: i64 = -1;
+            let mut k: i64 = il;
+            let mut commas: i64 = 0;
+            while k < ih {
+                if s[k] == 44 {
+                    if commas == 0 {
+                        c1 = k;
+                    } else if commas == 1 {
+                        c2 = k;
+                    }
+                    commas += 1;
+                }
+                k += 1;
+            }
+            let mut p1_lo: i64 = x64_ltrim(s, il, c1);
+            let p1_hi: i64 = x64_rtrim(s, p1_lo, c1);
+            if x64_sub_eq(s, p1_lo, p1_hi, "%rip") {
+                op.rip = true;
+                if dl >= dh {
+                    op.symbolic = false;
+                    return op;
+                }
+                let sr: X64SymRef = x64_parse_sym_ref(s, dl, dh, true);
+                if !sr.ok {
+                    self.fail("x64: invalid RIP-relative symbol");
+                    return op;
+                }
+                op.sym = sr.sym;
+                op.sym_addend = sr.addend;
+                op.got = sr.got;
+                op.plt = sr.plt;
+                return op;
+            }
+            if dl < dh {
+                let nr: X64Num = x64_parse_num(s, dl, dh);
+                if !nr.ok {
+                    self.fail("x64: invalid memory displacement");
+                    return op;
+                }
+                op.disp = nr.val;
+            }
+            if p1_lo < p1_hi {
+                if s[p1_lo] != 37 {
+                    self.fail("x64: expected register in memory base");
+                    return op;
+                }
+                let rr: X64Reg = x64_parse_reg(s, p1_lo + 1, p1_hi);
+                if !rr.ok || rr.special != 0 {
+                    self.fail("x64: invalid base register");
+                    return op;
+                }
+                op.base = rr.code;
+                op.base_size = rr.size;
+            }
+            if c2 >= 0 {
+                let p2_lo: i64 = x64_ltrim(s, c1 + 1, c2);
+                let p2_hi: i64 = x64_rtrim(s, p2_lo, c2);
+                if p2_lo < p2_hi {
+                    if s[p2_lo] != 37 {
+                        self.fail("x64: expected register in memory index");
+                        return op;
+                    }
+                    let rr: X64Reg = x64_parse_reg(s, p2_lo + 1, p2_hi);
+                    if !rr.ok || rr.special != 0 {
+                        self.fail("x64: invalid index register");
+                        return op;
+                    }
+                    op.index = rr.code;
+                    op.index_size = rr.size;
+                }
+                let p3_lo: i64 = x64_ltrim(s, c2 + 1, ih);
+                let p3_hi: i64 = x64_rtrim(s, p3_lo, ih);
+                if p3_lo < p3_hi {
+                    let nr: X64Num = x64_parse_num(s, p3_lo, p3_hi);
+                    if !nr.ok || nr.val <= 0 {
+                        self.fail("x64: invalid SIB scale");
+                        return op;
+                    }
+                    op.scale = nr.val;
+                }
+            }
+            return op;
+        }
+        if s[lo] == 37 {
+            let rr: X64Reg = x64_parse_reg(s, lo + 1, hi);
+            if !rr.ok {
+                self.fail("x64: unknown register");
+                return op;
+            }
+            if rr.special != 0 {
+                op.kind = X64_OP_SPECIAL;
+                op.special = rr.special;
+                op.specode = rr.specode;
+                op.reg = rr.code;
+                op.regsize = rr.size;
+                return op;
+            }
+            op.kind = X64_OP_REG;
+            op.reg = rr.code;
+            op.regsize = rr.size;
+            return op;
+        }
+        let sr: X64SymRef = x64_parse_sym_ref(s, lo, hi, true);
+        if !sr.ok {
+            self.fail("x64: invalid operand");
+            return op;
+        }
+        op.kind = X64_OP_LABEL;
+        op.sym = sr.sym;
+        op.sym_addend = sr.addend;
+        op.plt = sr.plt;
+        op.got = sr.got;
+        return op;
+    }
+
+    fn parse_operands(self, s: []u8, lo0: i64, hi0: i64) -> Vector<X64Operand> {
+        let mut ops: Vector<X64Operand> = Vector<X64Operand>.new();
+        let lo: i64 = x64_ltrim(s, lo0, hi0);
+        let hi: i64 = x64_rtrim(s, lo, hi0);
+        if lo >= hi {
+            return ops;
+        }
+        let mut depth: i64 = 0;
+        let mut start: i64 = lo;
+        let mut i: i64 = lo;
+        while i <= hi {
+            let mut c: u8 = 44;
+            if i < hi { c = s[i]; }
+            if c == 40 {
+                depth += 1;
+            } else if c == 41 {
+                depth -= 1;
+            } else if c == 44 && depth == 0 {
+                let o: X64Operand = self.parse_operand(s, start, i);
+                ops.push(o);
+                start = i + 1;
+            }
+            i += 1;
+        }
+        return ops;
+    }
+
+    fn emit_abs_fixup(self, kind: i64, sym: String, addend: i64, nbytes: i64) -> void {
+        self.add_fixup_n(kind, &sym, addend, nbytes);
+    }
+
+    fn emit_rel32_fixup(self, kind: i64, sym: String, addend: i64) -> void {
+        self.add_fixup_n(kind, &sym, addend, 4);
+    }
+
+    fn encode_ins(self, mn: String, ops: Vector<X64Operand>) -> void {
+        let nops: i64 = ops.size();
+        let op0: X64Operand = x64_op_at(ops, 0);
+        let op1: X64Operand = x64_op_at(ops, 1);
+        let op2: X64Operand = x64_op_at(ops, 2);
+        if mn.eq_cstr("ret") || mn.eq_cstr("retq") { self.emit8(0xC3); return; }
+        if mn.eq_cstr("leave") || mn.eq_cstr("leaveq") { self.emit8(0xC9); return; }
+        if mn.eq_cstr("nop") { self.emit8(0x90); return; }
+        if mn.eq_cstr("syscall") { self.emit8(0x0F); self.emit8(0x05); return; }
+        if mn.eq_cstr("sysenter") { self.emit8(0x0F); self.emit8(0x34); return; }
+        if mn.eq_cstr("sysretq") { self.emit8(0x48); self.emit8(0x0F); self.emit8(0x07); return; }
+        if mn.eq_cstr("sysexitq") { self.emit8(0x48); self.emit8(0x0F); self.emit8(0x35); return; }
+        if mn.eq_cstr("cqto") || mn.eq_cstr("cqo") { self.emit8(0x48); self.emit8(0x99); return; }
+        if mn.eq_cstr("cltd") || mn.eq_cstr("cdq") { self.emit8(0x99); return; }
+        if mn.eq_cstr("cltq") || mn.eq_cstr("cdqe") { self.emit8(0x48); self.emit8(0x98); return; }
+        if mn.eq_cstr("cwtl") || mn.eq_cstr("cwde") { self.emit8(0x98); return; }
+        if mn.eq_cstr("cbtw") || mn.eq_cstr("cbw") { self.emit8(0x66); self.emit8(0x98); return; }
+        if mn.eq_cstr("cwtd") || mn.eq_cstr("cwd") { self.emit8(0x66); self.emit8(0x99); return; }
+        if mn.eq_cstr("cli") { self.emit8(0xFA); return; }
+        if mn.eq_cstr("sti") { self.emit8(0xFB); return; }
+        if mn.eq_cstr("hlt") { self.emit8(0xF4); return; }
+        if mn.eq_cstr("cld") { self.emit8(0xFC); return; }
+        if mn.eq_cstr("std") { self.emit8(0xFD); return; }
+        if mn.eq_cstr("clc") { self.emit8(0xF8); return; }
+        if mn.eq_cstr("stc") { self.emit8(0xF9); return; }
+        if mn.eq_cstr("cmc") { self.emit8(0xF5); return; }
+        if mn.eq_cstr("pause") { self.emit8(0xF3); self.emit8(0x90); return; }
+        if mn.eq_cstr("rdtsc") { self.emit8(0x0F); self.emit8(0x31); return; }
+        if mn.eq_cstr("rdtscp") { self.emit8(0x0F); self.emit8(0x01); self.emit8(0xF9); return; }
+        if mn.eq_cstr("rdpmc") { self.emit8(0x0F); self.emit8(0x33); return; }
+        if mn.eq_cstr("cpuid") { self.emit8(0x0F); self.emit8(0xA2); return; }
+        if mn.eq_cstr("rdmsr") { self.emit8(0x0F); self.emit8(0x32); return; }
+        if mn.eq_cstr("wrmsr") { self.emit8(0x0F); self.emit8(0x30); return; }
+        if mn.eq_cstr("swapgs") { self.emit8(0x0F); self.emit8(0x01); self.emit8(0xF8); return; }
+        if mn.eq_cstr("clts") { self.emit8(0x0F); self.emit8(0x06); return; }
+        if mn.eq_cstr("invd") { self.emit8(0x0F); self.emit8(0x08); return; }
+        if mn.eq_cstr("wbinvd") { self.emit8(0x0F); self.emit8(0x09); return; }
+        if mn.eq_cstr("ud2") { self.emit8(0x0F); self.emit8(0x0B); return; }
+        if mn.eq_cstr("int3") { self.emit8(0xCC); return; }
+        if mn.eq_cstr("iretq") { self.emit8(0x48); self.emit8(0xCF); return; }
+        if mn.eq_cstr("iret") { self.emit8(0xCF); return; }
+        if mn.eq_cstr("lret") || mn.eq_cstr("lretl") { self.emit8(0xCB); return; }
+        if mn.eq_cstr("lretq") { self.emit8(0x48); self.emit8(0xCB); return; }
+        if mn.eq_cstr("mfence") { self.emit8(0x0F); self.emit8(0xAE); self.emit8(0xF0); return; }
+        if mn.eq_cstr("lfence") { self.emit8(0x0F); self.emit8(0xAE); self.emit8(0xE8); return; }
+        if mn.eq_cstr("sfence") { self.emit8(0x0F); self.emit8(0xAE); self.emit8(0xF8); return; }
+        if mn.eq_cstr("xgetbv") { self.emit8(0x0F); self.emit8(0x01); self.emit8(0xD0); return; }
+        if mn.eq_cstr("xsetbv") { self.emit8(0x0F); self.emit8(0x01); self.emit8(0xD1); return; }
+        if mn.eq_cstr("endbr64") { self.emit8(0xF3); self.emit8(0x0F); self.emit8(0x1E); self.emit8(0xFA); return; }
+        if mn.eq_cstr("int") {
+            if nops != 1 || op0.kind != X64_OP_IMM {
+                self.fail("x64: int requires immediate operand");
+                return;
+            }
+            self.emit8(0xCD);
+            self.emit8((op0.imm & 255) as u8);
+            return;
+        }
+        if mn.eq_cstr("movsb") { self.emit8(0xA4); return; }
+        if mn.eq_cstr("movsw") { self.emit8(0x66); self.emit8(0xA5); return; }
+        if mn.eq_cstr("movsl") { self.emit8(0xA5); return; }
+        if mn.eq_cstr("movsq") { self.emit8(0x48); self.emit8(0xA5); return; }
+        if mn.eq_cstr("stosb") { self.emit8(0xAA); return; }
+        if mn.eq_cstr("stosw") { self.emit8(0x66); self.emit8(0xAB); return; }
+        if mn.eq_cstr("stosl") { self.emit8(0xAB); return; }
+        if mn.eq_cstr("stosq") { self.emit8(0x48); self.emit8(0xAB); return; }
+        if mn.eq_cstr("lodsb") { self.emit8(0xAC); return; }
+        if mn.eq_cstr("lodsw") { self.emit8(0x66); self.emit8(0xAD); return; }
+        if mn.eq_cstr("lodsl") { self.emit8(0xAD); return; }
+        if mn.eq_cstr("lodsq") { self.emit8(0x48); self.emit8(0xAD); return; }
+        if mn.eq_cstr("scasb") { self.emit8(0xAE); return; }
+        if mn.eq_cstr("scasw") { self.emit8(0x66); self.emit8(0xAF); return; }
+        if mn.eq_cstr("scasl") { self.emit8(0xAF); return; }
+        if mn.eq_cstr("scasq") { self.emit8(0x48); self.emit8(0xAF); return; }
+        if mn.eq_cstr("cmpsb") { self.emit8(0xA6); return; }
+        if mn.eq_cstr("cmpsw") { self.emit8(0x66); self.emit8(0xA7); return; }
+        if mn.eq_cstr("cmpsl") { self.emit8(0xA7); return; }
+        if mn.eq_cstr("cmpsq") { self.emit8(0x48); self.emit8(0xA7); return; }
+
+        if mn.eq_cstr("jmp") {
+            if nops != 1 {
+                self.fail("x64: jmp requires one operand");
+                return;
+            }
+            if op0.kind == X64_OP_REG || op0.kind == X64_OP_MEM {
+                self.emit_rex_rm(false, 0, op0, false);
+                self.emit8(0xFF);
+                self.emit_modrm(4, op0);
+                return;
+            }
+            if op0.kind != X64_OP_LABEL {
+                self.fail("x64: invalid jmp target");
+                return;
+            }
+            self.emit8(0xE9);
+            self.emit_rel32_fixup(X64_FIX_PLT32, op0.sym, -4 + op0.sym_addend);
+            return;
+        }
+        if mn.eq_cstr("call") || mn.eq_cstr("callq") {
+            if nops != 1 {
+                self.fail("x64: call requires one operand");
+                return;
+            }
+            if op0.kind == X64_OP_REG || op0.kind == X64_OP_MEM {
+                self.emit_rex_rm(false, 0, op0, false);
+                self.emit8(0xFF);
+                self.emit_modrm(2, op0);
+                return;
+            }
+            if op0.kind != X64_OP_LABEL {
+                self.fail("x64: invalid call target");
+                return;
+            }
+            self.emit8(0xE8);
+            self.emit_rel32_fixup(X64_FIX_PLT32, op0.sym, -4 + op0.sym_addend);
+            return;
+        }
+        let jc: i64 = x64_jcc_code(mn);
+        if jc >= 0 {
+            if nops != 1 || op0.kind != X64_OP_LABEL {
+                self.fail("x64: conditional jump requires label");
+                return;
+            }
+            self.emit8(0x0F);
+            self.emit8(jc as u8);
+            self.emit_rel32_fixup(X64_FIX_PC32, op0.sym, -4 + op0.sym_addend);
+            return;
+        }
+        let sc: i64 = x64_setcc_code(mn);
+        if sc >= 0 {
+            if nops != 1 || (op0.kind != X64_OP_REG && op0.kind != X64_OP_MEM) {
+                self.fail("x64: setcc requires register or memory");
+                return;
+            }
+            let force: bool = op0.kind == X64_OP_REG && op0.reg >= 4 && op0.reg < 8;
+            self.emit_rex_rm(false, 0, op0, force);
+            self.emit8(0x0F);
+            self.emit8(sc as u8);
+            self.emit_modrm(0, op0);
+            return;
+        }
+        if self.encode_sse(mn, ops) {
+            return;
+        }
+        if self.encode_mov_family(mn, ops) {
+            return;
+        }
+        if self.encode_push_pop(mn, ops) {
+            return;
+        }
+        if self.encode_alu(mn, ops) {
+            return;
+        }
+        if self.encode_unary(mn, ops) {
+            return;
+        }
+        if self.encode_shift(mn, ops) {
+            return;
+        }
+        if self.encode_mul_div(mn, ops) {
+            return;
+        }
+        if self.encode_atomic(mn, ops) {
+            return;
+        }
+        if self.encode_misc(mn, ops) {
+            return;
+        }
+        self.fail("x64: unsupported instruction");
+    }
+
+    fn encode_sse(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let nops: i64 = ops.size();
+        let op0: X64Operand = x64_op_at(ops, 0);
+        let op1: X64Operand = x64_op_at(ops, 1);
+        if mn.eq_cstr("movss") || mn.eq_cstr("movsd") {
+            if nops == 0 && mn.eq_cstr("movsd") {
+                self.emit8(0xA5);
+                return true;
+            }
+            if nops != 2 {
+                self.fail("x64: movss/movsd requires two operands");
+                return true;
+            }
+            let dbl: bool = mn.eq_cstr("movsd");
+            if x64_is_xmm(op1) && (x64_is_xmm(op0) || op0.kind == X64_OP_MEM) {
+                if dbl { self.emit8(0xF2); } else { self.emit8(0xF3); }
+                self.emit_rex_rm(false, op1.reg, op0, false);
+                self.emit8(0x0F);
+                self.emit8(0x10);
+                self.emit_modrm(op1.reg, op0);
+                return true;
+            }
+            if x64_is_xmm(op0) && op1.kind == X64_OP_MEM {
+                if dbl { self.emit8(0xF2); } else { self.emit8(0xF3); }
+                self.emit_rex_rm(false, op0.reg, op1, false);
+                self.emit8(0x0F);
+                self.emit8(0x11);
+                self.emit_modrm(op0.reg, op1);
+                return true;
+            }
+            self.fail("x64: unsupported movss/movsd form");
+            return true;
+        }
+        if mn.eq_cstr("addss") || mn.eq_cstr("addsd") || mn.eq_cstr("subss") || mn.eq_cstr("subsd") || mn.eq_cstr("mulss") || mn.eq_cstr("mulsd") || mn.eq_cstr("divss") || mn.eq_cstr("divsd") {
+            if nops != 2 || !x64_is_xmm(op1) || !(x64_is_xmm(op0) || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid SSE arithmetic form");
+                return true;
+            }
+            let dbl: bool = mn.eq_cstr("addsd") || mn.eq_cstr("subsd") || mn.eq_cstr("mulsd") || mn.eq_cstr("divsd");
+            if dbl { self.emit8(0xF2); } else { self.emit8(0xF3); }
+            self.emit_rex_rm(false, op1.reg, op0, false);
+            self.emit8(0x0F);
+            let mb: []u8 = mn.slice(0, mn.len());
+            let mut opc: u8 = 0x58;
+            if mb[0] == 115 {
+                opc = 0x5C;
+            } else if mb[0] == 109 {
+                opc = 0x59;
+            } else if mb[0] == 100 {
+                opc = 0x5E;
+            }
+            self.emit8(opc);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("ucomiss") || mn.eq_cstr("ucomisd") {
+            if nops != 2 || !x64_is_xmm(op1) || !(x64_is_xmm(op0) || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid ucomis form");
+                return true;
+            }
+            if mn.eq_cstr("ucomisd") {
+                self.emit8(0x66);
+            }
+            self.emit_rex_rm(false, op1.reg, op0, false);
+            self.emit8(0x0F);
+            self.emit8(0x2E);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("cvtss2sd") || mn.eq_cstr("cvtsd2ss") {
+            if nops != 2 || !x64_is_xmm(op1) || !(x64_is_xmm(op0) || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid cvt form");
+                return true;
+            }
+            if mn.eq_cstr("cvtsd2ss") { self.emit8(0xF2); } else { self.emit8(0xF3); }
+            self.emit_rex_rm(false, op1.reg, op0, false);
+            self.emit8(0x0F);
+            self.emit8(0x5A);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("xorps") || mn.eq_cstr("xorpd") || mn.eq_cstr("pxor") {
+            if nops != 2 || !x64_is_xmm(op1) || !(x64_is_xmm(op0) || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid xorps/xorpd form");
+                return true;
+            }
+            if mn.eq_cstr("xorpd") || mn.eq_cstr("pxor") {
+                self.emit8(0x66);
+            }
+            self.emit_rex_rm(false, op1.reg, op0, false);
+            self.emit8(0x0F);
+            if mn.eq_cstr("pxor") { self.emit8(0xEF); } else { self.emit8(0x57); }
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("cvtsi2sd") || mn.eq_cstr("cvtsi2sdq") || mn.eq_cstr("cvtsi2sdl") || mn.eq_cstr("cvtsi2ss") || mn.eq_cstr("cvtsi2ssq") || mn.eq_cstr("cvtsi2ssl") {
+            if nops != 2 || !x64_is_xmm(op1) || !(op0.kind == X64_OP_REG || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid cvtsi2s form");
+                return true;
+            }
+            let dbl: bool = mn.eq_cstr("cvtsi2sd") || mn.eq_cstr("cvtsi2sdq") || mn.eq_cstr("cvtsi2sdl");
+            let mut w: bool = true;
+            if mn.eq_cstr("cvtsi2sdl") || mn.eq_cstr("cvtsi2ssl") {
+                w = false;
+            }
+            if mn.eq_cstr("cvtsi2sd") || mn.eq_cstr("cvtsi2ss") {
+                if op0.kind == X64_OP_REG && op0.regsize == 32 {
+                    w = false;
+                }
+            }
+            if dbl { self.emit8(0xF2); } else { self.emit8(0xF3); }
+            self.emit_rex_rm(w, op1.reg, op0, false);
+            self.emit8(0x0F);
+            self.emit8(0x2A);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("cvttsd2si") || mn.eq_cstr("cvttsd2siq") || mn.eq_cstr("cvttsd2sil") || mn.eq_cstr("cvttss2si") || mn.eq_cstr("cvttss2siq") || mn.eq_cstr("cvttss2sil") {
+            if nops != 2 || op1.kind != X64_OP_REG || op1.regsize == 128 || !(x64_is_xmm(op0) || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid cvtt2si form");
+                return true;
+            }
+            let dbl: bool = mn.eq_cstr("cvttsd2si") || mn.eq_cstr("cvttsd2siq") || mn.eq_cstr("cvttsd2sil");
+            let mut w: bool = true;
+            if mn.eq_cstr("cvttsd2sil") || mn.eq_cstr("cvttss2sil") {
+                w = false;
+            }
+            if mn.eq_cstr("cvttsd2si") || mn.eq_cstr("cvttss2si") {
+                if op1.regsize == 32 {
+                    w = false;
+                }
+            }
+            if dbl { self.emit8(0xF2); } else { self.emit8(0xF3); }
+            self.emit_rex_rm(w, op1.reg, op0, false);
+            self.emit8(0x0F);
+            self.emit8(0x2C);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("movd") || (mn.eq_cstr("movq") && (x64_is_xmm(op0) || x64_is_xmm(op1))) {
+            if nops != 2 {
+                self.fail("x64: invalid movd/movq form");
+                return true;
+            }
+            let w: bool = mn.eq_cstr("movq");
+            self.emit8(0x66);
+            if x64_is_xmm(op1) {
+                self.emit_rex_rm(w, op1.reg, op0, false);
+                self.emit8(0x0F);
+                self.emit8(0x6E);
+                self.emit_modrm(op1.reg, op0);
+                return true;
+            }
+            if x64_is_xmm(op0) {
+                self.emit_rex_rm(w, op0.reg, op1, false);
+                self.emit8(0x0F);
+                self.emit8(0x7E);
+                self.emit_modrm(op0.reg, op1);
+                return true;
+            }
+            self.fail("x64: invalid movd/movq form");
+            return true;
+        }
+        return false;
+    }
+
+    fn encode_mov_family(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let nops: i64 = ops.size();
+        let mut op0: X64Operand = x64_op_at(ops, 0);
+        let mut op1: X64Operand = x64_op_at(ops, 1);
+        if mn.eq_cstr("movabsq") || mn.eq_cstr("movabs") {
+            if nops != 2 || op1.kind != X64_OP_REG || op1.regsize == 128 || op0.kind != X64_OP_IMM {
+                self.fail("x64: movabs requires immediate and register");
+                return true;
+            }
+            self.emit_rex(true, 0, -1, op1.reg, false);
+            self.emit8((0xB8 + (op1.reg & 7)) as u8);
+            if op0.symbolic {
+                self.emit_abs_fixup(X64_FIX_ABS64, op0.sym, op0.sym_addend, 8);
+            } else {
+                self.emit64(op0.imm as u64);
+            }
+            return true;
+        }
+        if mn.eq_cstr("movzbw") || mn.eq_cstr("movzbl") || mn.eq_cstr("movzbq") || mn.eq_cstr("movzwl") || mn.eq_cstr("movzwq") || mn.eq_cstr("movsbw") || mn.eq_cstr("movsbl") || mn.eq_cstr("movsbq") || mn.eq_cstr("movswl") || mn.eq_cstr("movswq") || mn.eq_cstr("movslq") {
+            if nops != 2 || op1.kind != X64_OP_REG || !(op0.kind == X64_OP_REG || op0.kind == X64_OP_MEM) {
+                if !(nops == 2 && op0.kind == X64_OP_REG && op1.kind == X64_OP_MEM) {
+                    self.fail("x64: invalid movx form");
+                    return true;
+                }
+            }
+            if op0.kind == X64_OP_REG && op1.kind == X64_OP_MEM {
+                let tmp: X64Operand = op0;
+                op0 = op1;
+                op1 = tmp;
+            }
+            if op1.kind != X64_OP_REG || !(op0.kind == X64_OP_REG || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid movx form");
+                return true;
+            }
+            let mb: []u8 = mn.slice(0, mn.len());
+            let srcc: u8 = mb[4];
+            let dstc: u8 = mb[5];
+            let mut w: bool = false;
+            let mut p66: bool = false;
+            if dstc == 113 {
+                w = true;
+            } else if dstc == 119 {
+                p66 = true;
+            }
+            if p66 {
+                self.emit8(0x66);
+            }
+            let force: bool = srcc == 98 && x64_byte_force(op0, -1, false);
+            self.emit_rex_rm(w, op1.reg, op0, force);
+            if mn.eq_cstr("movslq") {
+                self.emit8(0x63);
+            } else {
+                self.emit8(0x0F);
+                if mn.eq_cstr("movzbw") || mn.eq_cstr("movzbl") || mn.eq_cstr("movzbq") {
+                    self.emit8(0xB6);
+                } else if mn.eq_cstr("movzwl") || mn.eq_cstr("movzwq") {
+                    self.emit8(0xB7);
+                } else if mn.eq_cstr("movsbw") || mn.eq_cstr("movsbl") || mn.eq_cstr("movsbq") {
+                    self.emit8(0xBE);
+                } else {
+                    self.emit8(0xBF);
+                }
+            }
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("leaq") || mn.eq_cstr("leal") || mn.eq_cstr("leaw") || mn.eq_cstr("lea") {
+            if nops != 2 || op0.kind != X64_OP_MEM || op1.kind != X64_OP_REG {
+                self.fail("x64: lea requires memory source and register destination");
+                return true;
+            }
+            let mut sz: i64 = x64_mnemonic_suffix(mn);
+            if mn.eq_cstr("lea") {
+                sz = op1.regsize;
+            }
+            if op0.rip && op0.got {
+                self.fail("x64: lea cannot use @GOTPCREL");
+                return true;
+            }
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            self.emit_rex_rm(sz == 64, op1.reg, op0, false);
+            self.emit8(0x8D);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        let mut is_mov: bool = mn.eq_cstr("movq") || mn.eq_cstr("movl") || mn.eq_cstr("movw") || mn.eq_cstr("movb") || mn.eq_cstr("mov");
+        if !is_mov {
+            return false;
+        }
+        let mut sz: i64 = x64_mnemonic_suffix(mn);
+        if mn.eq_cstr("mov") {
+            sz = x64_infer_size(ops);
+            if sz == 0 {
+                self.fail("x64: cannot infer mov operand size");
+                return true;
+            }
+        }
+        if nops != 2 {
+            self.fail("x64: mov requires two operands");
+            return true;
+        }
+        if op0.kind == X64_OP_SPECIAL || op1.kind == X64_OP_SPECIAL {
+            if op0.kind == X64_OP_SPECIAL && op1.kind == X64_OP_REG {
+                if op0.special == 3 {
+                    if sz == 16 { self.emit8(0x66); }
+                    self.emit_rex(false, op0.specode, -1, op1.reg, false);
+                    self.emit8(0x8C);
+                    self.emit_modrm_rr(op0.specode, op1.reg);
+                    return true;
+                }
+                self.emit_rex(true, op0.specode, -1, op1.reg, false);
+                self.emit8(0x0F);
+                if op0.special == 1 { self.emit8(0x20); } else { self.emit8(0x21); }
+                self.emit_modrm_rr(op0.specode, op1.reg);
+                return true;
+            }
+            if op1.kind == X64_OP_SPECIAL && op0.kind == X64_OP_REG {
+                if op1.special == 3 {
+                    if sz == 16 { self.emit8(0x66); }
+                    self.emit_rex(false, op1.specode, -1, op0.reg, false);
+                    self.emit8(0x8E);
+                    self.emit_modrm_rr(op1.specode, op0.reg);
+                    return true;
+                }
+                self.emit_rex(true, op1.specode, -1, op0.reg, false);
+                self.emit8(0x0F);
+                if op1.special == 1 { self.emit8(0x22); } else { self.emit8(0x23); }
+                self.emit_modrm_rr(op1.specode, op0.reg);
+                return true;
+            }
+            self.fail("x64: unsupported special register move");
+            return true;
+        }
+        if op1.kind == X64_OP_REG && op0.kind == X64_OP_IMM {
+            if op0.symbolic {
+                if sz == 64 {
+                    self.emit_rex(true, 0, -1, op1.reg, false);
+                    self.emit8((0xB8 + (op1.reg & 7)) as u8);
+                    self.emit_abs_fixup(X64_FIX_ABS64, op0.sym, op0.sym_addend, 8);
+                } else if sz == 32 {
+                    self.emit_rex(false, 0, -1, op1.reg, false);
+                    self.emit8((0xB8 + (op1.reg & 7)) as u8);
+                    self.emit_abs_fixup(X64_FIX_ABS32, op0.sym, op0.sym_addend, 4);
+                } else if sz == 16 {
+                    self.emit8(0x66);
+                    self.emit_rex(false, 0, -1, op1.reg, false);
+                    self.emit8((0xB8 + (op1.reg & 7)) as u8);
+                    self.emit_abs_fixup(X64_FIX_ABS16, op0.sym, op0.sym_addend, 2);
+                } else {
+                    self.fail("x64: symbolic immediate requires movw/movl/movq");
+                }
+                return true;
+            }
+            if sz == 64 && op0.imm >= -2147483648 && op0.imm <= 2147483647 {
+                self.emit_rex(true, 0, -1, op1.reg, false);
+                self.emit8(0xC7);
+                self.emit_modrm_rr(0, op1.reg);
+                self.emit32(op0.imm as u64);
+            } else if sz == 64 {
+                self.emit_rex(true, 0, -1, op1.reg, false);
+                self.emit8((0xB8 + (op1.reg & 7)) as u8);
+                self.emit64(op0.imm as u64);
+            } else if sz == 32 {
+                self.emit_rex(false, 0, -1, op1.reg, false);
+                self.emit8((0xB8 + (op1.reg & 7)) as u8);
+                self.emit32(op0.imm as u64);
+            } else if sz == 16 {
+                self.emit8(0x66);
+                self.emit_rex(false, 0, -1, op1.reg, false);
+                self.emit8((0xB8 + (op1.reg & 7)) as u8);
+                self.emit16(op0.imm as u64);
+            } else {
+                let force: bool = op1.reg >= 4 && op1.reg < 8;
+                self.emit_rex(false, 0, -1, op1.reg, force);
+                self.emit8((0xB0 + (op1.reg & 7)) as u8);
+                self.emit8((op0.imm & 255) as u8);
+            }
+            return true;
+        }
+        if op0.kind == X64_OP_REG && (op1.kind == X64_OP_REG || op1.kind == X64_OP_MEM) {
+            let force: bool = x64_byte_force(op1, op0.reg, sz == 8);
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            self.emit_rex(sz == 64, op0.reg, x64_rm_index(op1), x64_rm_code(op1), force);
+            if sz == 8 { self.emit8(0x88); } else { self.emit8(0x89); }
+            self.emit_modrm(op0.reg, op1);
+            return true;
+        }
+        if op0.kind == X64_OP_MEM && op1.kind == X64_OP_REG {
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            self.emit_rex(sz == 64, op1.reg, x64_rm_index(op0), x64_rm_code(op0), false);
+            if sz == 8 { self.emit8(0x8A); } else { self.emit8(0x8B); }
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if op0.kind == X64_OP_IMM && op1.kind == X64_OP_MEM {
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            self.emit_rex(sz == 64, 0, x64_rm_index(op1), x64_rm_code(op1), false);
+            if sz == 8 { self.emit8(0xC6); } else { self.emit8(0xC7); }
+            self.emit_modrm(0, op1);
+            let mut isz: i64 = 4;
+                if sz == 8 { isz = 1; } else if sz == 16 { isz = 2; }
+            if op0.symbolic {
+                if sz == 8 {
+                    self.fail("x64: symbolic immediate requires movw/movl/movq");
+                    return true;
+                }
+                if op1.rip {
+                    self.adjust_last_rip(isz);
+                }
+                if isz == 2 {
+                    self.emit_abs_fixup(X64_FIX_ABS16, op0.sym, op0.sym_addend, 2);
+                } else {
+                    self.emit_abs_fixup(X64_FIX_ABS32, op0.sym, op0.sym_addend, 4);
+                }
+            } else {
+                if op1.rip {
+                    self.adjust_last_rip(isz);
+                }
+                self.emit_imm(op0.imm, isz);
+            }
+            return true;
+        }
+        self.fail("x64: unsupported mov form");
+        return true;
+    }
+
+    fn encode_push_pop(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let nops: i64 = ops.size();
+        let op0: X64Operand = x64_op_at(ops, 0);
+        if mn.eq_cstr("pushq") || mn.eq_cstr("pushl") || mn.eq_cstr("pushw") || mn.eq_cstr("push") {
+            if nops != 1 {
+                self.fail("x64: push requires one operand");
+                return true;
+            }
+            let mut sz: i64 = x64_mnemonic_suffix(mn);
+            if mn.eq_cstr("push") {
+                sz = 64;
+                if op0.kind == X64_OP_REG && op0.regsize != 128 {
+                    sz = op0.regsize;
+                }
+            }
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            if op0.kind == X64_OP_IMM {
+                if sz == 16 && !op0.symbolic {
+                    self.emit8(0x68);
+                    self.emit16(op0.imm as u64);
+                } else if !op0.symbolic && op0.imm >= -128 && op0.imm <= 127 {
+                    self.emit8(0x6A);
+                    self.emit8((op0.imm & 255) as u8);
+                } else {
+                    self.emit8(0x68);
+                    if op0.symbolic {
+                        if sz == 16 {
+                            self.emit_abs_fixup(X64_FIX_ABS16, op0.sym, op0.sym_addend, 2);
+                        } else {
+                            self.emit_abs_fixup(X64_FIX_ABS32, op0.sym, op0.sym_addend, 4);
+                        }
+                    } else if sz == 16 {
+                        self.emit16(op0.imm as u64);
+                    } else {
+                        self.emit32(op0.imm as u64);
+                    }
+                }
+                return true;
+            }
+            if op0.kind == X64_OP_REG {
+                self.emit_rex(false, 0, -1, op0.reg, false);
+                self.emit8((0x50 + (op0.reg & 7)) as u8);
+                return true;
+            }
+            if op0.kind == X64_OP_MEM {
+                self.emit_rex_rm(false, 0, op0, false);
+                self.emit8(0xFF);
+                self.emit_modrm(6, op0);
+                return true;
+            }
+            self.fail("x64: invalid push operand");
+            return true;
+        }
+        if mn.eq_cstr("popq") || mn.eq_cstr("popl") || mn.eq_cstr("popw") || mn.eq_cstr("pop") {
+            if nops != 1 {
+                self.fail("x64: pop requires one operand");
+                return true;
+            }
+            let mut sz: i64 = x64_mnemonic_suffix(mn);
+            if mn.eq_cstr("pop") {
+                sz = 64;
+                if op0.kind == X64_OP_REG && op0.regsize != 128 {
+                    sz = op0.regsize;
+                }
+            }
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            if op0.kind == X64_OP_REG {
+                self.emit_rex(false, 0, -1, op0.reg, false);
+                self.emit8((0x58 + (op0.reg & 7)) as u8);
+                return true;
+            }
+            if op0.kind == X64_OP_MEM {
+                self.emit_rex_rm(false, 0, op0, false);
+                self.emit8(0x8F);
+                self.emit_modrm(0, op0);
+                return true;
+            }
+            self.fail("x64: invalid pop operand");
+            return true;
+        }
+        return false;
+    }
+
+    fn encode_alu(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let info: X64AluInfo = x64_alu_lookup(mn);
+        if !info.ok {
+            return false;
+        }
+        let nops: i64 = ops.size();
+        let op0: X64Operand = x64_op_at(ops, 0);
+        let op1: X64Operand = x64_op_at(ops, 1);
+        let mut sz: i64 = info.size;
+        if sz == 0 {
+            sz = x64_infer_size(ops);
+            if sz == 0 {
+                self.fail("x64: cannot infer ALU operand size");
+                return true;
+            }
+        }
+        if nops != 2 {
+            self.fail("x64: ALU instruction requires two operands");
+            return true;
+        }
+        let ext: i64 = info.ext;
+        if op0.kind == X64_OP_IMM {
+            if op1.kind != X64_OP_REG && op1.kind != X64_OP_MEM {
+                self.fail("x64: invalid ALU destination");
+                return true;
+            }
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            let iforce: bool = sz == 8 && x64_byte_force(op1, -1, false);
+            self.emit_rex(sz == 64, 0, x64_rm_index(op1), x64_rm_code(op1), iforce);
+            if sz == 8 {
+                self.emit8(0x80);
+                self.emit_modrm(ext, op1);
+                if op1.kind == X64_OP_MEM && op1.rip {
+                    self.adjust_last_rip(1);
+                }
+                if op0.symbolic {
+                    self.fail("x64: symbolic immediate not allowed in 8-bit ALU");
+                    return true;
+                }
+                self.emit8((op0.imm & 255) as u8);
+            } else if !op0.symbolic && op0.imm >= -128 && op0.imm <= 127 {
+                self.emit8(0x83);
+                self.emit_modrm(ext, op1);
+                if op1.kind == X64_OP_MEM && op1.rip {
+                    self.adjust_last_rip(1);
+                }
+                self.emit8((op0.imm & 255) as u8);
+            } else {
+                self.emit8(0x81);
+                self.emit_modrm(ext, op1);
+                let mut isz: i64 = 4;
+                if sz == 16 { isz = 2; }
+                if op1.kind == X64_OP_MEM && op1.rip {
+                    self.adjust_last_rip(isz);
+                }
+                if op0.symbolic {
+                    if isz == 2 {
+                        self.emit_abs_fixup(X64_FIX_ABS16, op0.sym, op0.sym_addend, 2);
+                    } else {
+                        self.emit_abs_fixup(X64_FIX_ABS32, op0.sym, op0.sym_addend, 4);
+                    }
+                } else {
+                    self.emit_imm(op0.imm, isz);
+                }
+            }
+            return true;
+        }
+        let rm_reg: [i64; 8] = [0x01, 0x09, 0x11, 0x19, 0x21, 0x29, 0x31, 0x39];
+        let reg_rm: [i64; 8] = [0x03, 0x0B, 0x13, 0x1B, 0x23, 0x2B, 0x33, 0x3B];
+        let mut rmop: i64 = rm_reg[ext];
+        if sz == 8 {
+            rmop -= 1;
+        }
+        let mut regop: i64 = reg_rm[ext];
+        if sz == 8 {
+            regop -= 1;
+        }
+        if op0.kind == X64_OP_REG && (op1.kind == X64_OP_REG || op1.kind == X64_OP_MEM) {
+            let force: bool = x64_byte_force(op1, op0.reg, sz == 8);
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            self.emit_rex(sz == 64, op0.reg, x64_rm_index(op1), x64_rm_code(op1), force);
+            self.emit8(rmop as u8);
+            self.emit_modrm(op0.reg, op1);
+            return true;
+        }
+        if op0.kind == X64_OP_MEM && op1.kind == X64_OP_REG {
+            if sz == 16 {
+                self.emit8(0x66);
+            }
+            self.emit_rex(sz == 64, op1.reg, x64_rm_index(op0), x64_rm_code(op0), false);
+            self.emit8(regop as u8);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        self.fail("x64: unsupported ALU form");
+        return true;
+    }
+
+    fn encode_unary(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let mb: []u8 = mn.slice(0, mn.len());
+        if mb.len < 2 {
+            return false;
+        }
+        let last: u8 = mb[mb.len - 1];
+        let sz: i64 = x64_suffix_char(last);
+        if sz == 0 {
+            return false;
+        }
+        let base: String = x64_slice_string(mb, 0, mb.len - 1);
+        let is_inc: bool = base.eq_cstr("inc");
+        let is_dec: bool = base.eq_cstr("dec");
+        let is_neg: bool = base.eq_cstr("neg");
+        let is_not: bool = base.eq_cstr("not");
+        if !is_inc && !is_dec && !is_neg && !is_not {
+            return false;
+        }
+        if ops.size() != 1 {
+            self.fail("x64: unary instruction requires one operand");
+            return true;
+        }
+        let op: X64Operand = x64_op_at(ops, 0);
+        if op.kind != X64_OP_REG && op.kind != X64_OP_MEM {
+            self.fail("x64: unary instruction needs register or memory");
+            return true;
+        }
+        let force: bool = sz == 8 && x64_byte_force(op, -1, false);
+        if sz == 16 {
+            self.emit8(0x66);
+        }
+        self.emit_rex(sz == 64, 0, x64_rm_index(op), x64_rm_code(op), force);
+        if is_inc || is_dec {
+            let mut e: i64 = 1;
+            if is_inc { e = 0; }
+            if sz == 8 { self.emit8(0xFE); } else { self.emit8(0xFF); }
+            self.emit_modrm(e, op);
+        } else {
+            let mut e: i64 = 3;
+            if is_not { e = 2; }
+            if sz == 8 { self.emit8(0xF6); } else { self.emit8(0xF7); }
+            self.emit_modrm(e, op);
+        }
+        return true;
+    }
+
+    fn encode_shift(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let mb: []u8 = mn.slice(0, mn.len());
+        if mb.len < 2 {
+            return false;
+        }
+        let last: u8 = mb[mb.len - 1];
+        let sz: i64 = x64_suffix_char(last);
+        if sz == 0 {
+            return false;
+        }
+        let base: String = x64_slice_string(mb, 0, mb.len - 1);
+        let mut ext: i64 = -1;
+        if base.eq_cstr("rol") { ext = 0; }
+        else if base.eq_cstr("ror") { ext = 1; }
+        else if base.eq_cstr("rcl") { ext = 2; }
+        else if base.eq_cstr("rcr") { ext = 3; }
+        else if base.eq_cstr("shl") || base.eq_cstr("sal") { ext = 4; }
+        else if base.eq_cstr("shr") { ext = 5; }
+        else if base.eq_cstr("sar") { ext = 7; }
+        if ext < 0 {
+            return false;
+        }
+        let nops: i64 = ops.size();
+        if nops < 1 || nops > 2 {
+            self.fail("x64: invalid shift operands");
+            return true;
+        }
+        let mut dst: X64Operand = x64_op_at(ops, 0);
+        let mut cnt: X64Operand = x64_default_op();
+        let mut implicit_one: bool = false;
+        if nops == 1 {
+            implicit_one = true;
+        } else {
+            cnt = x64_op_at(ops, 0);
+            dst = x64_op_at(ops, 1);
+            if cnt.kind == X64_OP_IMM && cnt.imm == 1 {
+                implicit_one = true;
+            }
+        }
+        if dst.kind != X64_OP_REG && dst.kind != X64_OP_MEM {
+            self.fail("x64: shift destination must be register or memory");
+            return true;
+        }
+        let force: bool = sz == 8 && x64_byte_force(dst, -1, false);
+        if sz == 16 {
+            self.emit8(0x66);
+        }
+        self.emit_rex(sz == 64, 0, x64_rm_index(dst), x64_rm_code(dst), force);
+        if implicit_one {
+            if sz == 8 { self.emit8(0xD0); } else { self.emit8(0xD1); }
+            self.emit_modrm(ext, dst);
+        } else if cnt.kind == X64_OP_IMM {
+            if sz == 8 { self.emit8(0xC0); } else { self.emit8(0xC1); }
+            self.emit_modrm(ext, dst);
+            self.emit8((cnt.imm & 255) as u8);
+        } else if cnt.kind == X64_OP_REG && cnt.reg == 1 && cnt.regsize == 8 {
+            if sz == 8 { self.emit8(0xD2); } else { self.emit8(0xD3); }
+            self.emit_modrm(ext, dst);
+        } else {
+            self.fail("x64: shift count must be immediate or %cl");
+        }
+        return true;
+    }
+
+    fn encode_mul_div(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let nops: i64 = ops.size();
+        let op0: X64Operand = x64_op_at(ops, 0);
+        let op1: X64Operand = x64_op_at(ops, 1);
+        let op2: X64Operand = x64_op_at(ops, 2);
+        if mn.eq_cstr("testb") || mn.eq_cstr("testw") || mn.eq_cstr("testl") || mn.eq_cstr("testq") || mn.eq_cstr("test") {
+            if nops != 2 {
+                self.fail("x64: test requires two operands");
+                return true;
+            }
+            let mut sz: i64 = x64_mnemonic_suffix(mn);
+            if mn.eq_cstr("test") {
+                sz = x64_infer_size(ops);
+                if sz == 0 {
+                    self.fail("x64: cannot infer test size");
+                    return true;
+                }
+            }
+            if op0.kind == X64_OP_IMM {
+                if sz == 16 {
+                    self.emit8(0x66);
+                }
+                let tforce: bool = sz == 8 && x64_byte_force(op1, -1, false);
+                self.emit_rex(sz == 64, 0, x64_rm_index(op1), x64_rm_code(op1), tforce);
+                if sz == 8 { self.emit8(0xF6); } else { self.emit8(0xF7); }
+                self.emit_modrm(0, op1);
+                let mut isz: i64 = 4;
+                if sz == 8 { isz = 1; } else if sz == 16 { isz = 2; }
+                if op0.symbolic {
+                    if sz == 8 {
+                        self.fail("x64: symbolic immediate not allowed in testb");
+                        return true;
+                    }
+                    if op1.kind == X64_OP_MEM && op1.rip {
+                        self.adjust_last_rip(isz);
+                    }
+                    if isz == 2 {
+                        self.emit_abs_fixup(X64_FIX_ABS16, op0.sym, op0.sym_addend, 2);
+                    } else {
+                        self.emit_abs_fixup(X64_FIX_ABS32, op0.sym, op0.sym_addend, 4);
+                    }
+                } else {
+                    if op1.kind == X64_OP_MEM && op1.rip {
+                        self.adjust_last_rip(isz);
+                    }
+                    self.emit_imm(op0.imm, isz);
+                }
+                return true;
+            }
+            if (op0.kind == X64_OP_REG || op0.kind == X64_OP_MEM) && (op1.kind == X64_OP_REG || op1.kind == X64_OP_MEM) {
+                if op0.kind != X64_OP_REG {
+                    self.fail("x64: test source must be register or immediate");
+                    return true;
+                }
+                let force: bool = sz == 8 && x64_byte_force(op1, op0.reg, true);
+                if sz == 16 {
+                    self.emit8(0x66);
+                }
+                self.emit_rex(sz == 64, op0.reg, x64_rm_index(op1), x64_rm_code(op1), force);
+                if sz == 8 { self.emit8(0x84); } else { self.emit8(0x85); }
+                self.emit_modrm(op0.reg, op1);
+                return true;
+            }
+            self.fail("x64: invalid test form");
+            return true;
+        }
+        let mut is_imul: bool = mn.eq_cstr("imulq") || mn.eq_cstr("imull") || mn.eq_cstr("imulw") || mn.eq_cstr("imulb") || mn.eq_cstr("imul");
+        if is_imul {
+            let mut sz: i64 = x64_mnemonic_suffix(mn);
+            if mn.eq_cstr("imul") {
+                sz = x64_infer_size(ops);
+                if sz == 0 { sz = 64; }
+            }
+            if nops == 1 {
+                if op0.kind != X64_OP_REG && op0.kind != X64_OP_MEM {
+                    self.fail("x64: invalid imul operand");
+                    return true;
+                }
+                if sz == 16 { self.emit8(0x66); }
+                self.emit_rex(sz == 64, 0, x64_rm_index(op0), x64_rm_code(op0), false);
+                if sz == 8 { self.emit8(0xF6); } else { self.emit8(0xF7); }
+                self.emit_modrm(5, op0);
+                return true;
+            }
+            if nops != 2 && nops != 3 {
+                self.fail("x64: invalid imul operands");
+                return true;
+            }
+            let mut imm: X64Operand = x64_default_op();
+            if nops == 3 { imm = op0; } else if op0.kind == X64_OP_IMM { imm = op0; }
+            let mut src: X64Operand = op0;
+            if nops == 3 { src = op1; } else if op0.kind == X64_OP_IMM { src = op1; }
+            let mut dst: X64Operand = op1;
+            if nops == 3 { dst = op2; }
+            if dst.kind != X64_OP_REG {
+                self.fail("x64: imul destination must be register");
+                return true;
+            }
+            if nops == 2 && op0.kind != X64_OP_IMM {
+                if src.kind != X64_OP_REG && src.kind != X64_OP_MEM {
+                    self.fail("x64: invalid imul source");
+                    return true;
+                }
+                if sz == 16 { self.emit8(0x66); }
+                self.emit_rex(sz == 64, dst.reg, x64_rm_index(src), x64_rm_code(src), false);
+                self.emit8(0x0F);
+                self.emit8(0xAF);
+                self.emit_modrm(dst.reg, src);
+                return true;
+            }
+            let imm_op: X64Operand = imm;
+            if nops == 2 {
+                if op0.kind != X64_OP_IMM || op1.kind != X64_OP_REG {
+                    self.fail("x64: invalid two-operand imul");
+                    return true;
+                }
+            }
+            if imm_op.kind != X64_OP_IMM {
+                self.fail("x64: imul requires immediate");
+                return true;
+            }
+            if sz == 16 { self.emit8(0x66); }
+            let mut rmop: X64Operand = src;
+            if nops == 2 { rmop = dst; }
+            if rmop.kind != X64_OP_REG && rmop.kind != X64_OP_MEM {
+                self.fail("x64: invalid imul source");
+                return true;
+            }
+            self.emit_rex(sz == 64, dst.reg, x64_rm_index(rmop), x64_rm_code(rmop), false);
+            if !imm_op.symbolic && imm_op.imm >= -128 && imm_op.imm <= 127 {
+                self.emit8(0x6B);
+                self.emit_modrm(dst.reg, rmop);
+                self.emit8((imm_op.imm & 255) as u8);
+            } else {
+                self.emit8(0x69);
+                self.emit_modrm(dst.reg, rmop);
+                if imm_op.symbolic {
+                    self.emit_abs_fixup(X64_FIX_ABS32, imm_op.sym, imm_op.sym_addend, 4);
+                } else {
+                    self.emit32(imm_op.imm as u64);
+                }
+            }
+            return true;
+        }
+        let mut is_div: bool = false;
+        let mut signed: bool = false;
+        let mut divsz: i64 = 0;
+        if mn.eq_cstr("idivb") { is_div = true; signed = true; divsz = 8; }
+        else if mn.eq_cstr("idivw") { is_div = true; signed = true; divsz = 16; }
+        else if mn.eq_cstr("idivl") { is_div = true; signed = true; divsz = 32; }
+        else if mn.eq_cstr("idivq") { is_div = true; signed = true; divsz = 64; }
+        else if mn.eq_cstr("divb") { is_div = true; divsz = 8; }
+        else if mn.eq_cstr("divw") { is_div = true; divsz = 16; }
+        else if mn.eq_cstr("divl") { is_div = true; divsz = 32; }
+        else if mn.eq_cstr("divq") { is_div = true; divsz = 64; }
+        if is_div {
+            if nops != 1 || (op0.kind != X64_OP_REG && op0.kind != X64_OP_MEM) {
+                self.fail("x64: div/idiv requires register or memory");
+                return true;
+            }
+            if divsz == 16 { self.emit8(0x66); }
+            let force: bool = divsz == 8 && x64_byte_force(op0, -1, false);
+            self.emit_rex(divsz == 64, 0, x64_rm_index(op0), x64_rm_code(op0), force);
+            if divsz == 8 { self.emit8(0xF6); } else { self.emit8(0xF7); }
+            let mut dm: i64 = 6;
+            if signed { dm = 7; }
+            self.emit_modrm(dm, op0);
+            return true;
+        }
+        if mn.eq_cstr("mulb") || mn.eq_cstr("mulw") || mn.eq_cstr("mull") || mn.eq_cstr("mulq") {
+            if nops != 1 || (op0.kind != X64_OP_REG && op0.kind != X64_OP_MEM) {
+                self.fail("x64: mul requires register or memory");
+                return true;
+            }
+            let sz: i64 = x64_mnemonic_suffix(mn);
+            if sz == 16 { self.emit8(0x66); }
+            let force: bool = sz == 8 && x64_byte_force(op0, -1, false);
+            self.emit_rex(sz == 64, 0, x64_rm_index(op0), x64_rm_code(op0), force);
+            if sz == 8 { self.emit8(0xF6); } else { self.emit8(0xF7); }
+            self.emit_modrm(4, op0);
+            return true;
+        }
+        return false;
+    }
+
+    fn encode_atomic(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let mb: []u8 = mn.slice(0, mn.len());
+        if mb.len < 2 {
+            return false;
+        }
+        let sz: i64 = x64_suffix_char(mb[mb.len - 1]);
+        if sz == 0 {
+            return false;
+        }
+        let base: String = x64_slice_string(mb, 0, mb.len - 1);
+        let is_xchg: bool = base.eq_cstr("xchg");
+        let is_xadd: bool = base.eq_cstr("xadd");
+        let is_cmpxchg: bool = base.eq_cstr("cmpxchg");
+        if !is_xchg && !is_xadd && !is_cmpxchg {
+            return false;
+        }
+        if ops.size() != 2 {
+            self.fail("x64: atomic instruction requires two operands");
+            return true;
+        }
+        let src: X64Operand = x64_op_at(ops, 0);
+        let dst: X64Operand = x64_op_at(ops, 1);
+        if src.kind != X64_OP_REG || (dst.kind != X64_OP_REG && dst.kind != X64_OP_MEM) {
+            self.fail("x64: invalid atomic form");
+            return true;
+        }
+        if sz == 16 {
+            self.emit8(0x66);
+        }
+        let force: bool = sz == 8 && x64_byte_force(dst, src.reg, true);
+        self.emit_rex(sz == 64, src.reg, x64_rm_index(dst), x64_rm_code(dst), force);
+        if is_xchg {
+            if sz == 8 { self.emit8(0x86); } else { self.emit8(0x87); }
+        } else {
+            self.emit8(0x0F);
+            if is_xadd {
+                if sz == 8 { self.emit8(0xC0); } else { self.emit8(0xC1); }
+            } else {
+                if sz == 8 { self.emit8(0xB0); } else { self.emit8(0xB1); }
+            }
+        }
+        self.emit_modrm(src.reg, dst);
+        return true;
+    }
+
+    fn encode_misc(self, mn: String, ops: Vector<X64Operand>) -> bool {
+        let nops: i64 = ops.size();
+        let op0: X64Operand = x64_op_at(ops, 0);
+        let op1: X64Operand = x64_op_at(ops, 1);
+        if mn.eq_cstr("popcntq") || mn.eq_cstr("popcntl") || mn.eq_cstr("lzcntq") || mn.eq_cstr("lzcntl") || mn.eq_cstr("tzcntq") || mn.eq_cstr("tzcntl") || mn.eq_cstr("bsrq") || mn.eq_cstr("bsrl") || mn.eq_cstr("bsfq") || mn.eq_cstr("bsfl") {
+            if nops != 2 || op1.kind != X64_OP_REG || !(op0.kind == X64_OP_REG || op0.kind == X64_OP_MEM) {
+                self.fail("x64: invalid bit instruction form");
+                return true;
+            }
+            let mb: []u8 = mn.slice(0, mn.len());
+            let base: String = x64_slice_string(mb, 0, mb.len - 1);
+            let w: bool = mb[mb.len - 1] == 113;
+            let cnt: bool = base.eq_cstr("popcnt") || base.eq_cstr("lzcnt") || base.eq_cstr("tzcnt");
+            if cnt {
+                self.emit8(0xF3);
+            }
+            self.emit_rex_rm(w, op1.reg, op0, false);
+            self.emit8(0x0F);
+            let mut opc: u8 = 0xBC;
+            if base.eq_cstr("popcnt") { opc = 0xB8; }
+            else if base.eq_cstr("lzcnt") || base.eq_cstr("bsr") { opc = 0xBD; }
+            self.emit8(opc);
+            self.emit_modrm(op1.reg, op0);
+            return true;
+        }
+        if mn.eq_cstr("bswapq") || mn.eq_cstr("bswapl") {
+            if nops != 1 || op0.kind != X64_OP_REG {
+                self.fail("x64: bswap requires register");
+                return true;
+            }
+            self.emit_rex(mn.eq_cstr("bswapq"), 0, -1, op0.reg, false);
+            self.emit8(0x0F);
+            self.emit8((0xC8 + (op0.reg & 7)) as u8);
+            return true;
+        }
+        if mn.eq_cstr("rdrandq") || mn.eq_cstr("rdrandl") || mn.eq_cstr("rdseedq") || mn.eq_cstr("rdseedl") {
+            if nops != 1 || op0.kind != X64_OP_REG {
+                self.fail("x64: rdrand/rdseed requires register");
+                return true;
+            }
+            let w: bool = mn.eq_cstr("rdrandq") || mn.eq_cstr("rdseedq");
+            let mut ext: i64 = 6;
+            if mn.eq_cstr("rdseedq") || mn.eq_cstr("rdseedl") { ext = 7; }
+            self.emit_rex(w, 0, -1, op0.reg, false);
+            self.emit8(0x0F);
+            self.emit8(0xC7);
+            self.emit_modrm(ext, op0);
+            return true;
+        }
+        if mn.eq_cstr("clflush") {
+            if nops != 1 || op0.kind != X64_OP_MEM {
+                self.fail("x64: clflush requires memory operand");
+                return true;
+            }
+            self.emit_rex_rm(false, 0, op0, false);
+            self.emit8(0x0F);
+            self.emit8(0xAE);
+            self.emit_modrm(7, op0);
+            return true;
+        }
+        if mn.eq_cstr("inb") || mn.eq_cstr("inw") || mn.eq_cstr("inl") || mn.eq_cstr("outb") || mn.eq_cstr("outw") || mn.eq_cstr("outl") {
+            let is_in: bool = mn.starts_with("in");
+            let mb: []u8 = mn.slice(0, mn.len());
+            let mut szc: u8 = mb[2];
+            if !is_in { szc = mb[3]; }
+            if szc != 98 && szc != 108 && szc == 119 {
+                self.emit8(0x66);
+            }
+            if is_in {
+                if nops >= 1 && op0.kind == X64_OP_IMM {
+                    if szc == 98 { self.emit8(0xE4); } else { self.emit8(0xE5); }
+                    self.emit8((op0.imm & 255) as u8);
+                } else {
+                    if szc == 98 { self.emit8(0xEC); } else { self.emit8(0xED); }
+                }
+                return true;
+            }
+            if nops >= 2 && op1.kind == X64_OP_IMM {
+                if szc == 98 { self.emit8(0xE6); } else { self.emit8(0xE7); }
+                self.emit8((op1.imm & 255) as u8);
+            } else {
+                if szc == 98 { self.emit8(0xEE); } else { self.emit8(0xEF); }
+            }
+            return true;
+        }
+        if mn.eq_cstr("lgdt") || mn.eq_cstr("lidt") || mn.eq_cstr("sgdt") || mn.eq_cstr("sidt") || mn.eq_cstr("invlpg") || mn.eq_cstr("lldt") || mn.eq_cstr("ltr") || mn.eq_cstr("sldt") || mn.eq_cstr("str") || mn.eq_cstr("lmsw") || mn.eq_cstr("smsw") {
+            if nops != 1 || (op0.kind != X64_OP_MEM && op0.kind != X64_OP_REG) {
+                self.fail("x64: system instruction requires memory or register operand");
+                return true;
+            }
+            if op0.kind == X64_OP_REG && (mn.eq_cstr("sldt") || mn.eq_cstr("str") || mn.eq_cstr("smsw")) {
+                self.emit8(0x66);
+            }
+            let mut op2: u8 = 0x01;
+            let mut ext: i64 = 0;
+            if mn.eq_cstr("lgdt") { op2 = 0x01; ext = 2; }
+            else if mn.eq_cstr("lidt") { op2 = 0x01; ext = 3; }
+            else if mn.eq_cstr("sgdt") { op2 = 0x01; ext = 0; }
+            else if mn.eq_cstr("sidt") { op2 = 0x01; ext = 1; }
+            else if mn.eq_cstr("invlpg") { op2 = 0x01; ext = 7; }
+            else if mn.eq_cstr("lldt") { op2 = 0x00; ext = 2; }
+            else if mn.eq_cstr("ltr") { op2 = 0x00; ext = 3; }
+            else if mn.eq_cstr("sldt") { op2 = 0x00; ext = 0; }
+            else if mn.eq_cstr("str") { op2 = 0x00; ext = 1; }
+            else if mn.eq_cstr("lmsw") { op2 = 0x01; ext = 6; }
+            else { op2 = 0x01; ext = 4; }
+            self.emit_rex_rm(false, 0, op0, false);
+            self.emit8(0x0F);
+            self.emit8(op2);
+            self.emit_modrm(ext, op0);
+            return true;
+        }
+        return false;
+    }
+
+    fn process_statement(self, s: []u8, lo0: i64, hi0: i64) -> void {
+        if self.failed {
+            return;
+        }
+        let lo: i64 = x64_ltrim(s, lo0, hi0);
+        let hi: i64 = x64_rtrim(s, lo, hi0);
+        if lo >= hi {
+            return;
+        }
+        if s[lo] == 35 {
+            return;
+        }
+        let mut i: i64 = lo;
+        let mut inq: bool = false;
+        let mut colon: i64 = -1;
+        while i < hi {
+            let c: u8 = s[i];
+            if c == 34 {
+                inq = !inq;
+            } else if !inq {
+                if c == 58 {
+                    colon = i;
+                    break;
+                }
+                if x64_is_space(c) {
+                    break;
+                }
+            }
+            i += 1;
+        }
+        if colon > lo {
+            let mut okchar: bool = true;
+            let c0: u8 = s[lo];
+            if !(x64_is_alpha(c0) || c0 == 46 || c0 == 36) {
+                okchar = false;
+            }
+            let mut k: i64 = lo;
+            while k < colon {
+                if !x64_is_label_char(s[k]) {
+                    okchar = false;
+                }
+                k += 1;
+            }
+            if okchar {
+                let name: String = x64_slice_string(s, lo, colon);
+                self.define_label(name);
+                let rest: i64 = x64_ltrim(s, colon + 1, hi);
+                if rest < hi {
+                    self.process_statement(s, rest, hi);
+                }
+                return;
+            }
+        }
+        let mut m: i64 = lo;
+        while m < hi && !x64_is_space(s[m]) {
+            m += 1;
+        }
+        let mn: String = x64_slice_string(s, lo, m);
+        let rest_lo: i64 = x64_ltrim(s, m, hi);
+        let mb: []u8 = mn.slice(0, mn.len());
+        if mb.len > 0 && mb[0] == 46 {
+            self.process_directive(mn, s, rest_lo, hi);
+        } else {
+            self.process_instruction(mn, s, rest_lo, hi);
+        }
+    }
+
+    fn process_instruction_at(self, s: []u8, lo0: i64, hi0: i64) -> void {
+        let lo: i64 = x64_ltrim(s, lo0, hi0);
+        let hi: i64 = x64_rtrim(s, lo, hi0);
+        if lo >= hi {
+            self.fail("x64: prefix requires an instruction");
+            return;
+        }
+        let mut m: i64 = lo;
+        while m < hi && !x64_is_space(s[m]) {
+            m += 1;
+        }
+        let mn: String = x64_slice_string(s, lo, m);
+        let rest_lo: i64 = x64_ltrim(s, m, hi);
+        self.process_instruction(mn, s, rest_lo, hi);
+    }
+
+    fn process_instruction(self, mn: String, s: []u8, lo: i64, hi: i64) -> void {
+        if self.failed {
+            return;
+        }
+        if mn.eq_cstr("lock") {
+            self.emit8(0xF0);
+            self.process_instruction_at(s, lo, hi);
+            return;
+        }
+        if mn.eq_cstr("rep") || mn.eq_cstr("repe") || mn.eq_cstr("repz") {
+            self.emit8(0xF3);
+            self.process_instruction_at(s, lo, hi);
+            return;
+        }
+        if mn.eq_cstr("repne") || mn.eq_cstr("repnz") {
+            self.emit8(0xF2);
+            self.process_instruction_at(s, lo, hi);
+            return;
+        }
+        let ops: Vector<X64Operand> = self.parse_operands(s, lo, hi);
+        if self.failed {
+            return;
+        }
+        self.encode_ins(mn, ops);
+    }
+
+    fn set_sec(self, sec: i64) -> void {
+        self.cur_sec = sec;
+    }
+
+    fn directive_section(self, s: []u8, lo0: i64, hi0: i64) -> void {
+        let mut lo: i64 = x64_ltrim(s, lo0, hi0);
+        let hi: i64 = x64_rtrim(s, lo, hi0);
+        if lo >= hi {
+            self.fail("x64: .section requires a name");
+            return;
+        }
+        if s[lo] == 34 {
+            lo += 1;
+        }
+        let mut m: i64 = lo;
+        while m < hi && !x64_is_space(s[m]) && s[m] != 44 && s[m] != 34 {
+            m += 1;
+        }
+        let nm: String = x64_slice_string(s, lo, m);
+        if nm.starts_with(".note") || nm.starts_with(".comment") || nm.starts_with(".debug") {
+            return;
+        }
+        if nm.eq_cstr(".text") || nm.starts_with(".text.") {
+            self.cur_sec = X64_SEC_TEXT;
+        } else if nm.eq_cstr(".rodata") || nm.starts_with(".rodata.") {
+            self.cur_sec = X64_SEC_RODATA;
+        } else if nm.eq_cstr(".data") || nm.starts_with(".data.") {
+            self.cur_sec = X64_SEC_DATA;
+        } else if nm.eq_cstr(".bss") || nm.starts_with(".bss.") {
+            self.cur_sec = X64_SEC_BSS;
+        } else {
+            self.fail("x64: unsupported section");
+        }
+    }
+
+    fn emit_data_items(self, s: []u8, lo0: i64, hi0: i64, isz: i64) -> void {
+        let lo: i64 = x64_ltrim(s, lo0, hi0);
+        let hi: i64 = x64_rtrim(s, lo, hi0);
+        if lo >= hi {
+            self.fail("x64: data directive requires operands");
+            return;
+        }
+        let mut start: i64 = lo;
+        let mut i: i64 = lo;
+        while i <= hi {
+            let mut c: u8 = 44;
+            if i < hi { c = s[i]; }
+            if c == 44 {
+                let il: i64 = x64_ltrim(s, start, i);
+                let ih: i64 = x64_rtrim(s, il, i);
+                if il >= ih {
+                    self.fail("x64: empty data item");
+                    return;
+                }
+                let nr: X64Num = x64_parse_num(s, il, ih);
+                if nr.ok {
+                    self.emit_imm(nr.val, isz);
+                } else {
+                    let sr: X64SymRef = x64_parse_sym_ref(s, il, ih, true);
+                    if !sr.ok {
+                        self.fail("x64: invalid data item");
+                        return;
+                    }
+                    if isz == 1 {
+                        self.fail("x64: .byte requires numeric operands");
+                        return;
+                    } else if isz == 2 {
+                        self.emit_abs_fixup(X64_FIX_ABS16, sr.sym, sr.addend, 2);
+                    } else if isz == 4 {
+                        self.emit_abs_fixup(X64_FIX_ABS32, sr.sym, sr.addend, 4);
+                    } else {
+                        self.emit_abs_fixup(X64_FIX_ABS64, sr.sym, sr.addend, 8);
+                    }
+                }
+                start = i + 1;
+            }
+            i += 1;
+        }
+    }
+
+    fn emit_strings(self, s: []u8, lo0: i64, hi0: i64, zero_each: bool) -> void {
+        let hi: i64 = x64_rtrim(s, lo0, hi0);
+        let mut p: i64 = x64_ltrim(s, lo0, hi);
+        let mut any: bool = false;
+        while p < hi {
+            let c: u8 = s[p];
+            if c == 44 || x64_is_space(c) {
+                p += 1;
+                continue;
+            }
+            if c != 34 {
+                self.fail("x64: string directive requires quoted string");
+                return;
+            }
+            any = true;
+            p += 1;
+            let mut closed: bool = false;
+            while p < hi {
+                let ch: u8 = s[p];
+                if ch == 34 {
+                    p += 1;
+                    closed = true;
+                    break;
+                }
+                if ch == 92 && p + 1 < hi {
+                    p += 1;
+                    let e: u8 = s[p];
+                    if e == 110 {
+                        self.emit8(10);
+                    } else if e == 114 {
+                        self.emit8(13);
+                    } else if e == 116 {
+                        self.emit8(9);
+                    } else if e == 48 {
+                        self.emit8(0);
+                    } else if e == 92 {
+                        self.emit8(92);
+                    } else if e == 34 {
+                        self.emit8(34);
+                    } else if e == 97 {
+                        self.emit8(7);
+                    } else if e == 98 {
+                        self.emit8(8);
+                    } else if e == 102 {
+                        self.emit8(12);
+                    } else if e == 118 {
+                        self.emit8(11);
+                    } else if e == 120 {
+                        let mut val: i64 = 0;
+                        let mut cnt: i64 = 0;
+                        while cnt < 2 && p + 1 < hi {
+                            let hv: i64 = x64_hex_val(s[p + 1]);
+                            if hv < 0 {
+                                break;
+                            }
+                            val = val * 16 + hv;
+                            p += 1;
+                            cnt += 1;
+                        }
+                        self.emit8((val & 255) as u8);
+                    } else {
+                        self.emit8(e);
+                    }
+                    p += 1;
+                } else {
+                    self.emit8(ch);
+                    p += 1;
+                }
+            }
+            if !closed {
+                self.fail("x64: unterminated string in directive");
+                return;
+            }
+            if zero_each {
+                self.emit8(0);
+            }
+        }
+        if !any {
+            self.fail("x64: string directive requires quoted string");
+        }
+    }
+
+    fn process_directive(self, mn: String, s: []u8, lo0: i64, hi0: i64) -> void {
+        let lo: i64 = x64_ltrim(s, lo0, hi0);
+        let hi: i64 = x64_rtrim(s, lo, hi0);
+        if mn.eq_cstr(".text") { self.cur_sec = X64_SEC_TEXT; return; }
+        if mn.eq_cstr(".rodata") { self.cur_sec = X64_SEC_RODATA; return; }
+        if mn.eq_cstr(".data") { self.cur_sec = X64_SEC_DATA; return; }
+        if mn.eq_cstr(".bss") { self.cur_sec = X64_SEC_BSS; return; }
+        if mn.eq_cstr(".section") { self.directive_section(s, lo, hi); return; }
+        if mn.eq_cstr(".code64") { return; }
+        if mn.eq_cstr(".code16") || mn.eq_cstr(".code32") {
+            self.fail("x64: only 64-bit mode is supported");
+            return;
+        }
+        if mn.eq_cstr(".loc") {
+            let mut p: i64 = lo;
+            while p < hi && !x64_is_space(s[p]) { p += 1; }
+            let f1: X64Num = x64_parse_num(s, lo, p);
+            let mut q: i64 = x64_ltrim(s, p, hi);
+            let mut r: i64 = q;
+            while r < hi && !x64_is_space(s[r]) { r += 1; }
+            let n2: X64Num = x64_parse_num(s, q, r);
+            if f1.ok && n2.ok {
+                self.loc_file = f1.val;
+                self.loc_line = n2.val;
+            }
+            return;
+        }
+        if mn.eq_cstr(".file") || mn.eq_cstr(".ident") || mn.eq_cstr(".cfi_startproc") || mn.eq_cstr(".cfi_endproc") {
+            return;
+        }
+        if mn.starts_with(".cfi_") {
+            return;
+        }
+        if mn.eq_cstr(".globl") || mn.eq_cstr(".global") {
+            if lo >= hi { self.fail("x64: .globl requires symbol"); return; }
+            let mut m: i64 = lo;
+            while m < hi && !x64_is_space(s[m]) && s[m] != 44 { m += 1; }
+            let name: String = x64_slice_string(s, lo, m);
+            let idx: i64 = self.get_or_add_label(name);
+            let mut l: X64Label = self.labels.get(idx);
+            l.global = true;
+            self.labels.set(idx, l);
+            return;
+        }
+        if mn.eq_cstr(".weak") {
+            if lo >= hi { self.fail("x64: .weak requires symbol"); return; }
+            let mut m: i64 = lo;
+            while m < hi && !x64_is_space(s[m]) && s[m] != 44 { m += 1; }
+            let name: String = x64_slice_string(s, lo, m);
+            let idx: i64 = self.get_or_add_label(name);
+            let mut l: X64Label = self.labels.get(idx);
+            l.weak = true;
+            l.global = true;
+            self.labels.set(idx, l);
+            return;
+        }
+        if mn.eq_cstr(".hidden") {
+            if lo >= hi { self.fail("x64: .hidden requires symbol"); return; }
+            let mut m: i64 = lo;
+            while m < hi && !x64_is_space(s[m]) && s[m] != 44 { m += 1; }
+            let name: String = x64_slice_string(s, lo, m);
+            let idx: i64 = self.get_or_add_label(name);
+            let mut l: X64Label = self.labels.get(idx);
+            l.hidden = true;
+            self.labels.set(idx, l);
+            return;
+        }
+        if mn.eq_cstr(".extern") {
+            if lo >= hi { self.fail("x64: .extern requires symbol"); return; }
+            let mut m: i64 = lo;
+            while m < hi && !x64_is_space(s[m]) && s[m] != 44 { m += 1; }
+            let name: String = x64_slice_string(s, lo, m);
+            let idx: i64 = self.get_or_add_label(name);
+            let mut l: X64Label = self.labels.get(idx);
+            l.global = true;
+            self.labels.set(idx, l);
+            return;
+        }
+        if mn.eq_cstr(".type") {
+            if lo >= hi { self.fail("x64: .type requires symbol and type"); return; }
+            let mut m: i64 = lo;
+            while m < hi && !x64_is_space(s[m]) && s[m] != 44 { m += 1; }
+            let name: String = x64_slice_string(s, lo, m);
+            let mut p: i64 = m;
+            while p < hi && x64_is_space(s[p]) {
+                p += 1;
+            }
+            if p < hi && s[p] == 44 {
+                p += 1;
+            }
+            p = x64_ltrim(s, p, hi);
+            let tail: String = x64_slice_string(s, p, hi);
+            let mut st: i64 = 0;
+            if tail.find("@function") >= 0 || tail.find("%function") >= 0 {
+                st = 2;
+            } else if tail.find("@object") >= 0 || tail.find("%object") >= 0 {
+                st = 1;
+            } else if tail.find("@notype") >= 0 || tail.find("%notype") >= 0 {
+                st = 0;
+            } else {
+                self.fail("x64: unknown .type kind");
+                return;
+            }
+            let idx: i64 = self.get_or_add_label(name);
+            let mut l: X64Label = self.labels.get(idx);
+            l.symtype = st;
+            self.labels.set(idx, l);
+            return;
+        }
+        if mn.eq_cstr(".size") {
+            if lo >= hi { self.fail("x64: .size requires symbol"); return; }
+            let mut m: i64 = lo;
+            while m < hi && !x64_is_space(s[m]) && s[m] != 44 { m += 1; }
+            let name: String = x64_slice_string(s, lo, m);
+            let mut p: i64 = m;
+            while p < hi && x64_is_space(s[p]) {
+                p += 1;
+            }
+            if p < hi && s[p] == 44 {
+                p += 1;
+            }
+            p = x64_ltrim(s, p, hi);
+            let nr: X64Num = x64_parse_num(s, p, hi);
+            if !nr.ok {
+                return;
+            }
+            let idx: i64 = self.get_or_add_label(name);
+            let mut l: X64Label = self.labels.get(idx);
+            l.size = nr.val;
+            self.labels.set(idx, l);
+            return;
+        }
+        if mn.eq_cstr(".byte") { self.emit_data_items(s, lo, hi, 1); return; }
+        if mn.eq_cstr(".word") || mn.eq_cstr(".short") { self.emit_data_items(s, lo, hi, 2); return; }
+        if mn.eq_cstr(".long") || mn.eq_cstr(".int") { self.emit_data_items(s, lo, hi, 4); return; }
+        if mn.eq_cstr(".quad") { self.emit_data_items(s, lo, hi, 8); return; }
+        if mn.eq_cstr(".ascii") { self.emit_strings(s, lo, hi, false); return; }
+        if mn.eq_cstr(".asciz") || mn.eq_cstr(".asciiz") || mn.eq_cstr(".string") { self.emit_strings(s, lo, hi, true); return; }
+        if mn.eq_cstr(".zero") || mn.eq_cstr(".space") {
+            let nr: X64Num = x64_parse_num(s, lo, hi);
+            if !nr.ok || nr.val < 0 {
+                self.fail("x64: invalid .zero size");
+                return;
+            }
+            let mut k: i64 = 0;
+            while k < nr.val {
+                self.emit8(0);
+                k += 1;
+            }
+            return;
+        }
+        if mn.eq_cstr(".align") || mn.eq_cstr(".balign") {
+            let nr: X64Num = x64_parse_num(s, lo, hi);
+            if !nr.ok || nr.val <= 0 {
+                self.fail("x64: invalid .align value");
+                return;
+            }
+            self.align_to(nr.val);
+            return;
+        }
+        if mn.eq_cstr(".p2align") {
+            let nr: X64Num = x64_parse_num(s, lo, hi);
+            if !nr.ok || nr.val < 0 || nr.val > 16 {
+                self.fail("x64: invalid .p2align value");
+                return;
+            }
+            let a: i64 = 1 << nr.val;
+            if self.cur_sec == X64_SEC_TEXT && a > self.text_align {
+                self.text_align = a;
+            } else if self.cur_sec == X64_SEC_RODATA && a > self.rodata_align {
+                self.rodata_align = a;
+            } else if self.cur_sec == X64_SEC_DATA && a > self.data_align {
+                self.data_align = a;
+            } else if self.cur_sec == X64_SEC_BSS && a > self.bss_align {
+                self.bss_align = a;
+            }
+            while (self.cur_offset() % a) != 0 {
+                if self.cur_sec == X64_SEC_TEXT {
+                    self.emit8(0x90);
+                } else {
+                    self.emit8(0);
+                }
+            }
+            return;
+        }
+        if mn.eq_cstr(".org") {
+            let nr: X64Num = x64_parse_num(s, lo, hi);
+            if !nr.ok || nr.val < 0 {
+                self.fail("x64: invalid .org offset");
+                return;
+            }
+            if self.cur_offset() > nr.val {
+                self.fail("x64: .org moves backwards");
+                return;
+            }
+            while self.cur_offset() < nr.val {
+                self.emit8(0);
+            }
+            return;
+        }
+        self.fail("x64: unsupported directive");
+    }
+
+    fn patch_u32(self, sec: i64, off: i64, v: u64) -> void {
+        let b0: u8 = (v & 255) as u8;
+        let b1: u8 = ((v >> 8) & 255) as u8;
+        let b2: u8 = ((v >> 16) & 255) as u8;
+        let b3: u8 = ((v >> 24) & 255) as u8;
+        if sec == X64_SEC_RODATA {
+            self.rodata.set(off, b0);
+            self.rodata.set(off + 1, b1);
+            self.rodata.set(off + 2, b2);
+            self.rodata.set(off + 3, b3);
+        } else if sec == X64_SEC_DATA {
+            self.data.set(off, b0);
+            self.data.set(off + 1, b1);
+            self.data.set(off + 2, b2);
+            self.data.set(off + 3, b3);
+        } else {
+            self.text.set(off, b0);
+            self.text.set(off + 1, b1);
+            self.text.set(off + 2, b2);
+            self.text.set(off + 3, b3);
+        }
+    }
+
+    fn resolve_fixups(self) -> void {
+        let n: i64 = self.fixups.size();
+        let mut i: i64 = 0;
+        while i < n {
+            let mut f: X64Fixup = self.fixups.get(i);
+            if !f.resolved && (f.kind == X64_FIX_PC32 || f.kind == X64_FIX_PLT32) {
+                let li: i64 = self.find_label(&f.sym);
+                if li >= 0 {
+                    let l: X64Label = self.labels.get(li);
+                    if l.defined && l.sec == f.sec {
+                        let disp: i64 = l.offset + f.addend - f.offset;
+                        self.patch_u32(f.sec, f.offset, disp as u64);
+                        f.resolved = true;
+                        self.fixups.set(i, f);
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn assemble(self, source: *u8) -> bool {
+        self.reset();
+        let src: String = String.from_cstr(source);
+        let b: []u8 = src.slice(0, src.len());
+        let n: i64 = b.len;
+        let mut start: i64 = 0;
+        let mut i: i64 = 0;
+        let mut inq: bool = false;
+        let mut esc: bool = false;
+        while i < n {
+            let c: u8 = b[i];
+            if inq {
+                if esc {
+                    esc = false;
+                } else if c == 92 {
+                    esc = true;
+                } else if c == 34 {
+                    inq = false;
+                }
+            } else {
+                if c == 34 {
+                    inq = true;
+                } else if c == 10 {
+                    self.process_statement(b, start, i);
+                    if self.failed {
+                        return false;
+                    }
+                    self.cur_line += 1;
+                    start = i + 1;
+                } else if c == 59 {
+                    self.process_statement(b, start, i);
+                    if self.failed {
+                        return false;
+                    }
+                    start = i + 1;
+                }
+            }
+            i += 1;
+        }
+        if start < n {
+            self.process_statement(b, start, n);
+        }
+        if self.failed {
+            return false;
+        }
+        self.resolve_fixups();
+        return !self.failed;
+    }
+
+    fn to_elf_object(self) -> ElfObject {
+        self.resolve_fixups();
+        let mut obj: ElfObject = ElfObject.new();
+        let mut dummy: [u8; 1] = [0];
+        let mut empty: []u8 = dummy[0..0];
+        let mut ts: []u8 = empty;
+        if self.text.size() > 0 {
+            ts = self.text.slice(0, self.text.size());
+        }
+        let mut rs: []u8 = empty;
+        if self.rodata.size() > 0 {
+            rs = self.rodata.slice(0, self.rodata.size());
+        }
+        let mut ds: []u8 = empty;
+        if self.data.size() > 0 {
+            ds = self.data.slice(0, self.data.size());
+        }
+        let text_idx: i32 = obj.add_section_data(".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, self.text_align as u64, ts);
+        let ro_idx: i32 = obj.add_section_data(".rodata", SHT_PROGBITS, SHF_ALLOC, self.rodata_align as u64, rs);
+        let data_idx: i32 = obj.add_section_data(".data", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, self.data_align as u64, ds);
+        let bss_idx: i32 = obj.add_section(".bss", SHT_NOBITS, SHF_ALLOC | SHF_WRITE, self.bss_align as u64, self.bss_size as u64);
+        let mut sym_names: Vector<String> = Vector<String>.new();
+        let mut sym_idxs: Vector<i32> = Vector<i32>.new();
+        let nl: i64 = self.labels.size();
+        let mut li: i64 = 0;
+        while li < nl {
+            let l: X64Label = self.labels.get(li);
+            if l.defined {
+                let mut esec: i32 = text_idx;
+                if l.sec == X64_SEC_RODATA {
+                    esec = ro_idx;
+                } else if l.sec == X64_SEC_DATA {
+                    esec = data_idx;
+                } else if l.sec == X64_SEC_BSS {
+                    esec = bss_idx;
+                }
+                let mut st: u8 = 0;
+                if l.symtype == 1 {
+                    st = ELF_STT_OBJECT;
+                } else if l.symtype == 2 {
+                    st = ELF_STT_FUNC;
+                } else if l.symtype == 3 {
+                    st = ELF_STT_SECTION;
+                }
+                let mut sidx: i32 = 0;
+                if l.weak {
+                    if l.hidden {
+                        sidx = obj.add_weak_hidden(l.name.cstr(), esec, l.offset as u64, l.size as u64, st);
+                    } else {
+                        sidx = obj.add_weak(l.name.cstr(), esec, l.offset as u64, l.size as u64, st);
+                    }
+                } else if l.global {
+                    if l.hidden {
+                        sidx = obj.add_global_hidden(l.name.cstr(), esec, l.offset as u64, l.size as u64, st);
+                    } else {
+                        sidx = obj.add_global(l.name.cstr(), esec, l.offset as u64, l.size as u64, st);
+                    }
+                } else {
+                    if l.hidden {
+                        sidx = obj.add_local_hidden(l.name.cstr(), esec, l.offset as u64, l.size as u64, st);
+                    } else {
+                        sidx = obj.add_local(l.name.cstr(), esec, l.offset as u64, l.size as u64, st);
+                    }
+                }
+                sym_names.push(l.name);
+                sym_idxs.push(sidx);
+            }
+            li += 1;
+        }
+        let nf: i64 = self.fixups.size();
+        let mut fi: i64 = 0;
+        while fi < nf {
+            let f: X64Fixup = self.fixups.get(fi);
+            if !f.resolved {
+                let mut found: i64 = -1;
+                let mut sj: i64 = 0;
+                while sj < sym_names.size() {
+                    if sym_names.get(sj).eq_cstr(f.sym.cstr()) {
+                        found = sym_idxs.get(sj) as i64;
+                    }
+                    sj += 1;
+                }
+                if found < 0 {
+                    let mut weak: bool = false;
+                    let mut hidden: bool = false;
+                    let mut ut: u8 = 0;
+                    let lx: i64 = self.find_label(&f.sym);
+                    if lx >= 0 {
+                        let l: X64Label = self.labels.get(lx);
+                        weak = l.weak;
+                        hidden = l.hidden;
+                        if l.symtype == 1 {
+                            ut = ELF_STT_OBJECT;
+                        } else if l.symtype == 2 {
+                            ut = ELF_STT_FUNC;
+                        }
+                    }
+                    let s: i32 = obj.add_undefined(f.sym.cstr(), ut, weak, hidden);
+                    sym_names.push(f.sym);
+                    sym_idxs.push(s);
+                    found = s as i64;
+                }
+                let mut fsec: i32 = text_idx;
+                if f.sec == X64_SEC_RODATA {
+                    fsec = ro_idx;
+                } else if f.sec == X64_SEC_DATA {
+                    fsec = data_idx;
+                }
+                let mut rt: u32 = R_X86_64_PC32;
+                if f.kind == X64_FIX_PLT32 {
+                    rt = R_X86_64_PLT32;
+                } else if f.kind == X64_FIX_ABS64 {
+                    rt = R_X86_64_64;
+                } else if f.kind == X64_FIX_ABS32 {
+                    rt = R_X86_64_32;
+                } else if f.kind == X64_FIX_ABS16 {
+                    rt = X64_R_X86_64_16;
+                } else if f.kind == X64_FIX_GOTPCREL {
+                    rt = 9;
+                }
+                obj.add_reloc(fsec, f.offset as u64, rt, found as i32, f.addend);
+            }
+            fi += 1;
+        }
+        obj.add_gnu_stack_note();
+        return obj;
+    }
+
+    fn save_object(self, path: *u8) -> bool {
+        let mut obj: ElfObject = self.to_elf_object();
+        return obj.save(path);
+    }
+
+    fn text_slice(self) -> []u8 {
+        return self.text.slice(0, self.text.size());
+    }
+
+    fn rodata_slice(self) -> []u8 {
+        return self.rodata.slice(0, self.rodata.size());
+    }
+
+    fn data_slice(self) -> []u8 {
+        return self.data.slice(0, self.data.size());
+    }
+
+    fn text_len(self) const -> i64 {
+        return self.text.size();
+    }
+
+    fn rodata_len(self) const -> i64 {
+        return self.rodata.size();
+    }
+
+    fn data_len(self) const -> i64 {
+        return self.data.size();
+    }
+
+    fn bss_len(self) const -> i64 {
+        return self.bss_size;
+    }
+
+    fn label_offset(self, name: *u8) -> i64 {
+        let s: String = String.from_cstr(name);
+        let li: i64 = self.find_label(&s);
+        if li < 0 {
+            return -1;
+        }
+        let l: X64Label = self.labels.get(li);
+        if !l.defined {
+            return -1;
+        }
+        return l.offset;
+    }
+
+    fn label_section(self, name: *u8) -> i64 {
+        let s: String = String.from_cstr(name);
+        let li: i64 = self.find_label(&s);
+        if li < 0 {
+            return -1;
+        }
+        let l: X64Label = self.labels.get(li);
+        if !l.defined {
+            return -1;
+        }
+        return l.sec;
+    }
+
+    fn has_label(self, name: *u8) -> bool {
+        return self.label_offset(name) >= 0;
+    }
+
+    fn fixup_count(self) const -> i64 {
+        return self.fixups.size();
+    }
+
+    fn unresolved_fixup_count(self) const -> i64 {
+        let mut c: i64 = 0;
+        let mut i: i64 = 0;
+        while i < self.fixups.size() {
+            let f: X64Fixup = self.fixups.get(i);
+            if !f.resolved {
+                c += 1;
+            }
+            i += 1;
+        }
+        return c;
+    }
+
+    fn set_label_size(self, name: *u8, size: i64) -> void {
+        let s: String = String.from_cstr(name);
+        let li: i64 = self.find_label(&s);
+        if li < 0 {
+            return;
+        }
+        let mut l: X64Label = self.labels.get(li);
+        l.size = size;
+        self.labels.set(li, l);
+    }
+}
+
+type Asm = X64;
+
+fn new_x64() -> X64 {
+    return X64.new();
+}
+
+fn assemble_x64(source: *u8) -> X64 {
+    let mut a: X64 = X64.new();
+    a.assemble(source);
+    return a;
+}

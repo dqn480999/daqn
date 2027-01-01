@@ -4,7 +4,7 @@
 Компилятор написан на C++17, не использует внешний ассемблер и сам
 генерирует машинный код и ELF64-объекты.
 
-Версия: 0.47.0.
+Версия: 0.48.0.
 
 ## Документация
 
@@ -100,7 +100,9 @@
   `std/path.dqn`, `std/args.dqn`, `std/test.dqn`, `std/fileio.dqn`,
   `std/string.dqn`, `std/fs.dqn`, `std/process.dqn`, `std/format.dqn`.
   Компилятор на daqn: `selfhost/lexer.dqn`, `selfhost/ast.dqn`,
-  `selfhost/parser.dqn`, `selfhost/elf.dqn` (см. `docs/SELFHOST.md`).
+  `selfhost/parser.dqn`, `selfhost/sema.dqn`, `selfhost/x64.dqn`,
+  `selfhost/elf.dqn`, общий журнал команды `selfhost/CHAT.md` и целевой
+  интеграционный файл `selfhost/e2e_test.dqn` (см. `docs/SELFHOST.md`).
 - Инструменты разработки: команда `daqn test` (запуск программ с `main` или
   синтез обвязки для `test_*`, фильтр, `std/test`), отладочная информация
   `-g`/`--debug` (`.loc` и DWARF `.debug_line` в ELF-объектах и исполняемых
@@ -239,9 +241,9 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 
 ## Тесты и примеры
 
-`make test` запускает `tests/run.sh`. Всего 190 тестов:
+`make test` запускает `tests/run.sh`. Всего 192 теста:
 
-- 83 позитивные программы в `tests/pos`;
+- 85 позитивных программ в `tests/pos`;
 - 5 freestanding-программ в `tests/fs`;
 - 87 негативных тестов диагностики в `tests/err`;
 - 11 специальных проверок: связка с C, несколько объектных файлов, несколько

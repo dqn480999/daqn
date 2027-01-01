@@ -28,7 +28,7 @@ const R_X86_64_64: u32 = 1;
 const R_X86_64_PC32: u32 = 2;
 const R_X86_64_PLT32: u32 = 4;
 const R_X86_64_32: u32 = 10;
-const R_X86_64_16: u32 = 14;
+const R_X86_64_16: u32 = 12;
 
 type Section = struct {
     name: String,

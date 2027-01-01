@@ -46,6 +46,6 @@ rela 0 off=8 type=1 sym=msg addend=0
 rela 1 off=12 type=2 sym=helper addend=-4
 rela 2 off=16 type=4 sym=ext_fn addend=-4
 rela 3 off=20 type=10 sym=buf addend=0
-rela 4 off=24 type=14 sym=msg addend=2
+rela 4 off=24 type=12 sym=msg addend=2
 [ok] reloc entries match
 ALL OK

@@ -1884,7 +1884,7 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
         } else if (f.kind == 4) {
             relocs[fsec].push_back({f.offset, f.symbol, 10, f.addend});
         } else if (f.kind == 5) {
-            relocs[fsec].push_back({f.offset, f.symbol, 14, f.addend});
+            relocs[fsec].push_back({f.offset, f.symbol, 12, f.addend});
         } else if (f.kind == 1) {
             if (rec->defined && rec->section == fsec) {
                 int64_t rel = (int64_t)rec->value + f.addend - (int64_t)(f.offset + 4);

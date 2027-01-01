@@ -1,0 +1,135 @@
+== types_layout
+OK
+type Point -> Point kind=9 size=16 align=8
+  fields x:i64@0 y:i64@8
+type Tiny -> Tiny kind=9 size=5 align=1
+  fields a:u8@0 b:u32@1
+type IntPair -> Pair<i64, u8> kind=9 size=16 align=8
+  fields first:i64@0 second:u8@8
+type Callback -> fn(i64,*u8)->bool kind=7 size=8 align=8
+type Thunk -> closure()->void kind=8 size=16 align=8
+type Bytes -> []u8 kind=6 size=16 align=8
+global p : Point mut=false const=false
+global ip : Pair<i64, u8> mut=false const=false
+func use(fn(i64,*u8)->bool, closure()->void, []u8) -> i64 defined=true symbol=13
+== classes_interfaces
+OK
+type Shape -> Shape kind=11 size=16 align=8
+type Base -> Base kind=9 size=16 align=8
+  fields x:i64@8
+  class vtable=true abstract=false ifaces=0 vmethods area
+type Rect -> Rect kind=9 size=32 align=8
+  fields x:i64@8 w:i64@16 h:i64@24
+  class vtable=true abstract=false ifaces=1 vmethods area
+method Rect.area instance=true const=true virtual=false abstract=false sig=Rect.area(self)
+method Shape.area instance=true const=true virtual=false abstract=true sig=Shape.area(self)
+== generics
+OK
+inst Box$i64.new(i64) -> Box<i64> symbol=7 checked=true
+inst Box$i64.map$f64(*Box<i64>, fn(i64)->f64) -> Box<f64> symbol=13 checked=true
+inst Box$f64.new(f64) -> Box<f64> symbol=16 checked=true
+inst max$i64(i64, i64) -> i64 symbol=19 checked=true
+inst max$u8(u8, u8) -> u8 symbol=23 checked=true
+inst Box$f64.get(*Box<f64>) -> f64 symbol=27 checked=true
+type key Box$i64 -> Box<i64> size=8 align=8
+  fields value:i64@0
+== enums_match
+OK
+enum Color items Red=0 Green=5 Blue=6
+enum Mask items None=0 Read=1 Write=2 Exec=4 All=7
+type Color -> i64 kind=2 size=8 align=8
+type Expr -> Expr kind=10 size=24 align=8
+  variants Int(i64@0) Pair(i64@0, i64@8) Unit()
+type Mask -> u32 kind=2 size=4 align=4
+global M : u32 mut=false const=true
+== annotations_locals
+local p : Point
+local arr : [i64; 3]
+local sl : []i64
+local cb : closure(i64)->i64 lambda=closure(i64)->i64 captures=1
+local plain : fn(i64)->i64 lambda=fn(i64)->i64 captures=0
+local v : i64 call->i64 args=1 callee=16 funcinfo=4
+== statics
+OK
+== err_duplicates
+FAIL 2:1 duplicate type 'A'
+errors=3
+  2:1 duplicate type 'A'
+  4:4 function 'f' is defined more than once
+  6:5 duplicate global variable 'x'
+== err_types_literals
+FAIL 1:43 integer literal 300 does not fit in u8
+errors=4
+  1:43 integer literal 300 does not fit in u8
+  1:60 negative literal does not fit in i8
+  1:74 binary operator: integer types must match: i32 and i64; cast explicitly
+  1:88 undefined identifier 'missing'
+== err_assign_mut
+FAIL 2:35 cannot assign to an immutable binding; declare it with 'let mut'
+errors=2
+  2:35 cannot assign to an immutable binding; declare it with 'let mut'
+  2:67 cannot assign to an immutable binding; declare it with 'let mut'
+== err_returns_control
+FAIL 1:4 function 'f' may reach the end without returning a value of type i64
+errors=4
+  1:4 function 'f' may reach the end without returning a value of type i64
+  2:18 'break' outside of a loop
+  2:25 'continue' outside of a loop
+  3:24 a naked function may only contain asm statements
+== err_structs_literals
+FAIL 2:42 field 'x' is initialized more than once
+errors=4
+  2:42 field 'x' is initialized more than once
+  2:71 struct has no field 'z'
+  2:87 missing field 'x' in struct literal
+  2:117 initializer: expected [i64; 2], got [i64; 3]
+== err_interface
+FAIL 2:20 method 'f' of class 'Bad' has an incompatible signature for interface 'I'
+errors=2
+  2:20 method 'f' of class 'Bad' has an incompatible signature for interface 'I'
+  3:7 class 'Missing' does not implement method 'f' of interface 'I'
+== err_vtable
+FAIL 4:7 class 'V' cannot declare virtual methods because base class has no virtual methods
+errors=2
+  4:7 class 'V' cannot declare virtual methods because base class has no virtual methods
+  2:32 method 'f' of class 'Bad' overrides a virtual method with an incompatible signature
+== err_match_tagged
+FAIL 2:32 variant binding count does not match payload field count
+errors=3
+  2:32 variant binding count does not match payload field count
+  2:56 duplicate match variant 'E.A'
+  2:21 non-exhaustive match on enum 'E': missing variant 'C'
+== err_match_ranges
+FAIL 1:42 match range start exceeds its end
+errors=4
+  1:42 match range start exceeds its end
+  1:67 undefined identifier 'q'
+  1:67 match pattern must be a compile-time constant
+  1:120 match pattern: expected bool, got integer literal
+== err_generics
+FAIL 3:24 generic struct 'Box' expects 1 type arguments, got 2
+errors=5
+  3:24 generic struct 'Box' expects 1 type arguments, got 2
+  3:39 generic struct 'Box' expects 1 type arguments, got 2
+  3:73 generic struct 'Box' requires type arguments, use Box<...>
+  3:79 generic struct 'Box' requires type arguments, write Box<...> { ... }
+  3:112 initializer: expected i64, got *u8
+== err_generic_infer
+FAIL 2:37 cannot cast to aggregate type
+errors=4
+  2:37 cannot cast to aggregate type
+  3:51 array size must be positive
+  3:66 array repeat count must be positive
+  3:88 initializer: expected [i64; 2], got [i64; 3]
+== err_static_cast
+FAIL 2:1 static assertion failed: too small
+errors=5
+  2:1 static assertion failed: too small
+  3:67 cannot cast u32 to *void
+  3:90 cannot cast to aggregate type
+  3:103 sizeof(void) is not defined
+  3:118 offset_of requires a struct or slice type
+== err_closures
+FAIL 1:109 cannot return a closure from a function
+errors=1
+  1:109 cannot return a closure from a function

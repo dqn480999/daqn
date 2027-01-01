@@ -1,0 +1,586 @@
+import "std/io.dqn";
+import "std/fs.dqn";
+import "std/string.dqn";
+import "../../selfhost/elf.dqn";
+import "../../selfhost/x64.dqn";
+
+let mut checks_failed: i64 = 0;
+
+fn check(label: *u8, ok: bool) -> void {
+    if ok {
+        print("[ok] ");
+        println(label);
+    } else {
+        print("[FAIL] ");
+        println(label);
+        checks_failed += 1;
+    }
+}
+
+fn hex_digit(v: u64) -> i32 {
+    let d: i64 = (v & 15) as i64;
+    if d < 10 {
+        return (48 + d) as i32;
+    }
+    return (87 + d) as i32;
+}
+
+fn bytes_to_hex(b: []u8) -> String {
+    let mut s: String = String.new();
+    let mut i: i64 = 0;
+    while i < b.len {
+        s.push_byte(hex_digit((b[i] as u64) >> 4) as u8);
+        s.push_byte(hex_digit(b[i] as u64) as u8);
+        i += 1;
+    }
+    return s;
+}
+
+fn asm_hex(src: *u8) -> String {
+    let mut a: X64 = X64.new();
+    let ok: bool = a.assemble(src);
+    if !ok {
+        print("asm error: ");
+        println(a.error());
+        return String.from_cstr("ERR");
+    }
+    let sl: []u8 = a.text_slice();
+    return bytes_to_hex(sl);
+}
+
+fn check_asm(name: *u8, src: *u8, expected: *u8) -> void {
+    let got: String = asm_hex(src);
+    let ok: bool = got.eq_cstr(expected);
+    if !ok {
+        print(name);
+        print(": expected ");
+        print(expected);
+        print(" got ");
+        println(got.cstr());
+    }
+    check(name, ok);
+}
+
+fn get_u8(b: []u8, off: i64) -> u64 {
+    return b[off] as u64;
+}
+
+fn get_u16(b: []u8, off: i64) -> u64 {
+    return (b[off] as u64) | ((b[off + 1] as u64) << 8);
+}
+
+fn get_u32(b: []u8, off: i64) -> u64 {
+    return (b[off] as u64) | ((b[off + 1] as u64) << 8) | ((b[off + 2] as u64) << 16) | ((b[off + 3] as u64) << 24);
+}
+
+fn get_u64(b: []u8, off: i64) -> u64 {
+    return get_u32(b, off) | (get_u32(b, off + 4) << 32);
+}
+
+fn sh_off(b: []u8, idx: i64) -> i64 {
+    return (get_u64(b, 40) as i64) + idx * 64;
+}
+
+fn sh_name(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx));
+}
+
+fn sh_type(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 4);
+}
+
+fn sh_flags(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 8);
+}
+
+fn sh_offset(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 24);
+}
+
+fn sh_size(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 32);
+}
+
+fn sh_link(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 40);
+}
+
+fn sh_info(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 44);
+}
+
+fn sh_align(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 48);
+}
+
+fn sh_entsize(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 56);
+}
+
+fn cstr_eq_at(b: []u8, off: i64, lit: *u8) -> bool {
+    let mut i: i64 = 0;
+    while lit[i] != 0 {
+        if off + i >= b.len {
+            return false;
+        }
+        if b[off + i] != lit[i] {
+            return false;
+        }
+        i += 1;
+    }
+    if off + i >= b.len {
+        return false;
+    }
+    return b[off + i] == 0;
+}
+
+fn find_section(b: []u8, name: *u8) -> i64 {
+    let shnum: i64 = get_u16(b, 60) as i64;
+    let shstrndx: i64 = get_u16(b, 62) as i64;
+    let str_off: i64 = sh_offset(b, shstrndx) as i64;
+    let mut i: i64 = 1;
+    while i < shnum {
+        let no: i64 = sh_name(b, i) as i64;
+        if cstr_eq_at(b, str_off + no, name) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sym_entry_off(b: []u8, symtab: i64, strtab: i64, name: *u8) -> i64 {
+    let base: i64 = sh_offset(b, symtab) as i64;
+    let count: i64 = (sh_size(b, symtab) as i64) / 24;
+    let st: i64 = sh_offset(b, strtab) as i64;
+    let mut i: i64 = 1;
+    while i < count {
+        let e: i64 = base + i * 24;
+        let no: i64 = get_u32(b, e) as i64;
+        if cstr_eq_at(b, st + no, name) {
+            return e;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sym_name_offset(b: []u8, symtab: i64, strtab: i64, sym_index: u64) -> i64 {
+    let base: i64 = sh_offset(b, symtab) as i64;
+    let st: i64 = sh_offset(b, strtab) as i64;
+    let e: i64 = base + (sym_index as i64) * 24;
+    let no: i64 = get_u32(b, e) as i64;
+    return st + no;
+}
+
+fn rela_name_ok(r: []u8, rela: i64, idx: i64, symtab: i64, strtab: i64, expect_name: *u8, expect_type: u64, expect_off: u64, expect_addend: i64) -> bool {
+    let ro: i64 = sh_offset(r, rela) as i64;
+    let eo: i64 = ro + idx * 24;
+    let off: u64 = get_u64(r, eo);
+    let info: u64 = get_u64(r, eo + 8);
+    let add: i64 = get_u64(r, eo + 16) as i64;
+    let rtype: u64 = info & 4294967295;
+    let rsym: u64 = info >> 32;
+    let noff: i64 = sym_name_offset(r, symtab, strtab, rsym);
+    return off == expect_off && rtype == expect_type && add == expect_addend && cstr_eq_at(r, noff, expect_name);
+}
+
+fn expect_error(name: *u8, src: *u8) -> void {
+    let mut a: X64 = X64.new();
+    let ok: bool = a.assemble(src);
+    let msg: *u8 = a.error();
+    let mut n: i64 = 0;
+    while msg[n] != 0 {
+        n += 1;
+    }
+    check(name, !ok && n > 0 && a.error_line() > 0);
+}
+
+fn main() -> i32 {
+    println("== encodings ==");
+    check_asm("ret", "ret", "c3");
+    check_asm("leave", "leave", "c9");
+    check_asm("nop", "nop", "90");
+    check_asm("syscall", "syscall", "0f05");
+    check_asm("sysretq", "sysretq", "480f07");
+    check_asm("cqto", "cqto", "4899");
+    check_asm("cltd", "cltd", "99");
+    check_asm("cltq", "cltq", "4898");
+    check_asm("cwtl", "cwtl", "98");
+    check_asm("int3", "int3", "cc");
+    check_asm("int $0x80", "int $0x80", "cd80");
+    check_asm("ud2", "ud2", "0f0b");
+    check_asm("pause", "pause", "f390");
+    check_asm("cpuid", "cpuid", "0fa2");
+    check_asm("movq $42, %rax", "movq $42, %rax", "48c7c02a000000");
+    check_asm("movabsq $0x123456789abcdef0, %rax", "movabsq $0x123456789abcdef0, %rax", "48b8f0debc9a78563412");
+    check_asm("movq $-1, %rax", "movq $-1, %rax", "48c7c0ffffffff");
+    check_asm("movl $42, %eax", "movl $42, %eax", "b82a000000");
+    check_asm("movw $0x1234, %ax", "movw $0x1234, %ax", "66b83412");
+    check_asm("movb $7, %al", "movb $7, %al", "b007");
+    check_asm("movb $7, %dil", "movb $7, %dil", "40b707");
+    check_asm("movb $7, %r15b", "movb $7, %r15b", "41b707");
+    check_asm("movq %rdi, %rax", "movq %rdi, %rax", "4889f8");
+    check_asm("movq %r8, %r15", "movq %r8, %r15", "4d89c7");
+    check_asm("movl %edi, %eax", "movl %edi, %eax", "89f8");
+    check_asm("movw %ax, %bx", "movw %ax, %bx", "6689c3");
+    check_asm("movb %al, %bl", "movb %al, %bl", "88c3");
+    check_asm("movb %dil, %sil", "movb %dil, %sil", "4088fe");
+    check_asm("movb %r8b, %r15b", "movb %r8b, %r15b", "4588c7");
+    check_asm("movq 8(%rbp), %rax", "movq 8(%rbp), %rax", "488b4508");
+    check_asm("movq (%r12,%r13,8), %r9", "movq (%r12,%r13,8), %r9", "4f8b0cec");
+    check_asm("movq -256(%rbp), %rax", "movq -256(%rbp), %rax", "488b8500ffffff");
+    check_asm("movq (%rsp), %rax", "movq (%rsp), %rax", "488b0424");
+    check_asm("movq (%rbp), %rax", "movq (%rbp), %rax", "488b4500");
+    check_asm("movq 16(%rsp,%rax,4), %rcx", "movq 16(%rsp,%rax,4), %rcx", "488b4c8410");
+    check_asm("movq (%r13), %rax", "movq (%r13), %rax", "498b4500");
+    check_asm("movq 128(%r13), %rax", "movq 128(%r13), %rax", "498b8580000000");
+    check_asm("movq -128(%r13), %rax", "movq -128(%r13), %rax", "498b4580");
+    check_asm("movq %rax, 8(%rbp)", "movq %rax, 8(%rbp)", "48894508");
+    check_asm("movq %r8, (%r12,%r13,8)", "movq %r8, (%r12,%r13,8)", "4f8904ec");
+    check_asm("movl %eax, (%rdi)", "movl %eax, (%rdi)", "8907");
+    check_asm("movb %dil, 1(%rsi)", "movb %dil, 1(%rsi)", "40887e01");
+    check_asm("movq $42, 8(%rbp)", "movq $42, 8(%rbp)", "48c745082a000000");
+    check_asm("movl $42, (%rdi)", "movl $42, (%rdi)", "c7072a000000");
+    check_asm("movq $-200, (%rdi)", "movq $-200, (%rdi)", "48c70738ffffff");
+    check_asm("leaq 8(%rax), %rbx", "leaq 8(%rax), %rbx", "488d5808");
+    check_asm("leal (%rax), %eax", "leal (%rax), %eax", "8d00");
+    check_asm("leaw (%rax), %ax", "leaw (%rax), %ax", "668d00");
+    check_asm("movzbl (%rdi), %eax", "movzbl (%rdi), %eax", "0fb607");
+    check_asm("movzbq (%rdi), %rax", "movzbq (%rdi), %rax", "480fb607");
+    check_asm("movzwq (%rdi), %rax", "movzwq (%rdi), %rax", "480fb707");
+    check_asm("movsbl (%rdi), %eax", "movsbl (%rdi), %eax", "0fbe07");
+    check_asm("movswq (%rdi), %rax", "movswq (%rdi), %rax", "480fbf07");
+    check_asm("movslq (%rdi), %rax", "movslq (%rdi), %rax", "486307");
+    check_asm("movzbl %dil, %eax", "movzbl %dil, %eax", "400fb6c7");
+    check_asm("movsbq %sil, %r8", "movsbq %sil, %r8", "4c0fbec6");
+    check_asm("movslq %edi, %rax", "movslq %edi, %rax", "4863c7");
+    check_asm("pushq %rax", "pushq %rax", "50");
+    check_asm("pushq %r8", "pushq %r8", "4150");
+    check_asm("pushq $42", "pushq $42", "6a2a");
+    check_asm("pushq $300", "pushq $300", "682c010000");
+    check_asm("pushq (%rdi)", "pushq (%rdi)", "ff37");
+    check_asm("popq %rax", "popq %rax", "58");
+    check_asm("popq %r15", "popq %r15", "415f");
+    check_asm("popq (%rdi)", "popq (%rdi)", "8f07");
+    check_asm("addq %rsi, %rax", "addq %rsi, %rax", "4801f0");
+    check_asm("addq %r8, %r9", "addq %r8, %r9", "4d01c1");
+    check_asm("addq %rax, (%rdi)", "addq %rax, (%rdi)", "480107");
+    check_asm("addq (%rdi), %rax", "addq (%rdi), %rax", "480307");
+    check_asm("addq $1, %rax", "addq $1, %rax", "4883c001");
+    check_asm("addq $128, %rax", "addq $128, %rax", "4881c080000000");
+    check_asm("addq $-1, %rax", "addq $-1, %rax", "4883c0ff");
+    check_asm("addl $5, %eax", "addl $5, %eax", "83c005");
+    check_asm("addw $5, %ax", "addw $5, %ax", "6683c005");
+    check_asm("addb $5, %al", "addb $5, %al", "80c005");
+    check_asm("addb $5, %dil", "addb $5, %dil", "4080c705");
+    check_asm("addb %sil, %dil", "addb %sil, %dil", "4000f7");
+    check_asm("subq %rsi, %rax", "subq %rsi, %rax", "4829f0");
+    check_asm("orq %rsi, %rax", "orq %rsi, %rax", "4809f0");
+    check_asm("andq %rsi, %rax", "andq %rsi, %rax", "4821f0");
+    check_asm("xorq %rsi, %rax", "xorq %rsi, %rax", "4831f0");
+    check_asm("cmpq %rsi, %rax", "cmpq %rsi, %rax", "4839f0");
+    check_asm("cmpq $0, %rax", "cmpq $0, %rax", "4883f800");
+    check_asm("cmpb $0, (%rdi)", "cmpb $0, (%rdi)", "803f00");
+    check_asm("cmpb $0, %dil", "cmpb $0, %dil", "4080ff00");
+    check_asm("xorl %eax, %eax", "xorl %eax, %eax", "31c0");
+    check_asm("xorl %r8d, %r8d", "xorl %r8d, %r8d", "4531c0");
+    check_asm("testq %rax, %rax", "testq %rax, %rax", "4885c0");
+    check_asm("testl %eax, %eax", "testl %eax, %eax", "85c0");
+    check_asm("testb %al, %al", "testb %al, %al", "84c0");
+    check_asm("testb $1, %al", "testb $1, %al", "f6c001");
+    check_asm("testb $1, %dil", "testb $1, %dil", "40f6c701");
+    check_asm("testq $1000, (%rdi)", "testq $1000, (%rdi)", "48f707e8030000");
+    check_asm("testb %dil, %sil", "testb %dil, %sil", "4084fe");
+    check_asm("imulq %rbx, %rax", "imulq %rbx, %rax", "480fafc3");
+    check_asm("imull %ebx, %eax", "imull %ebx, %eax", "0fafc3");
+    check_asm("imulq $3, %rax, %rcx", "imulq $3, %rax, %rcx", "486bc803");
+    check_asm("imulq $300, (%rdi), %rcx", "imulq $300, (%rdi), %rcx", "48690f2c010000");
+    check_asm("imulq (%rdi), %rax", "imulq (%rdi), %rax", "480faf07");
+    check_asm("imulq $5, %rax", "imulq $5, %rax", "486bc005");
+    check_asm("incq %rax", "incq %rax", "48ffc0");
+    check_asm("incq (%rdi)", "incq (%rdi)", "48ff07");
+    check_asm("incb %dil", "incb %dil", "40fec7");
+    check_asm("decq %rax", "decq %rax", "48ffc8");
+    check_asm("decw %ax", "decw %ax", "66ffc8");
+    check_asm("negq %rax", "negq %rax", "48f7d8");
+    check_asm("negb %dil", "negb %dil", "40f6df");
+    check_asm("notq %rax", "notq %rax", "48f7d0");
+    check_asm("notb %sil", "notb %sil", "40f6d6");
+    check_asm("shlq $1, %rax", "shlq $1, %rax", "48d1e0");
+    check_asm("shlq $2, %rax", "shlq $2, %rax", "48c1e002");
+    check_asm("shlq %cl, %rax", "shlq %cl, %rax", "48d3e0");
+    check_asm("salq $3, (%rdi)", "salq $3, (%rdi)", "48c12703");
+    check_asm("shrq $1, %r8", "shrq $1, %r8", "49d1e8");
+    check_asm("sarq $2, %rax", "sarq $2, %rax", "48c1f802");
+    check_asm("shlb $1, %dil", "shlb $1, %dil", "40d0e7");
+    check_asm("shrl %cl, %eax", "shrl %cl, %eax", "d3e8");
+    check_asm("shlq %rax", "shlq %rax", "48d1e0");
+    check_asm("rolq $1, %rax", "rolq $1, %rax", "48d1c0");
+    check_asm("rorq $3, %r8", "rorq $3, %r8", "49c1c803");
+    check_asm("roll %cl, %eax", "roll %cl, %eax", "d3c0");
+    check_asm("rolw $1, %ax", "rolw $1, %ax", "66d1c0");
+    check_asm("rorb $2, %dil", "rorb $2, %dil", "40c0cf02");
+    check_asm("idivq %rbx", "idivq %rbx", "48f7fb");
+    check_asm("divq %rbx", "divq %rbx", "48f7f3");
+    check_asm("idivl %ecx", "idivl %ecx", "f7f9");
+    check_asm("divb %dil", "divb %dil", "40f6f7");
+    check_asm("mulq %rbx", "mulq %rbx", "48f7e3");
+    check_asm("mull %ecx", "mull %ecx", "f7e1");
+    check_asm("sete %al", "sete %al", "0f94c0");
+    check_asm("setne %dil", "setne %dil", "400f95c7");
+    check_asm("setl %r8b", "setl %r8b", "410f9cc0");
+    check_asm("setle (%rdi)", "setle (%rdi)", "0f9e07");
+    check_asm("setg %al", "setg %al", "0f9fc0");
+    check_asm("setge %al", "setge %al", "0f9dc0");
+    check_asm("setb %al", "setb %al", "0f92c0");
+    check_asm("setbe %al", "setbe %al", "0f96c0");
+    check_asm("seta %al", "seta %al", "0f97c0");
+    check_asm("setae %al", "setae %al", "0f93c0");
+    check_asm("setp %al", "setp %al", "0f9ac0");
+    check_asm("setnp %al", "setnp %al", "0f9bc0");
+    check_asm("movss %xmm0, %xmm1", "movss %xmm0, %xmm1", "f30f10c8");
+    check_asm("movss (%rdi), %xmm0", "movss (%rdi), %xmm0", "f30f1007");
+    check_asm("movss %xmm1, (%rdi)", "movss %xmm1, (%rdi)", "f30f110f");
+    check_asm("movsd %xmm2, %xmm15", "movsd %xmm2, %xmm15", "f2440f10fa");
+    check_asm("movsd (%rsp), %xmm8", "movsd (%rsp), %xmm8", "f2440f100424");
+    check_asm("movsd %xmm0, 8(%rbp)", "movsd %xmm0, 8(%rbp)", "f20f114508");
+    check_asm("addss %xmm1, %xmm0", "addss %xmm1, %xmm0", "f30f58c1");
+    check_asm("addsd %xmm1, %xmm0", "addsd %xmm1, %xmm0", "f20f58c1");
+    check_asm("subss %xmm1, %xmm0", "subss %xmm1, %xmm0", "f30f5cc1");
+    check_asm("subsd %xmm1, %xmm0", "subsd %xmm1, %xmm0", "f20f5cc1");
+    check_asm("mulss %xmm1, %xmm0", "mulss %xmm1, %xmm0", "f30f59c1");
+    check_asm("mulsd %xmm1, %xmm0", "mulsd %xmm1, %xmm0", "f20f59c1");
+    check_asm("divss %xmm1, %xmm0", "divss %xmm1, %xmm0", "f30f5ec1");
+    check_asm("divsd %xmm1, %xmm0", "divsd %xmm1, %xmm0", "f20f5ec1");
+    check_asm("ucomiss %xmm1, %xmm0", "ucomiss %xmm1, %xmm0", "0f2ec1");
+    check_asm("ucomisd %xmm1, %xmm0", "ucomisd %xmm1, %xmm0", "660f2ec1");
+    check_asm("cvtsi2sdq %rax, %xmm0", "cvtsi2sdq %rax, %xmm0", "f2480f2ac0");
+    check_asm("cvtsi2ssq %rax, %xmm0", "cvtsi2ssq %rax, %xmm0", "f3480f2ac0");
+    check_asm("cvtsi2sdl %eax, %xmm0", "cvtsi2sdl %eax, %xmm0", "f20f2ac0");
+    check_asm("cvtsi2ssl %eax, %xmm0", "cvtsi2ssl %eax, %xmm0", "f30f2ac0");
+    check_asm("cvtsi2sdq (%rdi), %xmm8", "cvtsi2sdq (%rdi), %xmm8", "f24c0f2a07");
+    check_asm("cvttsd2siq %xmm0, %rax", "cvttsd2siq %xmm0, %rax", "f2480f2cc0");
+    check_asm("cvttss2siq %xmm0, %rax", "cvttss2siq %xmm0, %rax", "f3480f2cc0");
+    check_asm("cvttsd2sil %xmm0, %eax", "cvttsd2sil %xmm0, %eax", "f20f2cc0");
+    check_asm("cvttss2sil %xmm0, %eax", "cvttss2sil %xmm0, %eax", "f30f2cc0");
+    check_asm("cvttsd2siq (%rdi), %r8", "cvttsd2siq (%rdi), %r8", "f24c0f2c07");
+    check_asm("cvtss2sd %xmm1, %xmm0", "cvtss2sd %xmm1, %xmm0", "f30f5ac1");
+    check_asm("cvtsd2ss %xmm1, %xmm0", "cvtsd2ss %xmm1, %xmm0", "f20f5ac1");
+    check_asm("xorps %xmm0, %xmm0", "xorps %xmm0, %xmm0", "0f57c0");
+    check_asm("xorpd %xmm1, %xmm2", "xorpd %xmm1, %xmm2", "660f57d1");
+    check_asm("xorps %xmm8, %xmm15", "xorps %xmm8, %xmm15", "450f57f8");
+    check_asm("lock addq $1, (%rdi)", "lock addq $1, (%rdi)", "f048830701");
+    check_asm("lock xchgq %rax, (%rdi)", "lock xchgq %rax, (%rdi)", "f0488707");
+    check_asm("xchgq %rax, %rbx", "xchgq %rax, %rbx", "4887c3");
+    check_asm("lock xaddq %rax, (%rdi)", "lock xaddq %rax, (%rdi)", "f0480fc107");
+    check_asm("xaddl %eax, (%rdi)", "xaddl %eax, (%rdi)", "0fc107");
+    check_asm("lock xaddq %r8, (%r12)", "lock xaddq %r8, (%r12)", "f04d0fc10424");
+    check_asm("lock cmpxchgq %rax, (%rdi)", "lock cmpxchgq %rax, (%rdi)", "f0480fb107");
+    check_asm("cmpxchgl %eax, (%rdi)", "cmpxchgl %eax, (%rdi)", "0fb107");
+    check_asm("cmpxchgq %r9, (%r12)", "cmpxchgq %r9, (%r12)", "4d0fb10c24");
+    check_asm("popcntq %rax, %rbx", "popcntq %rax, %rbx", "f3480fb8d8");
+    check_asm("lzcntq %rax, %rbx", "lzcntq %rax, %rbx", "f3480fbdd8");
+    check_asm("tzcntl %eax, %ebx", "tzcntl %eax, %ebx", "f30fbcd8");
+    check_asm("bsrq %rax, %rbx", "bsrq %rax, %rbx", "480fbdd8");
+    check_asm("bswapq %r15", "bswapq %r15", "490fcf");
+    check_asm("bswapl %eax", "bswapl %eax", "0fc8");
+    check_asm("clflush (%rdi)", "clflush (%rdi)", "0fae3f");
+    check_asm("rep movsb", "rep movsb", "f3a4");
+    check_asm("rep stosb", "rep stosb", "f3aa");
+    check_asm("movsb", "movsb", "a4");
+    check_asm("movsw", "movsw", "66a5");
+    check_asm("stosb", "stosb", "aa");
+    check_asm("lodsb", "lodsb", "ac");
+    check_asm("scasb", "scasb", "ae");
+    check_asm("cmpsb", "cmpsb", "a6");
+    check_asm("movq %cr0, %rax", "movq %cr0, %rax", "480f20c0");
+    check_asm("movq %rax, %cr0", "movq %rax, %cr0", "480f22c0");
+    check_asm("movq %rax, %cr8", "movq %rax, %cr8", "4c0f22c0");
+    check_asm("movq %dr0, %rax", "movq %dr0, %rax", "480f21c0");
+    check_asm("movq %rax, %dr7", "movq %rax, %dr7", "480f23f8");
+    check_asm("movw %ax, %ds", "movw %ax, %ds", "668ed8");
+    check_asm("movw %ds, %ax", "movw %ds, %ax", "668cd8");
+    check_asm("inb $0x60, %al", "inb $0x60, %al", "e460");
+    check_asm("outb %al, $0x60", "outb %al, $0x60", "e660");
+    check_asm("inb %dx, %al", "inb %dx, %al", "ec");
+    check_asm("outb %al, %dx", "outb %al, %dx", "ee");
+    check_asm("lgdt (%rdi)", "lgdt (%rdi)", "0f0117");
+    check_asm("lidt (%rdi)", "lidt (%rdi)", "0f011f");
+    check_asm("invlpg (%rdi)", "invlpg (%rdi)", "0f013f");
+    check_asm("sldt %ax", "sldt %ax", "660f00c0");
+    check_asm("lmsw %ax", "lmsw %ax", "0f01f0");
+
+    println("== labels and fixups ==");
+    {
+        let mut a: X64 = X64.new();
+        let src: *u8 = "_start:\n    jmp .Ltarget\n    nop\n.Ltarget:\n    call _start\n    ret\n";
+        let ok: bool = a.assemble(src);
+        check("local labels assemble", ok);
+        check("local labels bytes", bytes_to_hex(a.text_slice()).eq_cstr("e90100000090e8f5ffffffc3"));
+        check("local fixups resolved", a.fixup_count() == 2 && a.unresolved_fixup_count() == 0);
+        check("label offsets", a.label_offset("_start") == 0 && a.label_offset(".Ltarget") == 6);
+        check("label sections", a.label_section("_start") == 0 && a.label_section(".Ltarget") == 0);
+        check("has_label", a.has_label("_start") && !a.has_label("missing"));
+        check("text_len accessor", a.text_len() == 12);
+    }
+
+    println("== directives ==");
+    {
+        let mut d: X64 = X64.new();
+        let src: *u8 = ".data\nv:\n    .byte 1, 0xff, -1\n    .word 0x1234\n    .long 0x11223344\n    .quad 0x0102030405060708\n    .ascii \"A\\n\\t\\\"\\\\\"\n    .asciz \"Z\"\n    .zero 2\n    .align 8\nend:\n";
+        let ok: bool = d.assemble(src);
+        check("directives assemble", ok);
+        if !ok {
+            print("directive error: ");
+            println(d.error());
+        }
+        let exp: *u8 = "01ffff3412443322110807060504030201410a09225c5a000000000000000000";
+        let got: String = bytes_to_hex(d.data_slice());
+        if !got.eq_cstr(exp) {
+            print("directive data expected ");
+            print(exp);
+            print(" got ");
+            println(got.cstr());
+        }
+        check("directives data bytes", got.eq_cstr(exp));
+        check("directive label offsets", d.label_offset("v") == 0 && d.label_offset("end") == 32);
+        check("directive label section", d.label_section("v") == 2 && d.label_section("end") == 2);
+        check("directive section len", d.data_len() == 32 && d.text_len() == 0);
+    }
+
+    println("== object and relocations ==");
+    {
+        let mut o: X64 = X64.new();
+        let src: *u8 = ".text\n.globl _start\n.type _start,@function\n.weak weakfn\n.type weakfn,@function\n.loc 1 10\n_start:\n    call extfn@PLT\n    call localfn\n    je .Ldone\n    movq $msg, %rdi\n    leaq msg(%rip), %rsi\n    movq msg@GOTPCREL(%rip), %rax\nlocalfn:\n    movq $60, %rax\n    xorl %edi, %edi\n    syscall\n.Ldone:\n    ret\nweakfn:\n    nop\n    ret\n.globl hiddenfn\n.type hiddenfn,@function\n.hidden hiddenfn\nhiddenfn:\n    ret\n.data\n.globl msg\n.type msg,@object\nmsg:\n    .quad localfn\n    .long msg\n    .word msg+2\n    .byte 1, 2, 0x33\n    .ascii \"A\\n\"\n    .asciz \"Z\"\n    .zero 3\n.bss\n.globl buf\n.type buf,@object\n.align 16\nbuf:\n    .zero 32\n.size buf, 32\n";
+        let ok: bool = o.assemble(src);
+        check("object assemble", ok);
+        if !ok {
+            print("object error: ");
+            println(o.error());
+        }
+        check("object fixup counts", o.fixup_count() == 9 && o.unresolved_fixup_count() == 7);
+        check("object text length", o.text_len() == 55);
+        check("object data length", o.data_len() == 24);
+        check("object bss length", o.bss_len() == 32);
+        let ts: []u8 = o.text_slice();
+        check("object local call displacement", get_u8(ts, 5) == 0xe8 && get_u32(ts, 6) == 30 && get_u32(ts, 12) == 35);
+        check("object label offsets", o.label_offset("_start") == 0 && o.label_offset("localfn") == 40 && o.label_offset(".Ldone") == 51 && o.label_offset("weakfn") == 52 && o.label_offset("hiddenfn") == 54);
+        check("object label sections", o.label_section("msg") == 2 && o.label_section("buf") == 3);
+        check("object parse sub", get_u8(ts, 6) == 0x1e && get_u8(ts, 7) == 0 && get_u8(ts, 8) == 0 && get_u8(ts, 9) == 0);
+
+        let mut obj: ElfObject = o.to_elf_object();
+        let mut bytes: Vector<u8> = obj.to_bytes();
+        let saved: bool = o.save_object("/tmp/daqn_selfhost_x64_test.o");
+        check("object save", saved);
+        let mut f: File = File.open_read("/tmp/daqn_selfhost_x64_test.o");
+        check("object file open", f.ok());
+        let mut buf: [u8; 4096] = [0; 4096];
+        let n: i64 = f.read(&buf[0], 4096);
+        f.close();
+        check("object file size", n == bytes.size());
+        let mut same: bool = n == bytes.size();
+        let mut i: i64 = 0;
+        while i < n && same {
+            if buf[i] != bytes.get(i) {
+                same = false;
+            }
+            i += 1;
+        }
+        check("object file bytes roundtrip", same);
+
+        let mut obj2: ElfObject = o.to_elf_object();
+        let mut bytes2: Vector<u8> = obj2.to_bytes();
+        check("object deterministic", bytes.size() == bytes2.size());
+
+        let r: []u8 = buf[0..n];
+        check("object magic", get_u8(r, 0) == 127 && get_u8(r, 1) == 69 && get_u8(r, 2) == 76 && get_u8(r, 3) == 70);
+        check("object relocatable x86-64", get_u16(r, 16) == 1 && get_u16(r, 18) == 62 && get_u8(r, 4) == 2);
+
+        let r_text: i64 = find_section(r, ".text");
+        let r_ro: i64 = find_section(r, ".rodata");
+        let r_data: i64 = find_section(r, ".data");
+        let r_bss: i64 = find_section(r, ".bss");
+        let r_note: i64 = find_section(r, ".note.GNU-stack");
+        let r_rela_text: i64 = find_section(r, ".rela.text");
+        let r_rela_data: i64 = find_section(r, ".rela.data");
+        let r_symtab: i64 = find_section(r, ".symtab");
+        let r_strtab: i64 = find_section(r, ".strtab");
+        check("object sections exist", r_text > 0 && r_ro > 0 && r_data > 0 && r_bss > 0 && r_note > 0 && r_rela_text > 0 && r_rela_data > 0 && r_symtab > 0 && r_strtab > 0);
+        check("object section flags", sh_flags(r, r_text) == 6 && sh_flags(r, r_ro) == 2 && sh_flags(r, r_data) == 3 && sh_flags(r, r_bss) == 3);
+        check("object section types", sh_type(r, r_text) == 1 && sh_type(r, r_data) == 1 && sh_type(r, r_bss) == 8);
+        check("object text size", sh_size(r, r_text) == 55);
+        check("object data size", sh_size(r, r_data) == 24);
+        check("object bss size/align", sh_size(r, r_bss) == 32 && sh_align(r, r_bss) == 16);
+        let rtoff: i64 = sh_offset(r, r_text) as i64;
+        let rdoff: i64 = sh_offset(r, r_data) as i64;
+        check("object data literal bytes", get_u8(r, rdoff + 14) == 1 && get_u8(r, rdoff + 15) == 2 && get_u8(r, rdoff + 16) == 0x33 && get_u8(r, rdoff + 17) == 0x41 && get_u8(r, rdoff + 18) == 0x0a && get_u8(r, rdoff + 19) == 0x5a && get_u8(r, rdoff + 20) == 0);
+        check("object local call bytes", get_u8(r, rtoff + 5) == 0xe8 && (get_u64(r, rtoff + 6) & 4294967295) == 30);
+        let mut rr: bool = true;
+        let mut j: i64 = 0;
+        while j < 14 {
+            if get_u8(r, rdoff + j) != 0 {
+                rr = false;
+            }
+            j += 1;
+        }
+        check("object data reloc placeholders zero", rr);
+
+        let e_start: i64 = sym_entry_off(r, r_symtab, r_strtab, "_start");
+        let e_weak: i64 = sym_entry_off(r, r_symtab, r_strtab, "weakfn");
+        let e_hidden: i64 = sym_entry_off(r, r_symtab, r_strtab, "hiddenfn");
+        let e_msg: i64 = sym_entry_off(r, r_symtab, r_strtab, "msg");
+        let e_buf: i64 = sym_entry_off(r, r_symtab, r_strtab, "buf");
+        let e_ext: i64 = sym_entry_off(r, r_symtab, r_strtab, "extfn");
+        let e_local: i64 = sym_entry_off(r, r_symtab, r_strtab, "localfn");
+        check("object symbols present", e_start > 0 && e_weak > 0 && e_hidden > 0 && e_msg > 0 && e_buf > 0 && e_ext > 0 && e_local > 0);
+        check("object _start binding/type/section", get_u8(r, e_start + 4) == 0x12 && get_u16(r, e_start + 6) == (r_text as u64) && get_u64(r, e_start + 8) == 0);
+        check("object weakfn binding", get_u8(r, e_weak + 4) == 0x22 && get_u16(r, e_weak + 6) == (r_text as u64) && get_u64(r, e_weak + 8) == 52);
+        check("object hiddenfn visibility", get_u8(r, e_hidden + 4) == 0x12 && get_u8(r, e_hidden + 5) == 2 && get_u16(r, e_hidden + 6) == (r_text as u64) && get_u64(r, e_hidden + 8) == 54);
+        check("object msg object", get_u8(r, e_msg + 4) == 0x11 && get_u16(r, e_msg + 6) == (r_data as u64) && get_u64(r, e_msg + 8) == 0);
+        check("object buf object", get_u8(r, e_buf + 4) == 0x11 && get_u16(r, e_buf + 6) == (r_bss as u64) && get_u64(r, e_buf + 16) == 32);
+        check("object extfn undefined", get_u8(r, e_ext + 4) == 0x10 && get_u16(r, e_ext + 6) == 0);
+        check("object localfn local", get_u8(r, e_local + 4) == 0x00 && get_u64(r, e_local + 8) == 40);
+
+        check("object rela.text header", sh_type(r, r_rela_text) == 4 && sh_size(r, r_rela_text) == 96 && sh_info(r, r_rela_text) == (r_text as u64) && sh_link(r, r_rela_text) == (r_symtab as u64));
+        check("object rela.data header", sh_type(r, r_rela_data) == 4 && sh_size(r, r_rela_data) == 72 && sh_info(r, r_rela_data) == (r_data as u64) && sh_link(r, r_rela_data) == (r_symtab as u64));
+        check("object rela.text entries", rela_name_ok(r, r_rela_text, 0, r_symtab, r_strtab, "extfn", 4, 1, -4) && rela_name_ok(r, r_rela_text, 1, r_symtab, r_strtab, "msg", 1, 18, 0) && rela_name_ok(r, r_rela_text, 2, r_symtab, r_strtab, "msg", 2, 29, -4) && rela_name_ok(r, r_rela_text, 3, r_symtab, r_strtab, "msg", 9, 36, -4));
+        check("object rela.data entries", rela_name_ok(r, r_rela_data, 0, r_symtab, r_strtab, "localfn", 1, 0, 0) && rela_name_ok(r, r_rela_data, 1, r_symtab, r_strtab, "msg", 10, 8, 0) && rela_name_ok(r, r_rela_data, 2, r_symtab, r_strtab, "msg", 12, 12, 2));
+        bytes.free();
+        bytes2.free();
+    }
+
+    println("== errors ==");
+    expect_error("error unsupported instruction", "frobnicate %rax");
+    expect_error("error duplicate label", "a:\na:");
+    expect_error("error unknown register", "movq %nope, %rax");
+    expect_error("error missing operand", "addq %rax");
+    expect_error("error code16 rejected", ".code16\nmovw %ax, %bx");
+    expect_error("error unknown directive", ".frob 1");
+    expect_error("error bad base", "movq 1(%bad), %rax");
+    expect_error("error bad scale", "movq (%rax,%rbx,3), %rcx");
+    {
+        let mut a: X64 = X64.new();
+        let bad: bool = a.assemble("frobnicate");
+        let good: bool = a.assemble("ret");
+        check("reset after error", !bad && good && a.text_len() == 1 && a.text_len() == 1 && bytes_to_hex(a.text_slice()).eq_cstr("c3"));
+    }
+    {
+        let mut al: Asm = Asm.new();
+        let ok: bool = al.assemble("nop\nret\n");
+        check("Asm alias works", ok && al.text_len() == 2 && bytes_to_hex(al.text_slice()).eq_cstr("90c3"));
+        let mut fx: X64 = new_x64();
+        check("new_x64 factory", fx.assemble("int3") && fx.text_len() == 1);
+        let mut as2: X64 = assemble_x64("syscall");
+        check("assemble_x64 helper", as2.text_len() == 2 && as2.has_error() == false);
+        check("assemble_x64 keeps error", assemble_x64("badinsn").has_error());
+    }
+
+    if checks_failed == 0 {
+        println("ALL OK");
+        return 0;
+    }
+    print("FAILURES ");
+    println_i64(checks_failed);
+    return 1;
+}
