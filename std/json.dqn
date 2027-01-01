@@ -1,0 +1,838 @@
+import "std/mem.dqn";
+import "std/str.dqn";
+import "std/strbuf.dqn";
+
+enum JsonTag {
+    Null = 0,
+    Bool = 1,
+    Int = 2,
+    String = 3,
+    Array = 4,
+    Object = 5,
+}
+
+class Json {
+    tag: i64,
+    int_val: i64,
+    bool_val: bool,
+    str_val: *u8,
+    count: i64,
+    cap: i64,
+    items: **Json,
+    keys: **u8,
+}
+
+class JsonParser {
+    src: *u8,
+    pos: i64,
+    error: bool,
+    depth: i64,
+}
+
+const JSON_MAX_DEPTH: i64 = 256;
+
+fn json_new_null() -> *Json {
+    let p: *Json = calloc(1, sizeof(Json)) as *Json;
+    if p == null {
+        return null;
+    }
+    p.tag = JsonTag.Null;
+    return p;
+}
+
+fn json_new_bool(b: bool) -> *Json {
+    let p: *Json = calloc(1, sizeof(Json)) as *Json;
+    if p == null {
+        return null;
+    }
+    p.tag = JsonTag.Bool;
+    p.bool_val = b;
+    return p;
+}
+
+fn json_new_int(v: i64) -> *Json {
+    let p: *Json = calloc(1, sizeof(Json)) as *Json;
+    if p == null {
+        return null;
+    }
+    p.tag = JsonTag.Int;
+    p.int_val = v;
+    return p;
+}
+
+fn json_new_string(s: *u8) -> *Json {
+    let p: *Json = calloc(1, sizeof(Json)) as *Json;
+    if p == null {
+        return null;
+    }
+    p.tag = JsonTag.String;
+    p.str_val = str_clone(s);
+    if p.str_val == null {
+        free(p as *u8);
+        return null;
+    }
+    return p;
+}
+
+fn json_new_array() -> *Json {
+    let p: *Json = calloc(1, sizeof(Json)) as *Json;
+    if p == null {
+        return null;
+    }
+    p.tag = JsonTag.Array;
+    return p;
+}
+
+fn json_new_object() -> *Json {
+    let p: *Json = calloc(1, sizeof(Json)) as *Json;
+    if p == null {
+        return null;
+    }
+    p.tag = JsonTag.Object;
+    return p;
+}
+
+fn json_free(v: *Json) -> void {
+    if v == null {
+        return;
+    }
+    if v.tag == JsonTag.String {
+        if v.str_val != null {
+            free(v.str_val as *u8);
+            v.str_val = null;
+        }
+    } else if v.tag == JsonTag.Array || v.tag == JsonTag.Object {
+        if v.items != null {
+            let mut i: i64 = 0;
+            while i < v.count {
+                json_free(v.items[i]);
+                i += 1;
+            }
+            free(v.items as *u8);
+            v.items = null;
+        }
+        if v.keys != null {
+            let mut i: i64 = 0;
+            while i < v.count {
+                if v.keys[i] != null {
+                    free(v.keys[i] as *u8);
+                }
+                i += 1;
+            }
+            free(v.keys as *u8);
+            v.keys = null;
+        }
+    }
+    free(v as *u8);
+}
+
+fn json_type(v: *Json) -> i64 {
+    if v == null {
+        return JsonTag.Null;
+    }
+    return v.tag;
+}
+
+fn json_i64(v: *Json) -> i64 {
+    if v == null || v.tag != JsonTag.Int {
+        return 0;
+    }
+    return v.int_val;
+}
+
+fn json_i64_checked(v: *Json, out: *i64) -> bool {
+    if v == null || v.tag != JsonTag.Int || out == null {
+        return false;
+    }
+    *out = v.int_val;
+    return true;
+}
+
+fn json_bool(v: *Json) -> bool {
+    if v == null || v.tag != JsonTag.Bool {
+        return false;
+    }
+    return v.bool_val;
+}
+
+fn json_str(v: *Json) -> *u8 {
+    if v == null || v.tag != JsonTag.String || v.str_val == null {
+        return "";
+    }
+    return v.str_val;
+}
+
+fn json_len(v: *Json) -> i64 {
+    if v == null {
+        return 0;
+    }
+    if v.tag == JsonTag.Array || v.tag == JsonTag.Object {
+        return v.count;
+    }
+    return 0;
+}
+
+fn json_at(v: *Json, index: i64) -> *Json {
+    if v == null || v.tag != JsonTag.Array {
+        return null;
+    }
+    if index < 0 || index >= v.count {
+        return null;
+    }
+    return v.items[index];
+}
+
+fn json_key(v: *Json, index: i64) -> *u8 {
+    if v == null || v.tag != JsonTag.Object {
+        return null;
+    }
+    if index < 0 || index >= v.count {
+        return null;
+    }
+    return v.keys[index];
+}
+
+fn json_get(v: *Json, key: *u8) -> *Json {
+    if v == null || v.tag != JsonTag.Object || key == null {
+        return null;
+    }
+    let mut i: i64 = 0;
+    while i < v.count {
+        if v.keys[i] != null && str_eq(v.keys[i], key) {
+            return v.items[i];
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn json_reserve_array(v: *Json) -> bool {
+    if v.count < v.cap {
+        return true;
+    }
+    let mut ncap: i64 = v.cap;
+    if ncap < 4 {
+        ncap = 4;
+    } else {
+        ncap = ncap * 2;
+    }
+    let p: **Json = realloc(v.items as *u8, (ncap as u64) * 8) as **Json;
+    if p == null {
+        return false;
+    }
+    v.items = p;
+    v.cap = ncap;
+    return true;
+}
+
+fn json_reserve_object(v: *Json) -> bool {
+    if v.count < v.cap {
+        return true;
+    }
+    let mut ncap: i64 = v.cap;
+    if ncap < 4 {
+        ncap = 4;
+    } else {
+        ncap = ncap * 2;
+    }
+    let np: **Json = realloc(v.items as *u8, (ncap as u64) * 8) as **Json;
+    if np == null {
+        return false;
+    }
+    v.items = np;
+    let nk: **u8 = realloc(v.keys as *u8, (ncap as u64) * 8) as **u8;
+    if nk == null {
+        return false;
+    }
+    v.keys = nk;
+    v.cap = ncap;
+    return true;
+}
+
+fn json_array_push(v: *Json, item: *Json) -> bool {
+    if v == null || v.tag != JsonTag.Array {
+        return false;
+    }
+    if !json_reserve_array(v) {
+        return false;
+    }
+    v.items[v.count] = item;
+    v.count += 1;
+    return true;
+}
+
+fn json_object_set(v: *Json, key: *u8, val: *Json) -> bool {
+    if v == null || v.tag != JsonTag.Object || key == null {
+        return false;
+    }
+    let mut i: i64 = 0;
+    while i < v.count {
+        if v.keys[i] != null && str_eq(v.keys[i], key) {
+            json_free(v.items[i]);
+            v.items[i] = val;
+            return true;
+        }
+        i += 1;
+    }
+    if !json_reserve_object(v) {
+        return false;
+    }
+    let k: *u8 = str_clone(key);
+    if k == null {
+        return false;
+    }
+    v.keys[v.count] = k;
+    v.items[v.count] = val;
+    v.count += 1;
+    return true;
+}
+
+fn json_parse_ws(p: *JsonParser) -> void {
+    loop {
+        let c: u8 = p.src[p.pos];
+        if c == 32 || c == 9 || c == 10 || c == 13 {
+            p.pos += 1;
+        } else {
+            return;
+        }
+    }
+}
+
+fn json_hex_nibble(c: u8) -> i32 {
+    if c >= 48 && c <= 57 {
+        return (c - 48) as i32;
+    }
+    if c >= 97 && c <= 102 {
+        return (c - 97 + 10) as i32;
+    }
+    if c >= 65 && c <= 70 {
+        return (c - 65 + 10) as i32;
+    }
+    return -1;
+}
+
+fn json_parse_hex4(p: *JsonParser, out: *u32) -> bool {
+    let mut v: u32 = 0;
+    let mut i: i64 = 0;
+    while i < 4 {
+        let c: u8 = p.src[p.pos + i];
+        let n: i32 = json_hex_nibble(c);
+        if n < 0 {
+            return false;
+        }
+        v = (v << 4) | (n as u32);
+        i += 1;
+    }
+    p.pos += 4;
+    *out = v;
+    return true;
+}
+
+fn json_append_utf8(sb: *StrBuf, cp: u32) -> void {
+    if cp <= 0x7F {
+        sb.push(cp as u8);
+    } else if cp <= 0x7FF {
+        sb.push((0xC0 | (cp >> 6)) as u8);
+        sb.push((0x80 | (cp & 0x3F)) as u8);
+    } else if cp <= 0xFFFF {
+        sb.push((0xE0 | (cp >> 12)) as u8);
+        sb.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+        sb.push((0x80 | (cp & 0x3F)) as u8);
+    } else {
+        sb.push((0xF0 | (cp >> 18)) as u8);
+        sb.push((0x80 | ((cp >> 12) & 0x3F)) as u8);
+        sb.push((0x80 | ((cp >> 6) & 0x3F)) as u8);
+        sb.push((0x80 | (cp & 0x3F)) as u8);
+    }
+}
+
+fn json_parse_string(p: *JsonParser) -> *u8 {
+    if p.src[p.pos] != 34 {
+        p.error = true;
+        return null;
+    }
+    p.pos += 1;
+    let mut sb: StrBuf = StrBuf.new();
+    loop {
+        let c: u8 = p.src[p.pos];
+        if c == 0 {
+            p.error = true;
+            sb.free();
+            return null;
+        }
+        if c == 34 {
+            p.pos += 1;
+            let n: u64 = sb.len();
+            let res: *u8 = malloc(n + 1) as *u8;
+            if res == null {
+                p.error = true;
+                sb.free();
+                return null;
+            }
+            if n > 0 {
+                memcpy(res, sb.cstr(), n);
+            }
+            res[n] = 0;
+            sb.free();
+            return res;
+        }
+        if c == 92 {
+            p.pos += 1;
+            let e: u8 = p.src[p.pos];
+            if e == 0 {
+                p.error = true;
+                sb.free();
+                return null;
+            }
+            p.pos += 1;
+            if e == 34 {
+                sb.push(34);
+            } else if e == 92 {
+                sb.push(92);
+            } else if e == 47 {
+                sb.push(47);
+            } else if e == 98 {
+                sb.push(8);
+            } else if e == 102 {
+                sb.push(12);
+            } else if e == 110 {
+                sb.push(10);
+            } else if e == 114 {
+                sb.push(13);
+            } else if e == 116 {
+                sb.push(9);
+            } else if e == 117 {
+                let mut hi: u32 = 0;
+                if !json_parse_hex4(p, &hi) {
+                    p.error = true;
+                    sb.free();
+                    return null;
+                }
+                let mut cp: u32 = hi;
+                if hi >= 0xD800 && hi <= 0xDBFF {
+                    if p.src[p.pos] != 92 || p.src[p.pos + 1] != 117 {
+                        p.error = true;
+                        sb.free();
+                        return null;
+                    }
+                    p.pos += 2;
+                    let mut lo: u32 = 0;
+                    if !json_parse_hex4(p, &lo) {
+                        p.error = true;
+                        sb.free();
+                        return null;
+                    }
+                    if lo < 0xDC00 || lo > 0xDFFF {
+                        p.error = true;
+                        sb.free();
+                        return null;
+                    }
+                    cp = 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00);
+                } else if hi >= 0xDC00 && hi <= 0xDFFF {
+                    p.error = true;
+                    sb.free();
+                    return null;
+                }
+                if cp == 0 {
+                    p.error = true;
+                    sb.free();
+                    return null;
+                }
+                json_append_utf8(&sb, cp);
+            } else {
+                p.error = true;
+                sb.free();
+                return null;
+            }
+        } else {
+            if c < 32 {
+                p.error = true;
+                sb.free();
+                return null;
+            }
+            sb.push(c);
+            p.pos += 1;
+        }
+    }
+}
+
+fn json_parse_array(p: *JsonParser) -> *Json {
+    let arr: *Json = json_new_array();
+    if arr == null {
+        p.error = true;
+        return null;
+    }
+    p.pos += 1;
+    p.depth += 1;
+    if p.depth > JSON_MAX_DEPTH {
+        p.error = true;
+        p.depth -= 1;
+        json_free(arr);
+        return null;
+    }
+    json_parse_ws(p);
+    if p.src[p.pos] == 93 {
+        p.pos += 1;
+        p.depth -= 1;
+        return arr;
+    }
+    loop {
+        let item: *Json = json_parse_value(p);
+        if p.error || item == null {
+            p.error = true;
+            json_free(item);
+            json_free(arr);
+            p.depth -= 1;
+            return null;
+        }
+        if !json_array_push(arr, item) {
+            p.error = true;
+            json_free(item);
+            json_free(arr);
+            p.depth -= 1;
+            return null;
+        }
+        json_parse_ws(p);
+        let c: u8 = p.src[p.pos];
+        if c == 44 {
+            p.pos += 1;
+            json_parse_ws(p);
+            continue;
+        }
+        if c == 93 {
+            p.pos += 1;
+            p.depth -= 1;
+            return arr;
+        }
+        p.error = true;
+        json_free(arr);
+        p.depth -= 1;
+        return null;
+    }
+}
+
+fn json_parse_object(p: *JsonParser) -> *Json {
+    let obj: *Json = json_new_object();
+    if obj == null {
+        p.error = true;
+        return null;
+    }
+    p.pos += 1;
+    p.depth += 1;
+    if p.depth > JSON_MAX_DEPTH {
+        p.error = true;
+        p.depth -= 1;
+        json_free(obj);
+        return null;
+    }
+    json_parse_ws(p);
+    if p.src[p.pos] == 125 {
+        p.pos += 1;
+        p.depth -= 1;
+        return obj;
+    }
+    loop {
+        let key: *u8 = json_parse_string(p);
+        if p.error || key == null {
+            p.error = true;
+            if key != null {
+                free(key as *u8);
+            }
+            json_free(obj);
+            p.depth -= 1;
+            return null;
+        }
+        json_parse_ws(p);
+        if p.src[p.pos] != 58 {
+            p.error = true;
+            free(key as *u8);
+            json_free(obj);
+            p.depth -= 1;
+            return null;
+        }
+        p.pos += 1;
+        json_parse_ws(p);
+        let val: *Json = json_parse_value(p);
+        if p.error || val == null {
+            p.error = true;
+            json_free(val);
+            free(key as *u8);
+            json_free(obj);
+            p.depth -= 1;
+            return null;
+        }
+        if !json_object_set(obj, key, val) {
+            p.error = true;
+            json_free(val);
+            free(key as *u8);
+            json_free(obj);
+            p.depth -= 1;
+            return null;
+        }
+        free(key as *u8);
+        json_parse_ws(p);
+        let c: u8 = p.src[p.pos];
+        if c == 44 {
+            p.pos += 1;
+            json_parse_ws(p);
+            continue;
+        }
+        if c == 125 {
+            p.pos += 1;
+            p.depth -= 1;
+            return obj;
+        }
+        p.error = true;
+        json_free(obj);
+        p.depth -= 1;
+        return null;
+    }
+}
+
+fn json_parse_number(p: *JsonParser) -> *Json {
+    let mut neg: bool = false;
+    if p.src[p.pos] == 45 {
+        neg = true;
+        p.pos += 1;
+    }
+    let c0: u8 = p.src[p.pos];
+    if c0 < 48 || c0 > 57 {
+        p.error = true;
+        return null;
+    }
+    let mut mag: u64 = 0;
+    if c0 == 48 {
+        p.pos += 1;
+        let next: u8 = p.src[p.pos];
+        if next >= 48 && next <= 57 {
+            p.error = true;
+            return null;
+        }
+    } else {
+        while true {
+            let c: u8 = p.src[p.pos];
+            if c < 48 || c > 57 {
+                break;
+            }
+            let digit: u64 = (c - 48) as u64;
+            if neg {
+                if mag > 922337203685477580 {
+                    p.error = true;
+                    return null;
+                }
+                if mag == 922337203685477580 && digit > 8 {
+                    p.error = true;
+                    return null;
+                }
+            } else {
+                if mag > 922337203685477580 {
+                    p.error = true;
+                    return null;
+                }
+                if mag == 922337203685477580 && digit > 7 {
+                    p.error = true;
+                    return null;
+                }
+            }
+            mag = mag * 10 + digit;
+            p.pos += 1;
+        }
+    }
+    let nextc: u8 = p.src[p.pos];
+    if nextc == 46 || nextc == 101 || nextc == 69 {
+        p.error = true;
+        return null;
+    }
+    let mut value: i64 = mag as i64;
+    if neg {
+        value = ((0 as u64) - mag) as i64;
+    }
+    let node: *Json = json_new_int(value);
+    if node == null {
+        p.error = true;
+        return null;
+    }
+    return node;
+}
+
+fn json_match_literal(p: *JsonParser, lit: *u8, tag: i64) -> *Json {
+    let mut i: i64 = 0;
+    while lit[i] != 0 {
+        if p.src[p.pos + i] != lit[i] {
+            p.error = true;
+            return null;
+        }
+        i += 1;
+    }
+    p.pos += i;
+    if tag == JsonTag.Null {
+        return json_new_null();
+    }
+    if tag == JsonTag.Bool {
+        let node: *Json = calloc(1, sizeof(Json)) as *Json;
+        if node == null {
+            p.error = true;
+            return null;
+        }
+        node.tag = JsonTag.Bool;
+        node.bool_val = lit[0] == 116;
+        return node;
+    }
+    p.error = true;
+    return null;
+}
+
+fn json_parse_value(p: *JsonParser) -> *Json {
+    json_parse_ws(p);
+    let c: u8 = p.src[p.pos];
+    if c == 0 {
+        p.error = true;
+        return null;
+    }
+    if c == 123 {
+        return json_parse_object(p);
+    }
+    if c == 91 {
+        return json_parse_array(p);
+    }
+    if c == 34 {
+        let s: *u8 = json_parse_string(p);
+        if p.error || s == null {
+            p.error = true;
+            if s != null {
+                free(s as *u8);
+            }
+            return null;
+        }
+        let node: *Json = calloc(1, sizeof(Json)) as *Json;
+        if node == null {
+            p.error = true;
+            free(s as *u8);
+            return null;
+        }
+        node.tag = JsonTag.String;
+        node.str_val = s;
+        return node;
+    }
+    if c == 116 {
+        return json_match_literal(p, "true", JsonTag.Bool);
+    }
+    if c == 102 {
+        return json_match_literal(p, "false", JsonTag.Bool);
+    }
+    if c == 110 {
+        return json_match_literal(p, "null", JsonTag.Null);
+    }
+    if c == 45 || (c >= 48 && c <= 57) {
+        return json_parse_number(p);
+    }
+    p.error = true;
+    return null;
+}
+
+fn json_parse(s: *u8) -> *Json {
+    if s == null {
+        return null;
+    }
+    let mut p: JsonParser = JsonParser { src: s, pos: 0, error: false, depth: 0 };
+    let v: *Json = json_parse_value(&p);
+    if p.error || v == null {
+        json_free(v);
+        return null;
+    }
+    json_parse_ws(&p);
+    if p.src[p.pos] != 0 {
+        json_free(v);
+        return null;
+    }
+    return v;
+}
+
+fn json_stringify_string(out: *StrBuf, s: *u8) -> void {
+    out.push(34);
+    if s != null {
+        let mut i: u64 = 0;
+        while s[i] != 0 {
+            let c: u8 = s[i];
+            if c == 34 {
+                out.append("\\\"");
+            } else if c == 92 {
+                out.append("\\\\");
+            } else if c == 8 {
+                out.append("\\b");
+            } else if c == 12 {
+                out.append("\\f");
+            } else if c == 10 {
+                out.append("\\n");
+            } else if c == 13 {
+                out.append("\\r");
+            } else if c == 9 {
+                out.append("\\t");
+            } else if c < 32 {
+                out.append("\\u00");
+                let hi: u8 = c >> 4;
+                let lo: u8 = c & 15;
+                let digits: *u8 = "0123456789abcdef";
+                out.push(digits[hi]);
+                out.push(digits[lo]);
+            } else {
+                out.push(c);
+            }
+            i += 1;
+        }
+    }
+    out.push(34);
+}
+
+fn json_stringify_value(v: *Json, out: *StrBuf) -> void {
+    if v == null {
+        out.append("null");
+        return;
+    }
+    if v.tag == JsonTag.Null {
+        out.append("null");
+    } else if v.tag == JsonTag.Bool {
+        if v.bool_val {
+            out.append("true");
+        } else {
+            out.append("false");
+        }
+    } else if v.tag == JsonTag.Int {
+        out.append_i64(v.int_val);
+    } else if v.tag == JsonTag.String {
+        json_stringify_string(out, v.str_val);
+    } else if v.tag == JsonTag.Array {
+        out.push(91);
+        let mut i: i64 = 0;
+        while i < v.count {
+            if i > 0 {
+                out.push(44);
+            }
+            json_stringify_value(v.items[i], out);
+            i += 1;
+        }
+        out.push(93);
+    } else if v.tag == JsonTag.Object {
+        out.push(123);
+        let mut i: i64 = 0;
+        while i < v.count {
+            if i > 0 {
+                out.push(44);
+            }
+            json_stringify_string(out, v.keys[i]);
+            out.push(58);
+            json_stringify_value(v.items[i], out);
+            i += 1;
+        }
+        out.push(125);
+    } else {
+        out.append("null");
+    }
+}
+
+fn json_stringify(v: *Json, out: *StrBuf) -> void {
+    if out == null {
+        return;
+    }
+    json_stringify_value(v, out);
+}

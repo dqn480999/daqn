@@ -1,0 +1,27 @@
+name=daqn
+version=1
+active=true
+missing_type=0
+absent_null=yes
+tags_len=2
+tag0=json tag1=parser
+tag_oob=null
+nums_len=3
+num0=-42
+num2=9007199254740993
+escaped=line
+break	"q"\slash/
+unicode=é中😀
+beef=AB
+t_null=0
+t_bool=1
+t_int=2
+t_str=3
+t_arr=4
+t_obj=5
+min_i64=-9223372036854775808
+broken=ok
+escaped_json="a\"b\\c\n\t\b\f\u0001"
+modified={"name":"daqn","version":2,"active":true,"missing":"filled","tags":["json","parser","stdlib"],"nums":[-42,0,9007199254740993],"meta":{"escaped":"line\nbreak\t\"q\"\\slash/","unicode":"é中😀","beef":"AB"},"extra":-7}
+meta={"escaped":"line\nbreak\t\"q\"\\slash/","unicode":"é中😀","beef":"AB"}
+freed=ok

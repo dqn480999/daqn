@@ -1,0 +1,122 @@
+extern fn pthread_mutex_init(m: *u8, attr: *u8) -> i32;
+extern fn pthread_mutex_destroy(m: *u8) -> i32;
+extern fn pthread_mutex_lock(m: *u8) -> i32;
+extern fn pthread_mutex_trylock(m: *u8) -> i32;
+extern fn pthread_mutex_unlock(m: *u8) -> i32;
+
+extern fn pthread_cond_init(c: *u8, attr: *u8) -> i32;
+extern fn pthread_cond_destroy(c: *u8) -> i32;
+extern fn pthread_cond_wait(c: *u8, m: *u8) -> i32;
+extern fn pthread_cond_signal(c: *u8) -> i32;
+extern fn pthread_cond_broadcast(c: *u8) -> i32;
+
+extern fn pthread_rwlock_init(r: *u8, attr: *u8) -> i32;
+extern fn pthread_rwlock_destroy(r: *u8) -> i32;
+extern fn pthread_rwlock_rdlock(r: *u8) -> i32;
+extern fn pthread_rwlock_wrlock(r: *u8) -> i32;
+extern fn pthread_rwlock_tryrdlock(r: *u8) -> i32;
+extern fn pthread_rwlock_trywrlock(r: *u8) -> i32;
+extern fn pthread_rwlock_unlock(r: *u8) -> i32;
+
+extern fn pthread_once(control: *u8, init: *u8) -> i32;
+
+class Mutex {
+    storage: [u64; 8],
+
+    fn new() -> Mutex {
+        let mut m: Mutex = Mutex { storage: [0; 8] };
+        pthread_mutex_init(&m.storage[0] as *u8, null);
+        return m;
+    }
+
+    fn lock(self) -> void {
+        pthread_mutex_lock(&self.storage[0] as *u8);
+    }
+
+    fn try_lock(self) -> bool {
+        return pthread_mutex_trylock(&self.storage[0] as *u8) == 0;
+    }
+
+    fn unlock(self) -> void {
+        pthread_mutex_unlock(&self.storage[0] as *u8);
+    }
+
+    fn free(self) -> void {
+        pthread_mutex_destroy(&self.storage[0] as *u8);
+    }
+}
+
+class Cond {
+    storage: [u64; 8],
+
+    fn new() -> Cond {
+        let mut c: Cond = Cond { storage: [0; 8] };
+        pthread_cond_init(&c.storage[0] as *u8, null);
+        return c;
+    }
+
+    fn wait(self, m: *Mutex) -> void {
+        pthread_cond_wait(&self.storage[0] as *u8, &m.storage[0] as *u8);
+    }
+
+    fn signal(self) -> void {
+        pthread_cond_signal(&self.storage[0] as *u8);
+    }
+
+    fn broadcast(self) -> void {
+        pthread_cond_broadcast(&self.storage[0] as *u8);
+    }
+
+    fn free(self) -> void {
+        pthread_cond_destroy(&self.storage[0] as *u8);
+    }
+}
+
+class RwLock {
+    storage: [u64; 8],
+
+    fn new() -> RwLock {
+        let mut r: RwLock = RwLock { storage: [0; 8] };
+        pthread_rwlock_init(&r.storage[0] as *u8, null);
+        return r;
+    }
+
+    fn read_lock(self) -> void {
+        pthread_rwlock_rdlock(&self.storage[0] as *u8);
+    }
+
+    fn write_lock(self) -> void {
+        pthread_rwlock_wrlock(&self.storage[0] as *u8);
+    }
+
+    fn try_read_lock(self) -> bool {
+        return pthread_rwlock_tryrdlock(&self.storage[0] as *u8) == 0;
+    }
+
+    fn try_write_lock(self) -> bool {
+        return pthread_rwlock_trywrlock(&self.storage[0] as *u8) == 0;
+    }
+
+    fn unlock(self) -> void {
+        pthread_rwlock_unlock(&self.storage[0] as *u8);
+    }
+
+    fn free(self) -> void {
+        pthread_rwlock_destroy(&self.storage[0] as *u8);
+    }
+}
+
+class Once {
+    storage: [u64; 8],
+
+    fn new() -> Once {
+        return Once { storage: [0; 8] };
+    }
+
+    fn call(self, init: fn() -> void) -> void {
+        pthread_once(&self.storage[0] as *u8, init as *u8);
+    }
+
+    fn free(self) -> void {
+    }
+}

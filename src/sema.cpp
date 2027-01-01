@@ -86,6 +86,18 @@ Var* Sema::new_local(const std::string& name, Type* ty, bool mut, SourceLoc loc,
     return p;
 }
 
+static void gather_interface_tree(StructDef* iface, std::vector<StructDef*>& out) {
+    if (!iface) return;
+    for (StructDef* x : out) if (x == iface) return;
+    out.push_back(iface);
+    for (StructDef* b : iface->interface_bases) gather_interface_tree(b, out);
+}
+
+static std::string method_short_name(const std::string& full) {
+    size_t dot = full.find('.');
+    return dot == std::string::npos ? full : full.substr(dot + 1);
+}
+
 Type* Sema::resolve_struct(StructDef* sd) {
     if (sd->resolved) return sd->ty;
     if (!sd->ty) {
@@ -100,7 +112,47 @@ Type* Sema::resolve_struct(StructDef* sd) {
     auto saved_subst = type_subst;
     for (const auto& kv : sd->subst) type_subst[kv.first] = kv.second;
     if (sd->is_interface) {
-        if (sd->base_tn || !sd->iface_tns.empty()) fail(sd->loc, "interface '" + sd->name + "' cannot inherit");
+        std::vector<StructDef*> ibases;
+        if (sd->base_tn) {
+            std::vector<TypeNode*> tnodes;
+            tnodes.push_back(sd->base_tn);
+            for (TypeNode* tn : sd->iface_tns) tnodes.push_back(tn);
+            for (TypeNode* tn : tnodes) {
+                Type* bt = resolve_type(tn);
+                if (bt->kind != TypeKind::Struct || !bt->sdef || !bt->sdef->is_interface) {
+                    fail(tn->loc, "interface '" + sd->name + "' can inherit only from interfaces");
+                }
+                StructDef* bs = bt->sdef;
+                if (bs == sd) fail(sd->loc, "interface '" + sd->name + "' cannot inherit from itself");
+                bool dup = false;
+                for (StructDef* x : ibases) if (x == bs) dup = true;
+                if (dup) fail(tn->loc, "interface '" + sd->name + "' lists base interface '" + bs->name + "' more than once");
+                resolve_struct(bs);
+                ibases.push_back(bs);
+            }
+        }
+        auto own = std::move(sd->interface_methods);
+        sd->interface_methods.clear();
+        std::unordered_map<std::string, Func*> seen;
+        for (StructDef* base : ibases) {
+            for (Func* m : base->interface_methods) {
+                std::string mn = method_short_name(m->name);
+                auto it = seen.find(mn);
+                if (it != seen.end()) {
+                    if (it->second == m) continue;
+                    fail(sd->loc, "interface '" + sd->name + "' inherits method '" + mn + "' more than once");
+                }
+                seen[mn] = m;
+                sd->interface_methods.push_back(m);
+            }
+        }
+        for (Func* m : own) {
+            std::string mn = method_short_name(m->name);
+            if (seen.count(mn)) fail(m->loc, "interface '" + sd->name + "' redeclares inherited method '" + mn + "'");
+            seen[mn] = m;
+            sd->interface_methods.push_back(m);
+        }
+        sd->interface_bases = ibases;
         sd->fields.clear();
         sd->size = 16;
         sd->align = 8;
@@ -146,7 +198,9 @@ Type* Sema::resolve_struct(StructDef* sd) {
         if (base) {
             for (const auto& im : base->iface_impls) sd->iface_impls.push_back(IfaceImpl{im.iface, -1, {}});
         }
-        for (StructDef* iface : ifaces) {
+        std::vector<StructDef*> all_ifaces;
+        for (StructDef* iface : ifaces) gather_interface_tree(iface, all_ifaces);
+        for (StructDef* iface : all_ifaces) {
             bool exists = false;
             for (const auto& im : sd->iface_impls) if (im.iface == iface) exists = true;
             if (!exists) sd->iface_impls.push_back(IfaceImpl{iface, -1, {}});

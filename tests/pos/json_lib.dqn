@@ -1,0 +1,129 @@
+import "std/io.dqn";
+import "std/strbuf.dqn";
+import "std/json.dqn";
+
+fn print_node_type(label: *u8, v: *Json) -> void {
+    print(label);
+    print("=");
+    println_i64(json_type(v));
+}
+
+fn main() -> i32 {
+    let doc: *u8 = "{\"name\":\"daqn\",\"version\":1,\"active\":true,\"missing\":null,\"tags\":[\"json\",\"parser\"],\"nums\":[-42,0,9007199254740993],\"meta\":{\"escaped\":\"line\\nbreak\\t\\\"q\\\"\\\\slash\\/\",\"unicode\":\"\\u00e9\\u4e2d\\ud83d\\ude00\",\"beef\":\"\\u0041\\u0042\"}}";
+    let root: *Json = json_parse(doc);
+    if root == null {
+        println("parse failed");
+        return 1;
+    }
+
+    print("name=");
+    println(json_str(json_get(root, "name")));
+    print("version=");
+    println_i64(json_i64(json_get(root, "version")));
+    print("active=");
+    print_bool(json_bool(json_get(root, "active")));
+    println("");
+    print_node_type("missing_type", json_get(root, "missing"));
+    print("absent_null=");
+    let absent: *Json = json_get(root, "absent");
+    if absent == null {
+        println("yes");
+    } else {
+        println("no");
+    }
+
+    let tags: *Json = json_get(root, "tags");
+    print("tags_len=");
+    println_i64(json_len(tags));
+    print("tag0=");
+    print(json_str(json_at(tags, 0)));
+    print(" tag1=");
+    println(json_str(json_at(tags, 1)));
+    print("tag_oob=");
+    if json_at(tags, 2) == null {
+        println("null");
+    } else {
+        println("nonnull");
+    }
+
+    let nums: *Json = json_get(root, "nums");
+    print("nums_len=");
+    println_i64(json_len(nums));
+    print("num0=");
+    println_i64(json_i64(json_at(nums, 0)));
+    print("num2=");
+    println_i64(json_i64(json_at(nums, 2)));
+
+    let meta: *Json = json_get(root, "meta");
+    print("escaped=");
+    println(json_str(json_get(meta, "escaped")));
+    print("unicode=");
+    println(json_str(json_get(meta, "unicode")));
+    print("beef=");
+    println(json_str(json_get(meta, "beef")));
+
+    print_node_type("t_null", json_parse("null"));
+    print_node_type("t_bool", json_parse("false"));
+    print_node_type("t_int", json_parse("-9223372036854775808"));
+    print_node_type("t_str", json_parse("\"x\""));
+    print_node_type("t_arr", json_parse("[]"));
+    print_node_type("t_obj", json_parse("{}"));
+    print("min_i64=");
+    let min_node: *Json = json_parse("-9223372036854775808");
+    println_i64(json_i64(min_node));
+    json_free(min_node);
+
+    let null_node: *Json = json_parse("null");
+    json_free(null_node);
+
+    let broken1: *Json = json_parse("{\"a\":[1,2}");
+    let broken2: *Json = json_parse("{\"a\":1,}");
+    let broken3: *Json = json_parse("\"\\uD800\"");
+    let broken4: *Json = json_parse("[1 2]");
+    let broken5: *Json = json_parse("1.5");
+    let broken6: *Json = json_parse("{\"a\":\"unterminated}");
+    let empty: *Json = json_parse("");
+    print("broken=");
+    if broken1 == null && broken2 == null && broken3 == null && broken4 == null && broken5 == null && broken6 == null && empty == null {
+        println("ok");
+    } else {
+        println("bad");
+    }
+    json_free(broken1);
+    json_free(broken2);
+    json_free(broken3);
+    json_free(broken4);
+    json_free(broken5);
+    json_free(broken6);
+    json_free(empty);
+
+    let esc_node: *Json = json_new_string("a\"b\\c\n\t\x08\x0c\x01");
+    let mut esc_buf: StrBuf = StrBuf.new();
+    json_stringify(esc_node, &esc_buf);
+    print("escaped_json=");
+    println(esc_buf.cstr());
+    json_free(esc_node);
+    esc_buf.free();
+
+    json_array_push(tags, json_new_string("stdlib"));
+    let old_version: *Json = json_get(root, "version");
+    json_object_set(root, "version", json_new_int(json_i64(old_version) + 1));
+    json_object_set(root, "extra", json_new_int(-7));
+    json_object_set(root, "missing", json_new_string("filled"));
+
+    let mut out: StrBuf = StrBuf.new();
+    json_stringify(root, &out);
+    print("modified=");
+    println(out.cstr());
+    out.free();
+
+    let mut nested: StrBuf = StrBuf.new();
+    json_stringify(meta, &nested);
+    print("meta=");
+    println(nested.cstr());
+    nested.free();
+
+    json_free(root);
+    println("freed=ok");
+    return 0;
+}

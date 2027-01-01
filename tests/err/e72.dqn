@@ -1,0 +1,15 @@
+interface A {
+    fn f(self) -> i64;
+}
+
+interface B {
+    fn f(self) -> i64;
+}
+
+interface C : A, B {
+    fn g(self) -> i64;
+}
+
+fn main() -> i32 {
+    return 0;
+}

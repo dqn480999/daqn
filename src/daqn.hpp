@@ -263,6 +263,7 @@ struct StructDef {
     std::unordered_map<std::string, Type*> subst;
     bool is_interface = false;
     std::vector<Func*> interface_methods;
+    std::vector<StructDef*> interface_bases;
     std::vector<IfaceImpl> iface_impls;
     std::vector<TypeNode*> iface_tns;
     bool declares_virtual = false;

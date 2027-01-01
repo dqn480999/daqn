@@ -1,0 +1,122 @@
+import "std/io.dqn";
+import "std/thread.dqn";
+import "std/sync.dqn";
+import "std/time.dqn";
+
+type Shared = struct {
+    m: *Mutex,
+    c: *Cond,
+    counter: *i64,
+    ready: *bool,
+    wake_count: *i64,
+    det_done: *bool,
+    id: i64,
+};
+
+fn adder(arg: *u8) -> *u8 {
+    let s: *Shared = arg as *Shared;
+    thread_yield();
+    s.m.lock();
+    *(s.counter) += s.id;
+    s.m.unlock();
+    return null;
+}
+
+fn waiter(arg: *u8) -> *u8 {
+    let s: *Shared = arg as *Shared;
+    s.m.lock();
+    while !(*(s.ready)) {
+        s.c.wait(s.m);
+    }
+    *(s.wake_count) += 1;
+    s.m.unlock();
+    return null;
+}
+
+fn detached_worker(arg: *u8) -> *u8 {
+    let s: *Shared = arg as *Shared;
+    s.m.lock();
+    *(s.counter) += 100;
+    *(s.det_done) = true;
+    s.c.signal();
+    s.m.unlock();
+    return null;
+}
+
+fn main() -> i32 {
+    let mut m: Mutex = Mutex.new();
+    let mut c: Cond = Cond.new();
+    let mut counter: i64 = 0;
+    let mut ready: bool = false;
+    let mut wake_count: i64 = 0;
+    let mut det_done: bool = false;
+
+    let mut args: [Shared; 7] = [Shared {
+        m: &m,
+        c: &c,
+        counter: &counter,
+        ready: &ready,
+        wake_count: &wake_count,
+        det_done: &det_done,
+        id: 0,
+    }; 7];
+
+    args[0].id = 1;
+    args[1].id = 2;
+    args[2].id = 3;
+
+    let mut t_det: Thread = thread_spawn(&detached_worker, &args[6] as *u8);
+    let det_ok: bool = thread_detach(&t_det);
+
+    m.lock();
+    while !det_done {
+        c.wait(&m);
+    }
+    m.unlock();
+
+    let mut adders: [Thread; 3] = [Thread { handle: 0 }; 3];
+    let mut i: i64 = 0;
+    while i < 3 {
+        adders[i] = thread_spawn(&adder, &args[i] as *u8);
+        i += 1;
+    }
+    i = 0;
+    while i < 3 {
+        thread_join(&adders[i]);
+        i += 1;
+    }
+
+    let mut waiters: [Thread; 2] = [Thread { handle: 0 }; 2];
+    waiters[0] = thread_spawn(&waiter, &args[3] as *u8);
+    waiters[1] = thread_spawn(&waiter, &args[4] as *u8);
+    sleep_ms(20);
+    m.lock();
+    ready = true;
+    c.broadcast();
+    m.unlock();
+
+    thread_join(&waiters[0]);
+    thread_join(&waiters[1]);
+
+    let self_ok: bool = thread_self() != 0;
+    let try_ok: bool = m.try_lock();
+    m.unlock();
+
+    println("counter");
+    println_i64(counter);
+    println("wake");
+    println_i64(wake_count);
+    println("detached");
+    print_bool(det_ok);
+    println("");
+    println("self");
+    print_bool(self_ok);
+    println("");
+    println("trylock");
+    print_bool(try_ok);
+    println("");
+
+    c.free();
+    m.free();
+    return 0;
+}

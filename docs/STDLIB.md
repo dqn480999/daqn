@@ -783,3 +783,127 @@ fn raw_println_u64(x: u64) -> void;
 Модуль можно использовать в `--freestanding` программах. Номера системных
 вызовов соответствуют Linux x86-64: `read` 0, `write` 1, `open` 2, `close` 3,
 `exit` 60.
+
+
+## std/thread.dqn
+
+Потоки POSIX (`pthread_create`, `pthread_join`, `pthread_detach`,
+`pthread_self`, `sched_yield`).
+
+```daqn
+type Thread = struct {
+    handle: u64,
+};
+
+type ThreadFn = fn(*u8) -> *u8;
+
+fn thread_spawn(start: fn(*u8) -> *u8, arg: *u8) -> Thread;
+fn thread_valid(t: *Thread) -> bool;
+fn thread_join(t: *Thread) -> *u8;
+fn thread_detach(t: *Thread) -> bool;
+fn thread_self() -> u64;
+fn thread_yield() -> void;
+```
+
+`thread_spawn` возвращает `Thread` с `handle = 0` при ошибке. `thread_join`
+возвращает результат `start`, переданный через `return`, и обнуляет
+`handle`; `thread_detach` отсоединяет поток. На современных glibc символы
+pthread находятся в libc, отдельная `-lpthread` не требуется. API рассчитан на
+x86-64 Linux/glibc.
+
+## std/sync.dqn
+
+Примитивы синхронизации POSIX. Каждый объект хранит inline-состояние
+`[u64; 8]` (64 байта, выравнивание 8), достаточное для
+`pthread_mutex_t`/`pthread_cond_t`/`pthread_rwlock_t`/`pthread_once_t` в
+x86-64 glibc.
+
+```daqn
+class Mutex {
+    fn new() -> Mutex;
+    fn lock(self) -> void;
+    fn try_lock(self) -> bool;
+    fn unlock(self) -> void;
+    fn free(self) -> void;
+}
+
+class Cond {
+    fn new() -> Cond;
+    fn wait(self, m: *Mutex) -> void;
+    fn signal(self) -> void;
+    fn broadcast(self) -> void;
+    fn free(self) -> void;
+}
+
+class RwLock {
+    fn new() -> RwLock;
+    fn read_lock(self) -> void;
+    fn write_lock(self) -> void;
+    fn try_read_lock(self) -> bool;
+    fn try_write_lock(self) -> bool;
+    fn unlock(self) -> void;
+    fn free(self) -> void;
+}
+
+class Once {
+    fn new() -> Once;
+    fn call(self, init: fn() -> void) -> void;
+    fn free(self) -> void;
+}
+```
+
+`Cond::wait` принимает указатель на удерживаемый `Mutex`. Объекты
+синхронизации нельзя копировать после инициализации. `Once::call` вызывает
+переданную функцию ровно один раз, даже из нескольких потоков.
+
+## std/json.dqn
+
+JSON-дерево, парсер и сериализатор. Числа поддерживаются только целые `i64`;
+строки хранятся как C-строки, поддерживаются escape-последовательности
+`\" \\ \/ \b \f \n \r \t` и `\uXXXX` с UTF-8 (включая суррогатные
+пары), глубина вложенности ограничена `JSON_MAX_DEPTH = 256`.
+
+```daqn
+enum JsonTag {
+    Null,
+    Bool,
+    Int,
+    String,
+    Array,
+    Object,
+}
+
+class Json { ... }
+class JsonParser { ... }
+
+fn json_new_null() -> *Json;
+fn json_new_bool(b: bool) -> *Json;
+fn json_new_int(v: i64) -> *Json;
+fn json_new_string(s: *u8) -> *Json;
+fn json_new_array() -> *Json;
+fn json_new_object() -> *Json;
+fn json_free(v: *Json) -> void;
+
+fn json_type(v: *Json) -> i64;
+fn json_i64(v: *Json) -> i64;
+fn json_i64_checked(v: *Json, out: *i64) -> bool;
+fn json_bool(v: *Json) -> bool;
+fn json_str(v: *Json) -> *u8;
+fn json_len(v: *Json) -> i64;
+fn json_at(v: *Json, index: i64) -> *Json;
+fn json_key(v: *Json, index: i64) -> *u8;
+fn json_get(v: *Json, key: *u8) -> *Json;
+fn json_array_push(v: *Json, item: *Json) -> bool;
+fn json_object_set(v: *Json, key: *u8, val: *Json) -> bool;
+fn json_parse(s: *u8) -> *Json;
+fn json_stringify(v: *Json, out: *StrBuf) -> void;
+```
+
+`json_parse` возвращает `null` при синтаксической ошибке; JSON-литерал `null`
+возвращает узел с `JsonTag.Null`. `json_free` рекурсивно освобождает дерево.
+`json_object_set` заменяет существующий ключ (освобождая старое значение).
+Порядок ключей сохраняется при разборе и сериализации; дубликаты ключей
+сохраняются в списке, а `json_get`/`json_object_set` работают с первым
+совпадением. Дробные и экспоненциальные числа, а также `\u0000` и одиночные
+суррогаты отклоняются как ошибка.
+

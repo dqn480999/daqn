@@ -496,6 +496,10 @@ void Parser::parse_interface(SourceLoc loc) {
     sd->name = name.text;
     sd->loc = name.loc;
     sd->is_interface = true;
+    if (accept(TokKind::Colon)) {
+        sd->base_tn = parse_type();
+        while (accept(TokKind::Comma)) sd->iface_tns.push_back(parse_type());
+    }
     expect(TokKind::LBrace, "'{' to open interface body");
     while (!at(TokKind::RBrace)) {
         if (at(TokKind::End)) error_here("unterminated interface definition");

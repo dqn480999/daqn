@@ -1,0 +1,55 @@
+extern fn pthread_create(thread: *u8, attr: *u8, start: *u8, arg: *u8) -> i32;
+extern fn pthread_join(thread: u64, retval: *u8) -> i32;
+extern fn pthread_detach(thread: u64) -> i32;
+extern fn pthread_self() -> u64;
+extern fn sched_yield() -> i32;
+
+type Thread = struct {
+    handle: u64,
+};
+
+type ThreadFn = fn(*u8) -> *u8;
+
+fn thread_spawn(start: fn(*u8) -> *u8, arg: *u8) -> Thread {
+    let mut t: Thread = Thread { handle: 0 };
+    if pthread_create(&t.handle as *u8, null, start as *u8, arg) != 0 {
+        t.handle = 0;
+    }
+    return t;
+}
+
+fn thread_valid(t: *Thread) -> bool {
+    return t.handle != 0;
+}
+
+fn thread_join(t: *Thread) -> *u8 {
+    if t.handle == 0 {
+        return null;
+    }
+    let mut ret: u64 = 0;
+    if pthread_join(t.handle, &ret as *u8) != 0 {
+        t.handle = 0;
+        return null;
+    }
+    t.handle = 0;
+    return ret as *u8;
+}
+
+fn thread_detach(t: *Thread) -> bool {
+    if t.handle == 0 {
+        return false;
+    }
+    let ok: bool = pthread_detach(t.handle) == 0;
+    if ok {
+        t.handle = 0;
+    }
+    return ok;
+}
+
+fn thread_self() -> u64 {
+    return pthread_self();
+}
+
+fn thread_yield() -> void {
+    sched_yield();
+}

@@ -1,0 +1,58 @@
+import "std/io.dqn";
+
+interface Named {
+    fn name(self) const -> *u8;
+}
+
+interface Scored : Named {
+    fn score(self) const -> i64;
+}
+
+interface Tagged : Named {
+    fn tag(self) const -> i64;
+}
+
+interface Full : Scored, Tagged {
+    fn total(self) const -> i64;
+}
+
+class C : Scored {
+    v: i64,
+    fn name(self) const -> *u8 { return "c"; }
+    fn score(self) const -> i64 { return self.v * 10; }
+}
+
+class D : Full {
+    fn name(self) const -> *u8 { return "d"; }
+    fn score(self) const -> i64 { return 2; }
+    fn tag(self) const -> i64 { return 3; }
+    fn total(self) const -> i64 { return 5; }
+}
+
+class E : Named {
+    fn name(self) const -> *u8 { return "e"; }
+}
+
+fn show(n: Named) -> void {
+    println(n.name());
+}
+
+fn main() -> i32 {
+    let mut c: C = C { v: 4 };
+    let mut d: D = D {};
+    let mut e: E = E {};
+    let s: Scored = &c;
+    let f: Full = &d;
+    let n: Named = &c;
+    let tn: Tagged = &d;
+    show(n);
+    show(&c);
+    show(&d);
+    show(&e);
+    println_i64(s.score());
+    println_i64(f.score());
+    println_i64(f.tag());
+    println_i64(f.total());
+    println_i64(tn.tag());
+    return 0;
+}
