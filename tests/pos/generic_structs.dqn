@@ -1,0 +1,122 @@
+import "std/io.dqn";
+
+type Box<T> = struct {
+    value: T,
+};
+
+type Pair<A, B> = struct {
+    first: A,
+    second: B,
+};
+
+type Node<T> = struct {
+    value: T,
+    next: *Node<T>,
+};
+
+type ArrBox<T> = struct {
+    items: [T; 3],
+    tag: i64,
+};
+
+type TwoBoxes<T> = struct {
+    a: Box<T>,
+    b: Box<T>,
+};
+
+type IntBox = Box<i64>;
+
+let mut g_box: Box<i64> = Box<i64> { value: 50 };
+let g_pair: Pair<u8, f64> = Pair<u8, f64> { first: 3, second: 1.25 };
+
+static_assert(sizeof(Box<i64>) == 8);
+static_assert(sizeof(Pair<i64, u8>) == 16);
+static_assert(offset_of(Pair<i64, u8>, second) == 8);
+static_assert(sizeof(ArrBox<u16>) == 16);
+static_assert(sizeof(IntBox) == 8);
+
+fn unwrap<T>(b: Box<T>) -> T {
+    return b.value;
+}
+
+fn make_box<T>(x: T) -> Box<T> {
+    return Box<T> { value: x };
+}
+
+fn make_pair<T>(a: T, b: T) -> Pair<T, T> {
+    return Pair<T, T> { first: a, second: b };
+}
+
+fn pair_sum<T>(p: Pair<T, T>) -> T {
+    return p.first + p.second;
+}
+
+fn identity<T>(x: T) -> T {
+    return x;
+}
+
+fn twice(x: i64) -> i64 {
+    return x * 2;
+}
+
+fn main() -> i32 {
+    let b: Box<i64> = Box<i64> { value: 42 };
+    println_i64(b.value);
+    println_i64(unwrap(b));
+    println_i64(unwrap<i64>(Box<i64> { value: 7 }));
+    let p: Pair<i64, u8> = Pair<i64, u8> { second: 200, first: 1000 };
+    println_i64(p.first);
+    println_i64(p.second as i64);
+    let bb: Box<Box<i64>> = Box<Box<i64>> { value: Box<i64> { value: 99 } };
+    println_i64(bb.value.value);
+    let fb: Box<f64> = Box<f64> { value: 2.5 };
+    println_f64(fb.value * 2.0);
+    let mb = make_box(123);
+    println_i64(mb.value);
+    let n2: Node<i64> = Node<i64> { value: 2, next: null };
+    let mut n1: Node<i64> = Node<i64> { value: 1, next: &n2 };
+    println_i64(n1.value + n1.next.value);
+    println_i64((n1.next == &n2) as i64);
+    let mut a: ArrBox<u16> = ArrBox<u16> { items: [10, 20, 30], tag: 5 };
+    println_i64(a.items[1] as i64);
+    a.items[2] = 77;
+    println_i64(a.items[2] as i64);
+    println_i64(a.tag);
+    let ib: IntBox = Box<i64> { value: 11 };
+    println_i64(ib.value);
+    let q = make_pair<u8>(200, 55);
+    println_i64(q.first as i64);
+    println_i64(pair_sum(q) as i64);
+    let pb: Box<Box<i64>> = Box<Box<i64>> { value: Box<i64> { value: 8 } };
+    println_i64(unwrap<Box<i64>>(pb).value);
+    println_i64(unwrap(unwrap(pb)));
+    let nest: Box<Box<Pair<i64, u8>>> = Box<Box<Pair<i64, u8>>> {
+        value: Box<Pair<i64, u8>> {
+            value: Pair<i64, u8> { first: 9, second: 4 },
+        },
+    };
+    println_i64(nest.value.value.second as i64);
+    let tb: TwoBoxes<i64> = TwoBoxes<i64> { a: Box<i64> { value: 1 }, b: Box<i64> { value: 2 } };
+    println_i64(tb.a.value + tb.b.value);
+    g_box.value += 5;
+    println_i64(g_box.value);
+    println_i64(g_pair.first as i64);
+    println_f64(g_pair.second);
+    let shared = identity(Box<i64> { value: 77 });
+    println_i64(shared.value);
+    let ip = identity(Pair<Box<i64>, u8> { first: Box<i64> { value: 5 }, second: 9 });
+    println_i64(ip.first.value + ip.second as i64);
+    let bp: Box<*i64> = Box<*i64> { value: &g_box.value };
+    println_i64(*bp.value);
+    let fs: Pair<fn(i64) -> i64, []u8> = Pair<fn(i64) -> i64, []u8> { first: &twice, second: "hi"[0..2] };
+    println_i64(fs.first(12));
+    println_slice(fs.second);
+    let mut arr: [Box<i64>; 2] = [Box<i64> { value: 4 }, Box<i64> { value: 6 }];
+    arr[0].value = 40;
+    println_i64(arr[0].value + arr[1].value);
+    let mut sl: []Box<i64> = arr[0..2];
+    println_i64(unwrap(sl[1]));
+    let slb: Box<[]u8> = Box<[]u8> { value: "abcdef"[1..4] };
+    println_slice(slb.value);
+    return 0;
+}

@@ -1,0 +1,8 @@
+type Box<T> = struct {
+    value: T,
+};
+
+fn main() -> i32 {
+    let b = Box<i64> { nope: 1 };
+    return 0;
+}

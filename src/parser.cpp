@@ -104,6 +104,40 @@ void Parser::parse_file(const std::string& path, SourceLoc from) {
     pos = saved_pos;
 }
 
+bool Parser::accept_gt() {
+    if (pending_gt) {
+        pending_gt = false;
+        next();
+        return true;
+    }
+    if (at(TokKind::Gt)) {
+        next();
+        return true;
+    }
+    if (at(TokKind::Shr)) {
+        pending_gt = true;
+        return true;
+    }
+    return false;
+}
+
+std::vector<TypeNode*> Parser::parse_type_arg_list() {
+    expect(TokKind::Lt, "'<' before type arguments");
+    std::vector<TypeNode*> args;
+    if (at(TokKind::Gt) || at(TokKind::Shr)) {
+        fail(peek().loc, "expected at least one type argument");
+    }
+    for (;;) {
+        args.push_back(parse_type());
+        if (accept(TokKind::Comma)) continue;
+        break;
+    }
+    if (!accept_gt()) {
+        fail(peek().loc, "expected '>' after type arguments");
+    }
+    return args;
+}
+
 void Parser::parse_import(SourceLoc loc) {
     Token spec = expect(TokKind::StrLit, "import path string");
     expect(TokKind::Semi, "';' after import");
@@ -111,11 +145,13 @@ void Parser::parse_import(SourceLoc loc) {
     parse_file(path, loc);
 }
 
-void Parser::parse_struct(Token name, SourceLoc loc, bool packed) {
+void Parser::parse_struct(Token name, SourceLoc loc, bool packed, std::vector<std::string> type_params) {
     auto sd = std::make_unique<StructDef>();
     sd->name = name.text;
     sd->loc = name.loc;
     sd->packed = packed;
+    sd->type_params = type_params;
+    sd->is_generic = !type_params.empty();
     expect(TokKind::LBrace, "'{' to open struct body");
     while (!at(TokKind::RBrace)) {
         if (at(TokKind::End)) error_here("unterminated struct definition");
@@ -133,8 +169,9 @@ void Parser::parse_struct(Token name, SourceLoc loc, bool packed) {
     expect(TokKind::RBrace, "'}' to close struct body");
     expect(TokKind::Semi, "';' after struct definition");
     if (sd->fields.empty()) fail(name.loc, "struct '" + name.text + "' must have at least one field");
-    if (prog.struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
-    prog.struct_map[sd->name] = sd.get();
+    if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
+    if (sd->is_generic) prog.generic_struct_map[sd->name] = sd.get();
+    else prog.struct_map[sd->name] = sd.get();
     Item it;
     it.kind = ItemKind::Struct;
     it.sdef = sd.get();
@@ -146,7 +183,7 @@ void Parser::parse_struct(Token name, SourceLoc loc, bool packed) {
 void Parser::parse_alias(Token name, SourceLoc loc) {
     TypeNode* tn = parse_type();
     expect(TokKind::Semi, "';' after type alias");
-    if (prog.alias_map.count(name.text) || prog.struct_map.count(name.text) || prog.enum_map.count(name.text)) {
+    if (prog.alias_map.count(name.text) || prog.struct_map.count(name.text) || prog.generic_struct_map.count(name.text) || prog.enum_map.count(name.text)) {
         fail(name.loc, "duplicate type name '" + name.text + "'");
     }
     prog.alias_map[name.text] = tn;
@@ -294,6 +331,9 @@ void Parser::parse_func(SourceLoc loc, bool is_extern, bool naked, bool no_inlin
 
 void Parser::parse_class(SourceLoc loc) {
     Token name = expect(TokKind::Ident, "class name");
+    if (at(TokKind::Lt)) {
+        fail(peek().loc, "generic classes are not supported; declare a generic struct with 'type " + name.text + "<T> = struct' instead");
+    }
     auto sd = std::make_unique<StructDef>();
     sd->name = name.text;
     sd->loc = name.loc;
@@ -373,7 +413,7 @@ void Parser::parse_class(SourceLoc loc) {
     expect(TokKind::RBrace, "'}' to close class body");
     accept(TokKind::Semi);
     if (sd->fields.empty()) fail(name.loc, "class '" + name.text + "' must have at least one field");
-    if (prog.struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
+    if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
     prog.struct_map[sd->name] = sd.get();
     Item it;
     it.kind = ItemKind::Struct;
@@ -411,7 +451,7 @@ void Parser::parse_enum(SourceLoc loc) {
     expect(TokKind::RBrace, "'}' to close enum body");
     accept(TokKind::Semi);
     if (ed->items.empty()) fail(name.loc, "enum '" + name.text + "' must have at least one member");
-    if (prog.struct_map.count(ed->name) || prog.alias_map.count(ed->name) || prog.enum_map.count(ed->name)) {
+    if (prog.struct_map.count(ed->name) || prog.generic_struct_map.count(ed->name) || prog.alias_map.count(ed->name) || prog.enum_map.count(ed->name)) {
         fail(name.loc, "duplicate type name '" + ed->name + "'");
     }
     prog.enum_map[ed->name] = ed.get();
@@ -462,6 +502,17 @@ TypeNode* Parser::parse_type() {
     Token name = expect(TokKind::Ident, "type name");
     TypeNode* tn = prog.new_tn(TypeNode::Kind::Named, name.loc);
     tn->name = name.text;
+    if (at(TokKind::Lt)) {
+        size_t save = pos;
+        bool saved_pending = pending_gt;
+        try {
+            tn->type_args = parse_type_arg_list();
+        } catch (const CompileError&) {
+            tn->type_args.clear();
+            pos = save;
+            pending_gt = saved_pending;
+        }
+    }
     return tn;
 }
 
@@ -931,20 +982,18 @@ Expr* Parser::parse_postfix() {
             e = n;
         } else if (at(TokKind::Lt)) {
             size_t save = pos;
+            bool saved_pending = pending_gt;
             bool ok = false;
             std::vector<TypeNode*> targs;
             try {
-                next();
-                for (;;) {
-                    targs.push_back(parse_type());
-                    if (!accept(TokKind::Comma)) break;
-                }
-                if (accept(TokKind::Gt) && at(TokKind::LParen)) ok = true;
+                targs = parse_type_arg_list();
+                if (at(TokKind::LParen)) ok = true;
             } catch (const CompileError&) {
                 ok = false;
             }
             if (!ok) {
                 pos = save;
+                pending_gt = saved_pending;
                 break;
             }
             Token lp = next();
@@ -1076,6 +1125,7 @@ Expr* Parser::parse_primary() {
             expect(TokKind::LParen, "'(' after sizeof");
             Expr* e = prog.new_expr(ExprKind::Sizeof, loc);
             size_t save = pos;
+            bool saved_pending = pending_gt;
             bool type_ok = false;
             TypeNode* tn = nullptr;
             try {
@@ -1091,6 +1141,7 @@ Expr* Parser::parse_primary() {
                 e->type_node = tn;
             } else {
                 pos = save;
+                pending_gt = saved_pending;
                 e->lhs = parse_expr();
                 expect(TokKind::RParen, "')' after sizeof operand");
             }
@@ -1114,6 +1165,42 @@ Expr* Parser::parse_primary() {
             }
             expect(TokKind::RBrace, "'}' to close struct literal");
             return e;
+        }
+        if (at(TokKind::Lt, 1)) {
+            size_t save = pos;
+            bool saved_pending = pending_gt;
+            std::vector<TypeNode*> targs;
+            bool is_struct_lit = false;
+            try {
+                next();
+                targs = parse_type_arg_list();
+                if (at(TokKind::LBrace) && peek(1).kind == TokKind::Ident && peek(2).kind == TokKind::Colon) {
+                    is_struct_lit = true;
+                }
+            } catch (const CompileError&) {
+                is_struct_lit = false;
+            }
+            if (is_struct_lit) {
+                next();
+                Expr* e = prog.new_expr(ExprKind::StructLit, loc);
+                e->name = t.text;
+                e->type_args = targs;
+                for (;;) {
+                    Token fname = expect(TokKind::Ident, "field name in struct literal");
+                    expect(TokKind::Colon, "':' after field name");
+                    e->field_names.push_back(fname.text);
+                    e->args.push_back(parse_expr());
+                    if (accept(TokKind::Comma)) {
+                        if (at(TokKind::RBrace)) break;
+                        continue;
+                    }
+                    break;
+                }
+                expect(TokKind::RBrace, "'}' to close struct literal");
+                return e;
+            }
+            pos = save;
+            pending_gt = saved_pending;
         }
         next();
         Expr* e = prog.new_expr(ExprKind::Ident, loc);
@@ -1163,10 +1250,25 @@ void Parser::parse_item() {
     }
     if (accept_ident("type")) {
         Token name = expect(TokKind::Ident, "type name");
+        std::vector<std::string> type_params;
+        if (at(TokKind::Lt)) {
+            next();
+            for (;;) {
+                Token p = expect(TokKind::Ident, "type parameter name");
+                for (const auto& prev : type_params) {
+                    if (prev == p.text) fail(p.loc, "duplicate type parameter '" + p.text + "'");
+                }
+                type_params.push_back(p.text);
+                if (accept(TokKind::Comma)) continue;
+                break;
+            }
+            if (!accept_gt()) fail(peek().loc, "expected '>' after type parameters");
+        }
         expect(TokKind::Eq, "'=' in type declaration");
         bool packed = accept_ident("packed");
-        if (accept_ident("struct")) parse_struct(name, loc, packed);
+        if (accept_ident("struct")) parse_struct(name, loc, packed, type_params);
         else if (packed) error_here("expected 'struct' after 'packed'");
+        else if (!type_params.empty()) fail(name.loc, "generic type aliases are not supported; declare a generic struct");
         else parse_alias(name, loc);
         return;
     }

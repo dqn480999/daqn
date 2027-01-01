@@ -1,5 +1,7 @@
 #include "daqn.hpp"
 
+static std::string mangle_type(Type* t);
+
 static std::string exp_name(const char* ctx) {
     return std::string(ctx);
 }
@@ -75,12 +77,13 @@ Type* Sema::resolve_struct(StructDef* sd) {
         auto t = std::make_unique<Type>();
         t->kind = TypeKind::Struct;
         t->sdef = sd;
-        static std::vector<std::unique_ptr<Type>> owned_struct_types;
         owned_struct_types.push_back(std::move(t));
         sd->ty = owned_struct_types.back().get();
     }
     if (sd->resolving) fail(sd->loc, "struct '" + sd->name + "' contains itself by value");
     sd->resolving = true;
+    auto saved_subst = type_subst;
+    for (const auto& kv : sd->subst) type_subst[kv.first] = kv.second;
     int64_t offset = 0;
     int64_t max_align = 1;
     for (auto& f : sd->fields) {
@@ -97,9 +100,44 @@ Type* Sema::resolve_struct(StructDef* sd) {
     sd->align = max_align;
     sd->size = sd->packed ? offset : (offset + max_align - 1) / max_align * max_align;
     if (sd->size == 0) sd->size = 1;
+    type_subst = saved_subst;
     sd->resolved = true;
     sd->resolving = false;
     return sd->ty;
+}
+
+StructDef* Sema::instantiate_struct(StructDef* gen, const std::vector<Type*>& args, SourceLoc loc) {
+    if (args.size() != gen->type_params.size()) {
+        fail(loc, "generic struct '" + gen->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(args.size()));
+    }
+    std::string key = gen->name;
+    for (Type* a : args) key += "$" + mangle_type(a);
+    auto it = prog.struct_map.find(key);
+    if (it != prog.struct_map.end()) return it->second;
+    auto up = std::make_unique<StructDef>();
+    StructDef* inst = up.get();
+    inst->name = key;
+    inst->loc = gen->loc;
+    inst->packed = gen->packed;
+    inst->is_class = gen->is_class;
+    inst->is_instantiation = true;
+    inst->generic_origin = gen;
+    inst->type_args = args;
+    for (size_t i = 0; i < args.size(); i++) inst->subst[gen->type_params[i]] = args[i];
+    for (const auto& f : gen->fields) {
+        Field nf = f;
+        nf.ty = nullptr;
+        nf.offset = 0;
+        inst->fields.push_back(nf);
+    }
+    auto t = std::make_unique<Type>();
+    t->kind = TypeKind::Struct;
+    t->sdef = inst;
+    inst->ty = t.get();
+    owned_struct_types.push_back(std::move(t));
+    prog.struct_map[key] = inst;
+    prog.structs.push_back(std::move(up));
+    return inst;
 }
 
 Type* Sema::struct_type(StructDef* sd) {
@@ -111,9 +149,26 @@ Type* Sema::resolve_type(TypeNode* tn) {
     switch (tn->kind) {
         case TypeNode::Kind::Ptr: {
             if (tn->base->kind == TypeNode::Kind::Named) {
-                auto sit = prog.struct_map.find(tn->base->name);
-                if (sit != prog.struct_map.end() && sit->second->resolving && sit->second->ty) {
-                    return make_ptr(sit->second->ty);
+                const std::string& bn = tn->base->name;
+                if (!tn->base->type_args.empty() && !type_subst.count(bn)) {
+                    auto git = prog.generic_struct_map.find(bn);
+                    if (git != prog.generic_struct_map.end()) {
+                        StructDef* gen = git->second;
+                        if (tn->base->type_args.size() != gen->type_params.size()) {
+                            fail(tn->base->loc, "generic struct '" + bn + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(tn->base->type_args.size()));
+                        }
+                        std::vector<Type*> gargs;
+                        for (TypeNode* at : tn->base->type_args) gargs.push_back(resolve_type(at));
+                        StructDef* inst = instantiate_struct(gen, gargs, tn->base->loc);
+                        if (inst->resolving && inst->ty) return make_ptr(inst->ty);
+                        return make_ptr(resolve_struct(inst));
+                    }
+                }
+                if (tn->base->type_args.empty()) {
+                    auto sit = prog.struct_map.find(bn);
+                    if (sit != prog.struct_map.end() && sit->second->resolving && sit->second->ty) {
+                        return make_ptr(sit->second->ty);
+                    }
                 }
             }
             Type* b = resolve_type(tn->base);
@@ -160,6 +215,30 @@ Type* Sema::resolve_type(TypeNode* tn) {
             if (n == "u16") return ty_int(false, 16);
             if (n == "u32") return ty_int(false, 32);
             if (n == "u64") return ty_int(false, 64);
+            if (!tn->type_args.empty()) {
+                auto git = prog.generic_struct_map.find(n);
+                if (git == prog.generic_struct_map.end()) {
+                    if (prog.struct_map.count(n) || prog.alias_map.count(n) || prog.enum_map.count(n)) {
+                        fail(tn->loc, "type '" + n + "' is not generic");
+                    }
+                    fail(tn->loc, "unknown generic type '" + n + "'");
+                }
+                StructDef* gen = git->second;
+                if (tn->type_args.size() != gen->type_params.size()) {
+                    fail(tn->loc, "generic struct '" + n + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(tn->type_args.size()));
+                }
+                std::vector<Type*> args;
+                for (TypeNode* at : tn->type_args) {
+                    Type* aty = resolve_type(at);
+                    if (aty->kind == TypeKind::Void) fail(at->loc, "generic struct argument cannot be void");
+                    args.push_back(aty);
+                }
+                StructDef* inst = instantiate_struct(gen, args, tn->loc);
+                return resolve_struct(inst);
+            }
+            if (prog.generic_struct_map.count(n)) {
+                fail(tn->loc, "generic struct '" + n + "' requires type arguments, use " + n + "<...>");
+            }
             auto sit = prog.struct_map.find(n);
             if (sit != prog.struct_map.end()) return resolve_struct(sit->second);
             auto eit = prog.enum_map.find(n);
@@ -208,7 +287,7 @@ void Sema::resolve_enum_values(EnumDef* ed) {
 
 void Sema::register_structs_and_aliases() {
     for (auto& it : prog.items) {
-        if (it.kind == ItemKind::Struct) resolve_struct(it.sdef);
+        if (it.kind == ItemKind::Struct && !it.sdef->is_generic) resolve_struct(it.sdef);
     }
     for (auto& it : prog.items) {
         if (it.kind == ItemKind::Enum) {
@@ -834,6 +913,7 @@ bool Sema::unify_type(TypeNode* tn, Type* actual, Func* gen, std::unordered_map<
             if (tp == tn->name) is_tp = true;
         }
         if (is_tp) {
+            if (!tn->type_args.empty()) return false;
             auto it = subst.find(tn->name);
             if (it != subst.end()) {
                 if (!fill_only && !type_eq(it->second, actual)) {
@@ -842,6 +922,15 @@ bool Sema::unify_type(TypeNode* tn, Type* actual, Func* gen, std::unordered_map<
                 return true;
             }
             subst[tn->name] = actual;
+            return true;
+        }
+        if (!tn->type_args.empty()) {
+            if (actual->kind != TypeKind::Struct || !actual->sdef || !actual->sdef->generic_origin) return false;
+            if (actual->sdef->generic_origin->name != tn->name) return false;
+            if (actual->sdef->type_args.size() != tn->type_args.size()) return false;
+            for (size_t i = 0; i < tn->type_args.size(); i++) {
+                if (!unify_type(tn->type_args[i], actual->sdef->type_args[i], gen, subst, loc, fill_only)) return false;
+            }
             return true;
         }
         return true;
@@ -1182,10 +1271,11 @@ Type* Sema::check_expr_raw(Expr* e) {
             std::function<Expr*(TypeNode*)> tn_as_expr = [&](TypeNode* tn) -> Expr* {
                 if (!tn) return nullptr;
                 if (tn->kind == TypeNode::Kind::Named) {
+                    if (!tn->type_args.empty()) return nullptr;
                     const std::string& n = tn->name;
                     bool is_type = n == "void" || n == "bool" || n == "i8" || n == "i16" || n == "i32" || n == "i64" ||
-                                   n == "u8" || n == "u16" || n == "u32" || n == "u64" ||
-                                   prog.struct_map.count(n) || prog.alias_map.count(n);
+                                   n == "u8" || n == "u16" || n == "u32" || n == "u64" || n == "f32" || n == "f64" ||
+                                   prog.struct_map.count(n) || prog.generic_struct_map.count(n) || prog.alias_map.count(n);
                     if (is_type || !lookup_var(n)) return nullptr;
                     Expr* id = prog.new_expr(ExprKind::Ident, tn->loc);
                     id->name = n;
@@ -1420,9 +1510,34 @@ Type* Sema::check_expr_raw(Expr* e) {
             fail(e->loc, "struct '" + sd->name + "' has no field '" + e->name + "'");
         }
         case ExprKind::StructLit: {
-            auto it = prog.struct_map.find(e->name);
-            if (it == prog.struct_map.end()) fail(e->loc, "unknown struct '" + e->name + "'");
-            StructDef* sd = it->second;
+            StructDef* sd = nullptr;
+            if (!e->type_args.empty()) {
+                auto git = prog.generic_struct_map.find(e->name);
+                if (git == prog.generic_struct_map.end()) {
+                    if (prog.struct_map.count(e->name)) fail(e->loc, "struct '" + e->name + "' is not generic");
+                    fail(e->loc, "unknown generic struct '" + e->name + "'");
+                }
+                StructDef* gen = git->second;
+                if (e->type_args.size() != gen->type_params.size()) {
+                    fail(e->loc, "generic struct '" + e->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(e->type_args.size()));
+                }
+                std::vector<Type*> args;
+                for (TypeNode* at : e->type_args) {
+                    Type* aty = resolve_type(at);
+                    if (aty->kind == TypeKind::Void) fail(at->loc, "generic struct argument cannot be void");
+                    args.push_back(aty);
+                }
+                sd = instantiate_struct(gen, args, e->loc);
+            } else {
+                auto it = prog.struct_map.find(e->name);
+                if (it == prog.struct_map.end()) {
+                    if (prog.generic_struct_map.count(e->name)) {
+                        fail(e->loc, "generic struct '" + e->name + "' requires type arguments, write " + e->name + "<...> { ... }");
+                    }
+                    fail(e->loc, "unknown struct '" + e->name + "'");
+                }
+                sd = it->second;
+            }
             resolve_struct(sd);
             if (e->args.size() != sd->fields.size()) {
                 fail(e->loc, "struct '" + sd->name + "' has " + std::to_string(sd->fields.size()) + " fields, literal provides " + std::to_string(e->args.size()));

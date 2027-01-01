@@ -1,0 +1,7 @@
+type Dup<T, T> = struct {
+    value: T,
+};
+
+fn main() -> i32 {
+    return 0;
+}

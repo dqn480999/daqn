@@ -1,0 +1,7 @@
+class Box<T> {
+    value: T,
+}
+
+fn main() -> i32 {
+    return 0;
+}

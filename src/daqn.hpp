@@ -118,6 +118,7 @@ struct TypeNode {
     Expr* size_expr = nullptr;
     std::vector<TypeNode*> params;
     TypeNode* ret = nullptr;
+    std::vector<TypeNode*> type_args;
 };
 
 struct ConstValue {
@@ -238,6 +239,12 @@ struct StructDef {
     bool packed = false;
     bool is_class = false;
     std::unordered_map<std::string, Func*> methods;
+    std::vector<std::string> type_params;
+    bool is_generic = false;
+    bool is_instantiation = false;
+    StructDef* generic_origin = nullptr;
+    std::vector<Type*> type_args;
+    std::unordered_map<std::string, Type*> subst;
 };
 
 struct Var {
@@ -326,6 +333,7 @@ struct Program {
     std::unordered_map<std::string, Func*> func_map;
     std::unordered_map<std::string, Func*> generic_map;
     std::unordered_map<std::string, StructDef*> struct_map;
+    std::unordered_map<std::string, StructDef*> generic_struct_map;
     std::unordered_map<std::string, EnumDef*> enum_map;
     std::unordered_map<std::string, TypeNode*> alias_map;
     std::unordered_map<std::string, TypeNode*> type_node_map;
@@ -401,6 +409,7 @@ struct Parser {
     Program& prog;
     std::vector<Token> toks;
     size_t pos = 0;
+    bool pending_gt = false;
     std::unordered_set<std::string> imported;
 
     explicit Parser(Program& prog) : prog(prog) {}
@@ -412,12 +421,14 @@ struct Parser {
     bool at_ident(const char* s, size_t off = 0);
     bool accept(TokKind k);
     bool accept_ident(const char* s);
+    bool accept_gt();
+    std::vector<TypeNode*> parse_type_arg_list();
     Token expect(TokKind k, const char* what);
     void expect_ident(const char* what);
     [[noreturn]] void error_here(const std::string& msg);
     void parse_item();
     void parse_import(SourceLoc loc);
-    void parse_struct(Token name, SourceLoc loc, bool packed = false);
+    void parse_struct(Token name, SourceLoc loc, bool packed = false, std::vector<std::string> type_params = {});
     void parse_alias(Token name, SourceLoc loc);
     void parse_class(SourceLoc loc);
     void parse_enum(SourceLoc loc);
@@ -467,6 +478,8 @@ struct Sema {
     void register_structs_and_aliases();
     Type* resolve_type(TypeNode* tn);
     Type* resolve_struct(StructDef* sd);
+    StructDef* instantiate_struct(StructDef* gen, const std::vector<Type*>& args, SourceLoc loc);
+    std::vector<std::unique_ptr<Type>> owned_struct_types;
     void resolve_enum_values(EnumDef* ed);
     void collect_toplevel();
     void check_const_init(Expr* e, Type* expected, bool allow_struct_lit);

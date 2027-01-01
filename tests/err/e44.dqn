@@ -1,0 +1,9 @@
+type Rec<T> = struct {
+    value: T,
+    next: Rec<T>,
+};
+
+fn main() -> i32 {
+    let r: Rec<i64> = Rec<i64> { value: 1, next: null };
+    return 0;
+}
