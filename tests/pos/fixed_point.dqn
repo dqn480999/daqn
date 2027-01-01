@@ -1,0 +1,30 @@
+import "std/io.dqn";
+import "std/fixed.dqn";
+
+fn main() -> i32 {
+    let a: i64 = fix_from_int(3);
+    let b: i64 = fix_from_f64(1.5);
+    println_i64(a);
+    println_i64(b);
+    println_i64(fix_add(a, b));
+    println_i64(fix_sub(a, b));
+    println_i64(fix_mul(a, b));
+    println_i64(fix_div(a, fix_from_int(2)));
+    println_i64(fix_abs(fix_sub(b, a)));
+    println_i64(fix_floor(fix_from_f64(-1.25)));
+    println_i64(fix_ceil(fix_from_f64(1.25)));
+    println_i64(fix_round(fix_from_f64(2.5)));
+    println_i64(fix_round(fix_from_f64(-2.5)));
+    println_i64(fix_sqrt(fix_from_int(9)));
+    println_i64(fix_sqrt(fix_from_f64(2.25)));
+    println_i64(fix_lerp(fix_from_int(10), fix_from_int(20), fix_from_f64(0.25)));
+    println_i64(fix_clamp(fix_from_int(7), fix_from_int(0), fix_from_int(5)));
+    println_i64(fix_min(a, b));
+    println_i64(fix_max(a, b));
+    println_i64(fix_sin(FIX_HALF_PI));
+    println_i64(fix_cos(0));
+    println_i64(fix_sin(FIX_PI));
+    println_i64(fix_cos(FIX_PI));
+    println_f64(fix_to_f64(fix_mul(fix_from_f64(2.5), fix_from_f64(4.0))));
+    return 0;
+}

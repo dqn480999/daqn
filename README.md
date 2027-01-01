@@ -207,6 +207,9 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 | `std/sync.dqn` | синхронизация: `Mutex`, `Cond`, `RwLock`, `Once` |
 | `std/json.dqn` | JSON: `Json`, парсер `json_parse`, доступ к значениям, `json_stringify`, `json_free` |
 | `std/string.dqn` | владеющая строка `String`: `from_cstr`, `concat`, `append`, `slice`, `find`, `to_i64`, `free` |
+| `std/fixed.dqn` | фиксированная точка Q16.16: арифметика, sqrt, sin/cos, lerp/clamp |
+| `std/image.dqn` | программный RGBA-буфер: линии, круги, треугольники, blit, PPM/BMP/TGA |
+| `std/vecmath.dqn` | игровая математика: Vec2/3/4, Mat4, Quat, AABB, Ray, value noise |
 
 ## Тесты и примеры
 

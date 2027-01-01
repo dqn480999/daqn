@@ -1,0 +1,130 @@
+const FIX_SHIFT: i64 = 16;
+const FIX_ONE: i64 = 65536;
+const FIX_HALF: i64 = 32768;
+const FIX_PI: i64 = 205887;
+const FIX_HALF_PI: i64 = 102944;
+const FIX_TWO_PI: i64 = 411775;
+
+fn fix_from_int(x: i64) -> i64 {
+    return x << FIX_SHIFT;
+}
+
+fn fix_from_f64(x: f64) -> i64 {
+    return (x * 65536.0) as i64;
+}
+
+fn fix_to_f64(a: i64) -> f64 {
+    return (a as f64) / 65536.0;
+}
+
+fn fix_floor(a: i64) -> i64 {
+    return a >> FIX_SHIFT;
+}
+
+fn fix_ceil(a: i64) -> i64 {
+    return (a + 65535) >> FIX_SHIFT;
+}
+
+fn fix_round(a: i64) -> i64 {
+    if a >= 0 {
+        return (a + FIX_HALF) >> FIX_SHIFT;
+    }
+    return -(((-a) + FIX_HALF) >> FIX_SHIFT);
+}
+
+fn fix_add(a: i64, b: i64) -> i64 {
+    return a + b;
+}
+
+fn fix_sub(a: i64, b: i64) -> i64 {
+    return a - b;
+}
+
+fn fix_neg(a: i64) -> i64 {
+    return -a;
+}
+
+fn fix_abs(a: i64) -> i64 {
+    if a < 0 {
+        return -a;
+    }
+    return a;
+}
+
+fn fix_mul(a: i64, b: i64) -> i64 {
+    return (a * b) >> FIX_SHIFT;
+}
+
+fn fix_div(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        return 0;
+    }
+    return (a << FIX_SHIFT) / b;
+}
+
+fn fix_lerp(a: i64, b: i64, t: i64) -> i64 {
+    return a + fix_mul(b - a, t);
+}
+
+fn fix_clamp(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn fix_min(a: i64, b: i64) -> i64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn fix_max(a: i64, b: i64) -> i64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn fix_sqrt(a: i64) -> i64 {
+    if a <= 0 {
+        return 0;
+    }
+    let n: i64 = a << FIX_SHIFT;
+    let mut x: i64 = n;
+    let mut y: i64 = (x + 1) / 2;
+    while y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    return x;
+}
+
+fn fix_sin(a: i64) -> i64 {
+    let mut x: i64 = a % FIX_TWO_PI;
+    if x > FIX_PI {
+        x -= FIX_TWO_PI;
+    }
+    if x < -FIX_PI {
+        x += FIX_TWO_PI;
+    }
+    if x > FIX_HALF_PI {
+        x = FIX_PI - x;
+    } else if x < -FIX_HALF_PI {
+        x = -FIX_PI - x;
+    }
+    let x2: i64 = fix_mul(x, x);
+    let term1: i64 = x;
+    let term3: i64 = -fix_mul(fix_mul(x2, x), fix_from_f64(1.0 / 6.0));
+    let term5: i64 = fix_mul(fix_mul(x2, fix_mul(x2, x)), fix_from_f64(1.0 / 120.0));
+    let term7: i64 = -fix_mul(fix_mul(x2, fix_mul(x2, fix_mul(x2, x))), fix_from_f64(1.0 / 5040.0));
+    return term1 + term3 + term5 + term7;
+}
+
+fn fix_cos(a: i64) -> i64 {
+    return fix_sin(a + FIX_HALF_PI);
+}

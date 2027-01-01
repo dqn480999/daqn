@@ -1,0 +1,252 @@
+import "std/io.dqn";
+import "std/math.dqn";
+import "std/vecmath.dqn";
+
+fn r(x: f64) -> f64 {
+    let y: f64 = round(x * 1000000.0) / 1000000.0;
+    if fabs(y) < 1e-12 {
+        return 0.0;
+    }
+    return y;
+}
+
+fn out1(name: *u8, x: f64) -> void {
+    print(name);
+    print(" = ");
+    println_f64(r(x));
+}
+
+fn outb(name: *u8, b: bool) -> void {
+    print(name);
+    print(" = ");
+    print_bool(b);
+    println("");
+}
+
+fn out2(name: *u8, v: Vec2) -> void {
+    print(name);
+    print(" = ");
+    print_f64(r(v.x));
+    print(", ");
+    println_f64(r(v.y));
+}
+
+fn out3(name: *u8, v: Vec3) -> void {
+    print(name);
+    print(" = ");
+    print_f64(r(v.x));
+    print(", ");
+    print_f64(r(v.y));
+    print(", ");
+    println_f64(r(v.z));
+}
+
+fn out4(name: *u8, v: Vec4) -> void {
+    print(name);
+    print(" = ");
+    print_f64(r(v.x));
+    print(", ");
+    print_f64(r(v.y));
+    print(", ");
+    print_f64(r(v.z));
+    print(", ");
+    println_f64(r(v.w));
+}
+
+fn outq(name: *u8, q: Quat) -> void {
+    print(name);
+    print(" = ");
+    print_f64(r(q.x));
+    print(", ");
+    print_f64(r(q.y));
+    print(", ");
+    print_f64(r(q.z));
+    print(", ");
+    println_f64(r(q.w));
+}
+
+fn main() -> i32 {
+    let a2: Vec2 = vec2(3.0, 4.0);
+    let b2: Vec2 = vec2(1.0, -2.0);
+    out2("v2.add", vec2_add(a2, b2));
+    out2("v2.sub", vec2_sub(a2, b2));
+    out2("v2.scale", vec2_scale(a2, 0.5));
+    out1("v2.dot", vec2_dot(a2, b2));
+    out1("v2.length", vec2_length(a2));
+    out2("v2.normalize", vec2_normalize(a2));
+    out2("v2.lerp", vec2_lerp(a2, b2, 0.5));
+    out1("v2.distance", vec2_distance(a2, b2));
+    out1("clamp.lo", clamp(-1.0, 0.0, 1.0));
+    out1("clamp.mid", clamp(0.5, 0.0, 1.0));
+    out1("clamp.hi", clamp(2.0, 0.0, 1.0));
+    out1("lerp", lerp(2.0, 10.0, 0.25));
+    out1("deg2rad", deg2rad(180.0));
+    out1("rad2deg", rad2deg(MATH_PI * 0.5));
+
+    let a3: Vec3 = vec3(1.0, 2.0, 3.0);
+    let b3: Vec3 = vec3(4.0, -5.0, 6.0);
+    out3("v3.add", vec3_add(a3, b3));
+    out3("v3.sub", vec3_sub(a3, b3));
+    out3("v3.scale", vec3_scale(a3, 2.5));
+    out3("v3.neg", vec3_neg(a3));
+    out1("v3.dot", vec3_dot(a3, b3));
+    out3("v3.cross", vec3_cross(a3, b3));
+    out3("v3.cross2", vec3_cross(b3, a3));
+    out1("v3.length", vec3_length(a3));
+    out3("v3.normalize", vec3_normalize(a3));
+    out3("v3.lerp", vec3_lerp(a3, b3, 0.5));
+    out1("v3.distance", vec3_distance(a3, b3));
+
+    let a4: Vec4 = vec4(1.0, 2.0, 3.0, 4.0);
+    let b4: Vec4 = vec4(5.0, 6.0, 7.0, 8.0);
+    out4("v4.add", vec4_add(a4, b4));
+    out4("v4.sub", vec4_sub(a4, b4));
+    out4("v4.scale", vec4_scale(a4, 2.0));
+    out1("v4.dot", vec4_dot(a4, b4));
+    out1("v4.length", vec4_length(a4));
+    out4("v4.normalize", vec4_normalize(a4));
+    out4("v4.lerp", vec4_lerp(a4, b4, 0.5));
+    out1("v4.distance", vec4_distance(a4, b4));
+
+    let id: Mat4 = mat4_identity();
+    out4("mat.id.point", mat4_transform_point(id, vec3(1.0, 2.0, 3.0)));
+    out3("mat.id.vector", mat4_transform_vector(id, vec3(1.0, 2.0, 3.0)));
+    let tr: Mat4 = mat4_translate(5.0, -2.0, 3.0);
+    let sc: Mat4 = mat4_scale(2.0, 3.0, 4.0);
+    let trsc: Mat4 = mat4_multiply(tr, sc);
+    out4("mat.trsc.point", mat4_transform_point(trsc, vec3(1.0, 1.0, 1.0)));
+    out3("mat.trsc.vector", mat4_transform_vector(trsc, vec3(1.0, 1.0, 1.0)));
+    out1("mat.trsc.get03", mat4_get(trsc, 0, 3));
+    out1("mat.trsc.get30", mat4_get(trsc, 3, 0));
+    out1("mat.trsc.get00", mat4_get(trsc, 0, 0));
+    out1("mat.trsc.get11", mat4_get(trsc, 1, 1));
+    out1("mat.trsc.get22", mat4_get(trsc, 2, 2));
+    out1("mat.trsc.get01", mat4_get(trsc, 0, 1));
+    let rx: Mat4 = mat4_rotate_x(MATH_PI * 0.5);
+    let ry: Mat4 = mat4_rotate_y(MATH_PI * 0.5);
+    let rz: Mat4 = mat4_rotate_z(MATH_PI * 0.5);
+    out3("rotx.y", mat4_transform_vector(rx, vec3(0.0, 1.0, 0.0)));
+    out3("roty.z", mat4_transform_vector(ry, vec3(0.0, 0.0, 1.0)));
+    out3("rotz.x", mat4_transform_vector(rz, vec3(1.0, 0.0, 0.0)));
+    let trrot: Mat4 = mat4_multiply(tr, rz);
+    out4("mat.trrot.point", mat4_transform_point(trrot, vec3(1.0, 0.0, 0.0)));
+
+    let persp: Mat4 = mat4_perspective(deg2rad(90.0), 16.0 / 9.0, 1.0, 100.0);
+    out1("persp.m00", mat4_get(persp, 0, 0));
+    out1("persp.m11", mat4_get(persp, 1, 1));
+    out1("persp.m22", mat4_get(persp, 2, 2));
+    out1("persp.m23", mat4_get(persp, 2, 3));
+    out1("persp.m32", mat4_get(persp, 3, 2));
+    out1("persp.m33", mat4_get(persp, 3, 3));
+    out3("persp.near", mat4_project(persp, vec3(0.0, 0.0, -1.0)));
+    out3("persp.mid", mat4_project(persp, vec3(0.0, 0.0, -2.0)));
+    out3("persp.far", mat4_project(persp, vec3(0.0, 0.0, -100.0)));
+    out4("persp.clip", mat4_transform_point(persp, vec3(0.0, 0.0, -2.0)));
+
+    let ortho: Mat4 = mat4_ortho(-2.0, 2.0, -1.0, 1.0, 1.0, 10.0);
+    out1("ortho.m00", mat4_get(ortho, 0, 0));
+    out1("ortho.m11", mat4_get(ortho, 1, 1));
+    out1("ortho.m22", mat4_get(ortho, 2, 2));
+    out1("ortho.m03", mat4_get(ortho, 0, 3));
+    out1("ortho.m13", mat4_get(ortho, 1, 3));
+    out1("ortho.m23", mat4_get(ortho, 2, 3));
+    out4("ortho.point", mat4_transform_point(ortho, vec3(2.0, 1.0, -1.0)));
+
+    let view1: Mat4 = mat4_look_at(vec3(0.0, 0.0, 5.0), vec3(0.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+    out4("look.simple.origin", mat4_transform_point(view1, vec3(0.0, 0.0, 0.0)));
+    out4("look.simple.eye", mat4_transform_point(view1, vec3(0.0, 0.0, 5.0)));
+    out3("look.simple.right", mat4_transform_vector(view1, vec3(1.0, 0.0, 0.0)));
+    let view2: Mat4 = mat4_look_at(vec3(3.0, 4.0, 5.0), vec3(0.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+    out4("look.diag.origin", mat4_transform_point(view2, vec3(0.0, 0.0, 0.0)));
+    out4("look.diag.eye", mat4_transform_point(view2, vec3(3.0, 4.0, 5.0)));
+    out3("look.diag.axis", mat4_transform_vector(view2, vec3(0.0, 1.0, 0.0)));
+
+    let qi: Quat = quat_identity();
+    outq("quat.id", qi);
+    out3("quat.id.rot", quat_rotate_vec3(qi, vec3(1.0, 2.0, 3.0)));
+    let qy: Quat = quat_from_axis_angle(vec3(0.0, 1.0, 0.0), MATH_PI * 0.5);
+    outq("quat.qy", qy);
+    out3("quat.qy.rot", quat_rotate_vec3(qy, vec3(0.0, 0.0, 1.0)));
+    out3("quat.qy.mat", mat4_transform_vector(quat_to_mat4(qy), vec3(0.0, 0.0, 1.0)));
+    let qx: Quat = quat_from_axis_angle(vec3(1.0, 0.0, 0.0), MATH_PI * 0.5);
+    let qxy: Quat = quat_multiply(qx, qy);
+    outq("quat.qxqy", qxy);
+    out3("quat.qxqy.rot", quat_rotate_vec3(qxy, vec3(0.0, 1.0, 0.0)));
+    let mxy: Mat4 = mat4_multiply(quat_to_mat4(qx), quat_to_mat4(qy));
+    out3("quat.qxqy.mat", mat4_transform_vector(mxy, vec3(0.0, 1.0, 0.0)));
+    let un: Quat = quat_normalize(Quat { x: 2.0, y: 0.0, z: 0.0, w: 2.0 });
+    outq("quat.norm", un);
+    let qz: Quat = quat_from_axis_angle(vec3(0.0, 0.0, 1.0), deg2rad(60.0));
+    out3("quat.qz.mat", mat4_transform_vector(quat_to_mat4(qz), vec3(1.0, 0.0, 0.0)));
+    out3("quat.qz.rot", quat_rotate_vec3(qz, vec3(1.0, 0.0, 0.0)));
+    let qcomp: Quat = quat_from_axis_angle(vec3(1.0, 2.0, 3.0), 1.0);
+    out3("quat.axis.mat", mat4_transform_vector(quat_to_mat4(qcomp), vec3(1.0, 2.0, 3.0)));
+    out3("quat.axis.rot", quat_rotate_vec3(qcomp, vec3(1.0, 2.0, 3.0)));
+
+    let box: AABB = aabb(vec3(-1.0, -1.0, -1.0), vec3(1.0, 1.0, 1.0));
+    outb("aabb.contains.in", aabb_contains(box, vec3(0.0, 0.0, 0.0)));
+    outb("aabb.contains.edge", aabb_contains(box, vec3(1.0, 1.0, 1.0)));
+    outb("aabb.contains.out", aabb_contains(box, vec3(2.0, 0.0, 0.0)));
+    let box2: AABB = aabb(vec3(0.0, 0.0, 0.0), vec3(2.0, 2.0, 2.0));
+    let box3: AABB = aabb(vec3(1.5, 0.0, 0.0), vec3(2.0, 2.0, 2.0));
+    let box4: AABB = aabb(vec3(1.0, 0.0, 0.0), vec3(2.0, 2.0, 2.0));
+    outb("aabb.intersects.hit", aabb_intersects(box, box2));
+    outb("aabb.intersects.miss", aabb_intersects(box, box3));
+    outb("aabb.intersects.touch", aabb_intersects(box, box4));
+    outb("aabb.intersects.self", aabb_intersects(box, box));
+    out3("aabb.center", aabb_center(aabb(vec3(-1.0, -2.0, -3.0), vec3(3.0, 4.0, 5.0))));
+
+    let sr: Ray = ray(vec3(0.0, 0.0, 5.0), vec3(0.0, 0.0, -1.0));
+    out1("ray.sphere.hit", ray_intersect_sphere(sr, vec3(0.0, 0.0, 0.0), 1.0));
+    let sr2: Ray = ray(vec3(0.0, 0.0, 5.0), vec3(1.0, 0.0, 0.0));
+    out1("ray.sphere.miss", ray_intersect_sphere(sr2, vec3(0.0, 0.0, 0.0), 1.0));
+    let sr3: Ray = ray(vec3(0.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0));
+    out1("ray.sphere.inside", ray_intersect_sphere(sr3, vec3(0.0, 0.0, 0.0), 1.0));
+    let sr4: Ray = ray(vec3(0.6, 0.0, 5.0), vec3(0.0, 0.0, -1.0));
+    out1("ray.sphere.offset", ray_intersect_sphere(sr4, vec3(0.0, 0.0, 0.0), 1.0));
+
+    let pr: Ray = ray(vec3(0.0, 5.0, 0.0), vec3(0.0, -1.0, 0.0));
+    out1("ray.plane.hit", ray_intersect_plane(pr, vec3(0.0, 1.0, 0.0), -2.0));
+    let pr2: Ray = ray(vec3(0.0, 5.0, 0.0), vec3(1.0, 0.0, 0.0));
+    out1("ray.plane.parallel", ray_intersect_plane(pr2, vec3(0.0, 1.0, 0.0), -2.0));
+    let pr3: Ray = ray(vec3(0.0, 0.0, 0.0), vec3(0.0, -1.0, 0.0));
+    out1("ray.plane.behind", ray_intersect_plane(pr3, vec3(0.0, 1.0, 0.0), -2.0));
+
+    let ar: Ray = ray(vec3(-5.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
+    out1("ray.aabb.hit", ray_intersect_aabb(ar, box));
+    let ar2: Ray = ray(vec3(0.0, 0.0, 0.0), vec3(1.0, 0.0, 0.0));
+    out1("ray.aabb.inside", ray_intersect_aabb(ar2, box));
+    let ar3: Ray = ray(vec3(-5.0, 2.0, 0.0), vec3(1.0, 0.0, 0.0));
+    out1("ray.aabb.miss", ray_intersect_aabb(ar3, box));
+    let ar4: Ray = ray(vec3(0.0, 5.0, 0.0), vec3(0.0, -1.0, 0.0));
+    out1("ray.aabb.top", ray_intersect_aabb(ar4, box));
+    let ar5: Ray = ray(vec3(-2.0, -2.0, -2.0), vec3(1.0, 1.0, 1.0));
+    out1("ray.aabb.diag", ray_intersect_aabb(ar5, box));
+
+    let h0: f64 = hash3(0, 0, 0);
+    let h1: f64 = hash3(1, 2, 3);
+    let h2: f64 = hash3(-4, 5, -6);
+    out1("hash3.000", h0);
+    out1("hash3.123", h1);
+    out1("hash3.neg", h2);
+    outb("hash3.repeat", h1 == hash3(1, 2, 3));
+    outb("hash3.range", h0 >= 0.0 && h0 <= 1.0 && h1 >= 0.0 && h1 <= 1.0 && h2 >= 0.0 && h2 <= 1.0);
+    out1("hash2.00", hash2(0, 0));
+    out1("hash2.3neg7", hash2(3, -7));
+    outb("hash2.range", hash2(3, -7) >= 0.0 && hash2(3, -7) <= 1.0);
+    outb("noise3.lattice", value_noise3(1.0, 2.0, 3.0) == hash3(1, 2, 3));
+    outb("noise2.lattice", value_noise2(3.0, -7.0) == hash2(3, -7));
+    let n3: f64 = value_noise3(0.5, 0.5, 0.5);
+    let n3b: f64 = value_noise3(1.25, -2.75, 3.5);
+    let n2: f64 = value_noise2(0.5, 0.25);
+    let n2b: f64 = value_noise2(-1.3, 4.7);
+    out1("noise3.mid", n3);
+    out1("noise3.sample", n3b);
+    out1("noise2.mid", n2);
+    out1("noise2.sample", n2b);
+    outb("noise3.range", n3 >= 0.0 && n3 <= 1.0 && n3b >= 0.0 && n3b <= 1.0);
+    outb("noise2.range", n2 >= 0.0 && n2 <= 1.0 && n2b >= 0.0 && n2b <= 1.0);
+    outb("noise3.repeat", value_noise3(1.25, -2.75, 3.5) == n3b);
+    outb("noise3.edge", value_noise3(0.0, 0.0, 0.0) >= 0.0 && value_noise3(0.0, 0.0, 0.0) <= 1.0);
+    return 0;
+}

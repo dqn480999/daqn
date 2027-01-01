@@ -1,0 +1,160 @@
+import "std/io.dqn";
+import "std/fs.dqn";
+import "std/image.dqn";
+
+fn show_pixel(img: *Image, x: i64, y: i64) -> void {
+    let mut r: u8 = 0;
+    let mut g: u8 = 0;
+    let mut b: u8 = 0;
+    let mut a: u8 = 0;
+    img.get_pixel(x, y, &r, &g, &b, &a);
+    println_i64(r as i64);
+    println_i64(g as i64);
+    println_i64(b as i64);
+    println_i64(a as i64);
+}
+
+fn main() -> i32 {
+    let mut img: Image = Image.new(64, 48);
+    println_i64(img.width());
+    println_i64(img.height());
+    println_u64((img.data_ptr() != null) as u64);
+
+    img.clear(16, 24, 32, 255);
+    img.fill_rect(8, 6, 20, 12, 200, 40, 40, 255);
+    img.fill_rect(20, 10, 20, 12, 0, 128, 255, 128);
+    img.draw_line(2, 40, 30, 40, 255, 255, 0, 255);
+    img.draw_line(4, 44, 10, 38, 255, 255, 255, 255);
+    img.draw_circle(46, 14, 8, 40, 220, 80, 255);
+    img.draw_triangle(40, 26, 60, 26, 50, 44, 240, 200, 60, 255);
+
+    let mut src: Image = Image.new(6, 5);
+    src.clear(10, 20, 30, 255);
+    src.set_pixel(3, 2, 250, 100, 50, 255);
+    img.blit(&src, 0, 0);
+    img.blit(&src, -2, 45);
+
+    println("bg");
+    show_pixel(&img, 1, 1);
+    println("rect");
+    show_pixel(&img, 10, 8);
+    println("blend");
+    show_pixel(&img, 25, 15);
+    println("line");
+    show_pixel(&img, 16, 40);
+    println("diag");
+    show_pixel(&img, 7, 41);
+    println("circle_center");
+    show_pixel(&img, 46, 14);
+    println("circle_in");
+    show_pixel(&img, 54, 14);
+    println("circle_out");
+    show_pixel(&img, 55, 14);
+    println("tri_in");
+    show_pixel(&img, 50, 32);
+    println("tri_out");
+    show_pixel(&img, 45, 40);
+    println("blit");
+    show_pixel(&img, 3, 2);
+    println("blit_edge");
+    show_pixel(&img, 0, 0);
+    println("blit_neg");
+    show_pixel(&img, 1, 47);
+    println("blit_neg_src");
+    show_pixel(&img, 0, 47);
+    println("oob");
+    show_pixel(&img, 64, 0);
+    show_pixel(&img, -1, 0);
+
+    let mut over: Image = Image.new(4, 4);
+    over.set_pixel(1, 1, 11, 22, 33, 255);
+    over.blit(&img, 0, 0);
+    println("clip_target");
+    show_pixel(&over, 1, 1);
+    over.free();
+    src.free();
+
+    let ok_ppm: bool = img.save_ppm("/tmp/daqn_image_test.ppm");
+    let ok_bmp: bool = img.save_bmp("/tmp/daqn_image_test.bmp");
+    let ok_tga: bool = img.save_tga("/tmp/daqn_image_test.tga");
+    println("saved");
+    println_i64(ok_ppm as i64);
+    println_i64(ok_bmp as i64);
+    println_i64(ok_tga as i64);
+
+    let mut pf: File = File.open_read("/tmp/daqn_image_test.ppm");
+    println("ppm");
+    println_i64(pf.ok() as i64);
+    println_i64(pf.size());
+    let mut ph: [u8; 13] = [0; 13];
+    pf.read(&ph[0], 13);
+    let mut i: i64 = 0;
+    while i < 13 {
+        println_i64(ph[i] as i64);
+        i += 1;
+    }
+    let mut pfirst: [u8; 3] = [0; 3];
+    pf.read(&pfirst[0], 3);
+    println("ppm_first");
+    println_i64(pfirst[0] as i64);
+    println_i64(pfirst[1] as i64);
+    println_i64(pfirst[2] as i64);
+    pf.close();
+
+    let mut bf: File = File.open_read("/tmp/daqn_image_test.bmp");
+    println("bmp");
+    println_i64(bf.ok() as i64);
+    println_i64(bf.size());
+    let mut bh: [u8; 54] = [0; 54];
+    bf.read(&bh[0], 54);
+    println("bmp_sig");
+    println_i64(bh[0] as i64);
+    println_i64(bh[1] as i64);
+    println("bmp_size_field");
+    println_i64(bh[2] as i64 + ((bh[3] as i64) << 8));
+    println("bmp_offset");
+    println_i64(bh[10] as i64 + ((bh[11] as i64) << 8));
+    println("bmp_width");
+    println_i64(bh[18] as i64 + ((bh[19] as i64) << 8));
+    println("bmp_height");
+    println_i64(bh[22] as i64 + ((bh[23] as i64) << 8));
+    println("bmp_bpp");
+    println_i64(bh[28] as i64);
+    let mut brow: [u8; 6] = [0; 6];
+    bf.seek(54, 0);
+    bf.read(&brow[0], 6);
+    println("bmp_first_bgr");
+    println_i64(brow[0] as i64);
+    println_i64(brow[1] as i64);
+    println_i64(brow[2] as i64);
+    bf.close();
+
+    let mut tf: File = File.open_read("/tmp/daqn_image_test.tga");
+    println("tga");
+    println_i64(tf.ok() as i64);
+    println_i64(tf.size());
+    let mut th: [u8; 18] = [0; 18];
+    tf.read(&th[0], 18);
+    println("tga_header");
+    println_i64(th[2] as i64);
+    println_i64(th[12] as i64 + ((th[13] as i64) << 8));
+    println_i64(th[14] as i64 + ((th[15] as i64) << 8));
+    println_i64(th[16] as i64);
+    tf.close();
+
+    let bad: bool = img.save_ppm("/nonexistent_dir_daqn/out.ppm");
+    println("bad_path");
+    println_i64(bad as i64);
+    let mut empty: Image = Image.new(0, 10);
+    println("empty");
+    println_i64(empty.width());
+    println_i64(empty.height());
+    println_i64(empty.save_ppm("/tmp/daqn_image_test_empty.ppm") as i64);
+
+    img.free();
+    println("freed");
+    println_u64((img.data_ptr() == null) as u64);
+    println_i64(img.width());
+    println_i64(img.height());
+    return 0;
+}

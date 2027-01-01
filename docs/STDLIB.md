@@ -1011,3 +1011,115 @@ class String {
 можно копировать, но буфер разделяется, поэтому освобождать нужно один раз;
 для независимой копии используйте `dup`.
 
+
+## std/fixed.dqn
+
+Детерминированная арифметика с фиксированной точкой Q16.16 (`i64`, 16 дробных битов).
+
+```daqn
+const FIX_SHIFT: i64 = 16;
+const FIX_ONE: i64 = 65536;
+const FIX_PI: i64 = 205887;
+const FIX_HALF_PI: i64 = 102944;
+const FIX_TWO_PI: i64 = 411775;
+
+fn fix_from_int(x: i64) -> i64;
+fn fix_from_f64(x: f64) -> i64;
+fn fix_to_f64(a: i64) -> f64;
+fn fix_floor(a: i64) -> i64;
+fn fix_ceil(a: i64) -> i64;
+fn fix_round(a: i64) -> i64;
+fn fix_add(a: i64, b: i64) -> i64;
+fn fix_sub(a: i64, b: i64) -> i64;
+fn fix_neg(a: i64) -> i64;
+fn fix_abs(a: i64) -> i64;
+fn fix_mul(a: i64, b: i64) -> i64;
+fn fix_div(a: i64, b: i64) -> i64;
+fn fix_lerp(a: i64, b: i64, t: i64) -> i64;
+fn fix_clamp(x: i64, lo: i64, hi: i64) -> i64;
+fn fix_min(a: i64, b: i64) -> i64;
+fn fix_max(a: i64, b: i64) -> i64;
+fn fix_sqrt(a: i64) -> i64;
+fn fix_sin(a: i64) -> i64;
+fn fix_cos(a: i64) -> i64;
+```
+
+`fix_mul` и `fix_div` работают в 64-битной арифметике; `fix_div` при нуле
+возвращает 0. `fix_sqrt` использует целочисленный метод Ньютона, `fix_sin` и
+`fix_cos` — редукцию аргумента и ряд Тейлора. Подходит для детерминированной
+физики и игровой логики.
+
+## std/image.dqn
+
+Программный RGBA8888-буфер и сохранение изображений.
+
+```daqn
+class Image {
+    fn new(width: i64, height: i64) -> Image;
+    fn free(self) -> void;
+    fn width(self) const -> i64;
+    fn height(self) const -> i64;
+    fn data_ptr(self) const -> *u8;
+    fn clear(self, r: u8, g: u8, b: u8, a: u8) -> void;
+    fn set_pixel(self, x: i64, y: i64, r: u8, g: u8, b: u8, a: u8) -> void;
+    fn get_pixel(self, x: i64, y: i64, out_r: *u8, out_g: *u8, out_b: *u8, out_a: *u8) -> void;
+    fn blend_pixel(self, x: i64, y: i64, r: u8, g: u8, b: u8, a: u8) -> void;
+    fn fill_rect(self, x: i64, y: i64, w: i64, h: i64, r: u8, g: u8, b: u8, a: u8) -> void;
+    fn draw_line(self, x0: i64, y0: i64, x1: i64, y1: i64, r: u8, g: u8, b: u8, a: u8) -> void;
+    fn draw_circle(self, cx: i64, cy: i64, radius: i64, r: u8, g: u8, b: u8, a: u8) -> void;
+    fn draw_triangle(self, x0: i64, y0: i64, x1: i64, y1: i64, x2: i64, y2: i64, r: u8, g: u8, b: u8, a: u8) -> void;
+    fn blit(self, src: *Image, dx: i64, dy: i64) -> void;
+    fn save_ppm(self, path: *u8) -> bool;
+    fn save_bmp(self, path: *u8) -> bool;
+    fn save_tga(self, path: *u8) -> bool;
+}
+```
+
+Пиксели хранятся как RGBA. `get_pixel` вне границ возвращает нули;
+`blend_pixel`, `fill_rect`, линии, круг, треугольник и `blit` поддерживают
+clipping и alpha-over. `draw_line` использует Брезенхем, `draw_triangle` —
+целочисленные барыцентрические edge-функции. `save_ppm` пишет P6 RGB,
+`save_bmp` — 24-битный BMP (bottom-up BGR с padding), `save_tga` —
+несжатый 24-битный TGA (top-left).
+
+
+## std/vecmath.dqn
+
+Игровая и графическая математика: векторы, матрицы 4x4, кватернионы, AABB,
+лучи, шум. Матрицы column-major, как в OpenGL: элемент `(row, col)` хранится в
+`m[col * 4 + row]`, трансляция в `m[12..14]`, векторы-столбцы `p' = M * p`.
+
+```daqn
+type Vec2 = struct { x: f64, y: f64 };
+type Vec3 = struct { x: f64, y: f64, z: f64 };
+type Vec4 = struct { x: f64, y: f64, z: f64, w: f64 };
+type Mat4 = struct { m: [f64; 16]; };
+type Quat = struct { x: f64, y: f64, z: f64, w: f64 };
+type AABB = struct { min: Vec3, max: Vec3 };
+type Ray = struct { origin: Vec3, dir: Vec3 };
+```
+
+- Утилиты: `clamp`, `lerp`, `deg2rad`, `rad2deg`.
+- Vec2/3/4: `vec2`, `vec3`, `vec4`, `vec2_zero`/`vec3_zero`/`vec4_zero`,
+  `vecN_add`, `vecN_sub`, `vecN_scale`, `vecN_dot`, `vecN_length`,
+  `vecN_normalize`, `vecN_lerp`, `vecN_distance`; для Vec3 дополнительно
+  `vec3_neg`, `vec3_cross`.
+- Mat4: `mat4_zero`, `mat4_identity`, `mat4_get(m, row, col)`,
+  `mat4_multiply`, `mat4_mul_vec4`, `mat4_transform_point`,
+  `mat4_transform_vector`, `mat4_project`, `mat4_translate`, `mat4_scale`,
+  `mat4_rotate_x/y/z`, `mat4_perspective`, `mat4_ortho`, `mat4_look_at`.
+  `perspective`/`ortho` дают OpenGL clip-space `z in [-1, 1]`.
+- Quat: `quat_identity`, `quat_normalize`, `quat_from_axis_angle`,
+  `quat_multiply`, `quat_rotate_vec3`, `quat_to_mat4`.
+- AABB: `aabb`, `aabb_contains`, `aabb_intersects`, `aabb_center`.
+- Ray: `ray`, `ray_intersect_sphere(r, center, radius) -> f64`,
+  `ray_intersect_aabb(r, box) -> f64`,
+  `ray_intersect_plane(r, normal, plane_d) -> f64`; возвращают параметр `t`
+  вдоль `dir` или `-1.0` при промахе.
+- Шум: `hash_u64`, `hash2(x, y)`, `hash3(x, y, z)` в `[0,1)`, `smoothstep`,
+  `value_noise2`, `value_noise3` (трилинейная интерполяция со smoothstep).
+
+Нормализация нулевого вектора возвращает нулевой вектор, нулевого
+кватерниона — единичный. `ray_intersect_aabb` при старте внутри возвращает
+`0.0`; почти параллельные плоскости/оси обрабатываются без деления на ноль.
+
