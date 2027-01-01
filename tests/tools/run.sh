@@ -177,5 +177,11 @@ else
     ok "debug/run"
 fi
 
+if "$ROOT/tests/tools/bootstrap.sh" > "$TMP/bootstrap.out" 2> "$TMP/bootstrap.err"; then
+    ok "bootstrap/selfhost"
+else
+    bad "bootstrap/selfhost" "selfhost bootstrap failed: $(head -1 "$TMP/bootstrap.err")"
+fi
+
 printf '\n%s passed, %s failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

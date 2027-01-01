@@ -78,5 +78,9 @@ Stage1 компилирует `selfhost/selfhost_main.dqn` в объект, ко
 - Расширение codegen/x64 (статически инициализированные глобалы вместо
   `__cg_init`, constant folding/оптимизации, `asm16/asm32`, полный набор
   директив/инструкций, DWARF `.debug_line` в self-hosted ELF).
-- Расширить регрессионный набор self-hosted компилятора (сейчас `pipeline_check`
-  24/24 и `selfhost_codegen` по 10 корням; bootstrap-тест в `tests/tools`).
+- Расширить регрессионный набор self-hosted компилятора: `pipeline_check`
+  24/24, `selfhost_codegen` по 10 корням и bootstrap-тест
+  `tests/tools/bootstrap.sh` (включён в `tests/tools/run.sh`): stage1,
+  собранный текущим daqn, компилирует `selfhost_main.dqn` в объект, stage2
+  линкуется из него и компилирует себя с байт-идентичным объектом
+  (1876072 байта, sha256 `9b449f2e79c0768d08a80d876ea8749b12e72a9ebcdc21c75e9fd03489be49df`).

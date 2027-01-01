@@ -4,7 +4,7 @@
 Компилятор написан на C++17, не использует внешний ассемблер и сам
 генерирует машинный код и ELF64-объекты.
 
-Версия: 0.51.0.
+Версия: 0.52.0.
 
 ## Документация
 
@@ -266,8 +266,10 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
   выхода. Два теста QEMU выполняются только при наличии
   `qemu-system-x86_64`, без него они пропускаются.
 
-Дополнительно `bash tests/tools/run.sh` проверяет 15 сценариев `daqn test` и
-отладочной информации `-g` (файлы в `tests/tools/`). В `selfhost/` находятся
+Дополнительно `bash tests/tools/run.sh` проверяет 16 сценариев `daqn test`,
+отладочной информации `-g` и self-host bootstrap (сборка selfhost CLI текущим
+daqn, компиляция им самим себя, линковка stage2, проверка `e2e_test` -> 42 и
+байтового совпадения объектов), файлы в `tests/tools/`. В `selfhost/` находятся
 лексер, AST, парсер и ELF-писатель на daqn; их тесты входят в `tests/pos`
 (`selfhost_lexer`, `selfhost_parser`, `selfhost_elf`).
 
