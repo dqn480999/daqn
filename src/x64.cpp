@@ -1229,6 +1229,18 @@ void X64::quad_ref(const std::string& sym, int64_t addend) {
     emit64(0);
 }
 
+void X64::rel_diff32(const std::string& sym, const std::string& base, uint32_t mask) {
+    ObjFixup f;
+    f.offset = sections[cur].data.size();
+    f.kind = 6;
+    f.section = cur;
+    f.symbol = sym;
+    f.base_symbol = base;
+    f.xor_mask = mask;
+    fixups.push_back(f);
+    emit32(0);
+}
+
 void X64::abs_ref(int bytes, const std::string& sym, int64_t addend) {
     if (sym.empty()) {
         for (int i = 0; i < bytes; i++) emit8(0);
@@ -1475,6 +1487,18 @@ static std::string build_flat(X64& x, uint64_t base) {
         if (f.kind == 3) {
             fail(SourceLoc{}, "external symbol '" + f.symbol + "' cannot be used in a flat binary image");
         }
+        if (f.kind == 6) {
+            auto it1 = x.labels.find(f.symbol);
+            auto it2 = x.labels.find(f.base_symbol);
+            if (it1 == x.labels.end() || !it1->second.defined || it2 == x.labels.end() || !it2->second.defined || it1->second.section != it2->second.section) {
+                fail(SourceLoc{}, "internal error: invalid relative reference in flat binary image");
+            }
+            int32_t diff = (int32_t)((int64_t)it1->second.offset - (int64_t)it2->second.offset);
+            uint32_t enc = (uint32_t)diff ^ f.xor_mask;
+            uint8_t* d = x.sections[f.section].data.data() + f.offset;
+            for (int i = 0; i < 4; i++) d[i] = (uint8_t)((enc >> (8 * i)) & 0xff);
+            continue;
+        }
         uint64_t target = sym_addr(f.symbol);
         uint64_t at = base + sec_off[f.section] + f.offset;
         uint8_t* d = x.sections[f.section].data.data() + f.offset;
@@ -1526,6 +1550,18 @@ static std::string build_standalone(X64& x, uint64_t base, bool multiboot1) {
     for (const auto& f : x.fixups) {
         if (f.kind == 3) {
             fail(SourceLoc{}, "external symbol '" + f.symbol + "' cannot be referenced in a freestanding executable");
+        }
+        if (f.kind == 6) {
+            auto it1 = x.labels.find(f.symbol);
+            auto it2 = x.labels.find(f.base_symbol);
+            if (it1 == x.labels.end() || !it1->second.defined || it2 == x.labels.end() || !it2->second.defined || it1->second.section != it2->second.section) {
+                fail(SourceLoc{}, "internal error: invalid relative reference in freestanding executable");
+            }
+            int32_t diff = (int32_t)((int64_t)it1->second.offset - (int64_t)it2->second.offset);
+            uint32_t enc = (uint32_t)diff ^ f.xor_mask;
+            uint8_t* d = x.sections[f.section].data.data() + f.offset;
+            for (int i = 0; i < 4; i++) d[i] = (uint8_t)((enc >> (8 * i)) & 0xff);
+            continue;
         }
         uint64_t target = sym_addr(f.symbol);
         uint64_t at = base + sec_off[f.section] + f.offset;
@@ -1670,6 +1706,19 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
         SymRec* rec = &it->second;
         int fsec = f.section;
         auto& d = sections[fsec].data;
+        if (f.kind == 6) {
+            auto bit = syms.find(f.base_symbol);
+            if (bit == syms.end() || !rec->defined || !bit->second.defined || rec->section != bit->second.section) {
+                fail(SourceLoc{}, "internal error: cannot resolve relative reference");
+            }
+            int32_t diff = (int32_t)((int64_t)rec->value - (int64_t)bit->second.value);
+            uint32_t enc = (uint32_t)diff ^ f.xor_mask;
+            d[f.offset] = (uint8_t)(enc & 0xff);
+            d[f.offset + 1] = (uint8_t)((enc >> 8) & 0xff);
+            d[f.offset + 2] = (uint8_t)((enc >> 16) & 0xff);
+            d[f.offset + 3] = (uint8_t)((enc >> 24) & 0xff);
+            continue;
+        }
         if (f.kind == 0) {
             if (rec->defined && rec->section == fsec) {
                 int64_t target = (int64_t)rec->value + f.addend;
