@@ -52,10 +52,10 @@ codegen size=1704320 hash=6765779277980017483
 driver size=1175512 hash=6281018460308826593
 [ok] selfhost ELF/symbols
 [ok] selfhost save object
-driver_cli size=1875936 hash=14999625519187040989
+driver_cli size=1894856 hash=7085752058341851748
 [ok] selfhost ELF/symbols
 [ok] selfhost save object
-selfhost_main size=1876072 hash=18297207486957177581
+selfhost_main size=1894984 hash=9850415906125401687
 [ok] selfhost ELF/symbols
 [ok] selfhost save object
 == feature compile checks ==

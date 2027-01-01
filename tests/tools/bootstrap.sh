@@ -7,7 +7,7 @@ trap 'rm -rf "$TMP"' EXIT
 "$DAQN" build "$ROOT/selfhost/selfhost_main.dqn" -o "$TMP/daqn_stage1" >/dev/null
 "$TMP/daqn_stage1" version >/dev/null
 "$TMP/daqn_stage1" obj "$ROOT/selfhost/selfhost_main.dqn" -o "$TMP/selfhost_main1.o" >/dev/null
-cc -o "$TMP/daqn_stage2" "$TMP/selfhost_main1.o" -lm
+"$TMP/daqn_stage1" build "$ROOT/selfhost/selfhost_main.dqn" -o "$TMP/daqn_stage2" >/dev/null
 "$TMP/daqn_stage2" version >/dev/null
 "$TMP/daqn_stage2" build "$ROOT/selfhost/e2e_test.dqn" -o "$TMP/e2e" >/dev/null
 set +e

@@ -32,6 +32,8 @@ usage:
   daqn check <file.dqn> [more.dqn] [-I dir]...
   daqn build <file.dqn> [more.dqn] [-I dir]... [-o output] [--emit-obj file.o] [--protect]
   daqn obj <file.dqn> [more.dqn] [-I dir]... [-o file.o]
+  daqn run <file.dqn> [more.dqn] [-I dir]... [-- <program args>]
+  daqn listing <file.dqn> [-I dir]... [-o file]
   daqn --help
   daqn --version
 
@@ -39,12 +41,12 @@ options:
   -I, --include <dir>   add import search directory
   -o, --output <path>   output path (build default: a.out)
   --emit-obj <file.o>   keep object file while linking
-  --protect             accepted and ignored
+  --protect, -O0        accepted and ignored
   -h, --help            show this help
   -V, --version         show version
 rc=0
 == version
-daqn-selfhost 0.1.0
+daqn-selfhost 0.52.0
 rc=0
 == unknown_command
 error: unknown command 'frobnicate'
@@ -56,6 +58,8 @@ usage:
   daqn check <file.dqn> [more.dqn] [-I dir]...
   daqn build <file.dqn> [more.dqn] [-I dir]... [-o output] [--emit-obj file.o] [--protect]
   daqn obj <file.dqn> [more.dqn] [-I dir]... [-o file.o]
+  daqn run <file.dqn> [more.dqn] [-I dir]... [-- <program args>]
+  daqn listing <file.dqn> [-I dir]... [-o file]
   daqn --help
   daqn --version
 
@@ -63,7 +67,7 @@ options:
   -I, --include <dir>   add import search directory
   -o, --output <path>   output path (build default: a.out)
   --emit-obj <file.o>   keep object file while linking
-  --protect             accepted and ignored
+  --protect, -O0        accepted and ignored
   -h, --help            show this help
   -V, --version         show version
 rc=1
@@ -91,5 +95,77 @@ rc=1
 error: no input files
 rc=1
 == build_unknown_option
+error: unknown option '--nope'
+rc=1
+== run_e2e
+rc=42
+== run_args_quoting
+rc=23
+== run_e2e_include
+rc=42
+== run_sema_error
+/tmp/daqn_cli_fixture_bad.dqn:1:24: error: undefined identifier 'nope'
+ok: 1 file(s), 1 error(s)
+rc=1
+== run_no_input
+error: no input files
+rc=1
+== listing_file
+rc=0
+listing_file_exists=true
+listing_file_has_main=true
+listing_file_has_add=true
+== listing_stdout
+.text
+.globl add
+.type add,@function
+add:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+    movq %rdi, -8(%rbp)
+    movq %rsi, -16(%rbp)
+    leaq -8(%rbp), %rax
+    movq (%rax), %rax
+    movq %rax, -32(%rbp)
+    leaq -16(%rbp), %rax
+    movq (%rax), %rax
+    movq -32(%rbp), %rcx
+    addq %rcx, %rax
+    movq %rax, -24(%rbp)
+    jmp .Lcg0
+.Lcg0:
+    leave
+    ret
+.globl main
+.type main,@function
+main:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $32, %rsp
+    movabsq $20, %rax
+    movq %rax, -16(%rbp)
+    movabsq $22, %rax
+    movq %rax, -24(%rbp)
+    movq -16(%rbp), %rdi
+    movq -24(%rbp), %rsi
+    movl $0, %eax
+    call add
+    movslq %eax, %rax
+    movslq %eax, %rax
+    movq %rax, -8(%rbp)
+    jmp .Lcg1
+.Lcg1:
+    leave
+    ret
+.section .rodata
+.data
+.bss
+rc=0
+== listing_sema_error
+/tmp/daqn_cli_fixture_bad.dqn:1:24: error: undefined identifier 'nope'
+ok: 1 file(s), 1 error(s)
+rc=1
+== listing_unknown_option
 error: unknown option '--nope'
 rc=1

@@ -4,7 +4,7 @@
 Компилятор написан на C++17, не использует внешний ассемблер и сам
 генерирует машинный код и ELF64-объекты.
 
-Версия: 0.52.0.
+Версия: 0.53.0.
 
 ## Документация
 
@@ -109,12 +109,13 @@
   (см. `docs/SELFHOST.md`). Self-hosted pipeline уже компилирует
   `e2e_test.dqn` в ELF-объект и после линковки даёт рабочий код возврата 42,
   self-host CLI (`selfhost/driver_cli.dqn` + `selfhost/selfhost_main.dqn`)
-  умеет `check`/`build`/`obj` и линковать через `cc`; selfcheck проводит
-  parse+sema по всем 8 исходникам `selfhost/*.dqn`, `pipeline_check` проходит
-  24/24, а self-hosted компилятор собирает все 10 корней `selfhost/*.dqn`
-  и демонстрирует bootstrap fixed point: объект `selfhost_main`, собранный
-  stage1-компилятором, байт-в-байт совпадает со stage0-объектом
-  (1876072 байта, sha256 `9b449f2e79c0768d08a80d876ea8749b12e72a9ebcdc21c75e9fd03489be49df`).
+  умеет `check`/`build`/`obj`/`run`/`listing` и линковать/запускать через
+  `cc`; selfcheck проводит parse+sema по всем 8 исходникам `selfhost/*.dqn`,
+  `pipeline_check` проходит 24/24, а self-hosted компилятор собирает все 10
+  корней `selfhost/*.dqn` и демонстрирует bootstrap fixed point: stage1
+  командой `build` собирает stage2, который компилирует себя в байт-в-байт
+  совпадающий объект (1894984 байта, sha256
+  `3f8c61854db424db5085e5f1b89777bbf32863ff15c7eba20998deacef57fcf2`).
 - Инструменты разработки: команда `daqn test` (запуск программ с `main` или
   синтез обвязки для `test_*`, фильтр, `std/test`), отладочная информация
   `-g`/`--debug` (`.loc` и DWARF `.debug_line` в ELF-объектах и исполняемых

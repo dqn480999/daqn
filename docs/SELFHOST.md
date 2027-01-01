@@ -56,16 +56,19 @@ selfhost Sema считает fn-литералы константами в гл�
 и default-параметрах, поддерживает interface upcast `I2 -> I1` и
 per-FuncInfo значения `sizeof`/`offset_of` для generic-инстансов (C++
 `src/sema.cpp` также поддерживает interface upcast). `selfhost/driver_cli.dqn`
-и `selfhost/selfhost_main.dqn` реализуют self-host CLI `check`/`build`/`obj`.
+и `selfhost/selfhost_main.dqn` реализуют self-host CLI
+`check`/`build`/`obj`/`run`/`listing` (аргументы после `--`, shell-quoting,
+временные файлы удаляются).
 
 **Bootstrap fixed point достигнут.** Через self-hosted пайплайн собираются все
 10 корней `selfhost/*.dqn` (`lexer`, `ast`, `parser`, `elf`, `x64`, `sema`,
 `codegen`, `driver`, `driver_cli`, `selfhost_main`) в ELF64-объекты. Stage1
 `selfhost_main`, слинкованный через `cc -lm` (`/tmp/daqn_boot1`), умеет
 `--version`/`check`/`build`/`obj` и собирает `e2e_test` с кодом возврата 42.
-Stage1 компилирует `selfhost/selfhost_main.dqn` в объект, который байт-в-байт
-совпадает со stage0-объектом: размер 1876072 байта, sha256
-`9b449f2e79c0768d08a80d876ea8749b12e72a9ebcdc21c75e9fd03489be49df`.
+Stage1 компилирует `selfhost/selfhost_main.dqn` в объект и командой `build`
+собирает stage2; stage2 компилирует себя в объект, байт-в-байт совпадающий с
+объектом stage1: размер 1894984 байта, sha256
+`3f8c61854db424db5085e5f1b89777bbf32863ff15c7eba20998deacef57fcf2`.
 Для `mixed_features.dqn` добавлена self-tail-call оптимизация, устранившая
 переполнение стека на глубокой рекурсии.
 - инструменты: `tests/tools/run.sh` (`daqn test`, `-g`, `.debug_line`).
@@ -81,6 +84,7 @@ Stage1 компилирует `selfhost/selfhost_main.dqn` в объект, ко
 - Расширить регрессионный набор self-hosted компилятора: `pipeline_check`
   24/24, `selfhost_codegen` по 10 корням и bootstrap-тест
   `tests/tools/bootstrap.sh` (включён в `tests/tools/run.sh`): stage1,
-  собранный текущим daqn, компилирует `selfhost_main.dqn` в объект, stage2
-  линкуется из него и компилирует себя с байт-идентичным объектом
-  (1876072 байта, sha256 `9b449f2e79c0768d08a80d876ea8749b12e72a9ebcdc21c75e9fd03489be49df`).
+  собранный текущим daqn, компилирует `selfhost_main.dqn` в объект и умеет
+  собрать им `build`-командой исполняемый stage2, который компилирует себя с
+  байт-идентичным объектом
+  (1894984 байта, sha256 `3f8c61854db424db5085e5f1b89777bbf32863ff15c7eba20998deacef57fcf2`).

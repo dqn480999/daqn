@@ -22,6 +22,13 @@ fn read_rc_file(path: *u8) -> i64 {
     return v;
 }
 
+fn file_contains(path: *u8, needle: *u8) -> bool {
+    let mut s: String = file_read_string(path);
+    let b: bool = str_contains(s.cstr(), needle);
+    s.free();
+    return b;
+}
+
 fn main() -> i32 {
     let mut a1: [*u8; 3] = ["prog", "check", "selfhost/e2e_test.dqn"];
     run_case("check_ok", 3, &a1[0]);
@@ -99,5 +106,47 @@ fn main() -> i32 {
     run_case("build_no_input", 4, &an[0]);
     let mut au: [*u8; 4] = ["prog", "build", "selfhost/e2e_test.dqn", "--nope"];
     run_case("build_unknown_option", 4, &au[0]);
+
+    let mut ar: [*u8; 3] = ["prog", "run", "selfhost/e2e_test.dqn"];
+    run_case("run_e2e", 3, &ar[0]);
+
+    file_write_cstr("/tmp/daqn_cli_fixture_runargs.dqn",
+        "import \"std/str.dqn\";\n"
+        "fn main(argc: i64, argv: **u8) -> i32 {\n"
+        "    if argc != 3 { return 7; }\n"
+        "    if !str_eq(argv[1], \"hello world\") { return 8; }\n"
+        "    if !str_eq(argv[2], \"it's\") { return 9; }\n"
+        "    return 23;\n"
+        "}\n");
+    let mut ag: [*u8; 6] = ["prog", "run", "/tmp/daqn_cli_fixture_runargs.dqn", "--", "hello world", "it's"];
+    run_case("run_args_quoting", 6, &ag[0]);
+
+    let mut ar2: [*u8; 5] = ["prog", "run", "selfhost/e2e_test.dqn", "-I", "selfhost"];
+    run_case("run_e2e_include", 5, &ar2[0]);
+
+    let mut are: [*u8; 3] = ["prog", "run", "/tmp/daqn_cli_fixture_bad.dqn"];
+    run_case("run_sema_error", 3, &are[0]);
+    let mut arn: [*u8; 2] = ["prog", "run"];
+    run_case("run_no_input", 2, &arn[0]);
+
+    let mut al: [*u8; 5] = ["prog", "listing", "selfhost/e2e_test.dqn", "-o", "/tmp/daqn_sh_e2e.s"];
+    run_case("listing_file", 5, &al[0]);
+    print("listing_file_exists=");
+    print_bool(path_exists("/tmp/daqn_sh_e2e.s"));
+    print("\n");
+    print("listing_file_has_main=");
+    print_bool(file_contains("/tmp/daqn_sh_e2e.s", "main:"));
+    print("\n");
+    print("listing_file_has_add=");
+    print_bool(file_contains("/tmp/daqn_sh_e2e.s", "add:"));
+    print("\n");
+
+    let mut als: [*u8; 3] = ["prog", "listing", "selfhost/e2e_test.dqn"];
+    run_case("listing_stdout", 3, &als[0]);
+
+    let mut ale: [*u8; 3] = ["prog", "listing", "/tmp/daqn_cli_fixture_bad.dqn"];
+    run_case("listing_sema_error", 3, &ale[0]);
+    let mut alu: [*u8; 4] = ["prog", "listing", "selfhost/e2e_test.dqn", "--nope"];
+    run_case("listing_unknown_option", 4, &alu[0]);
     return 0;
 }
