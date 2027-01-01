@@ -262,6 +262,7 @@ struct Var {
     Expr* init = nullptr;
     TypeNode* type_node = nullptr;
     std::string reg;
+    std::string xmm_reg;
     bool pinned = false;
     bool addr_taken = false;
     bool is_extern = false;
@@ -621,6 +622,9 @@ struct Codegen {
     std::vector<std::pair<std::string, std::string>> loop_labels;
     std::vector<std::string> scratch_regs;
     int scratch_index = 0;
+    int cs_temp_depth = 0;
+    bool cur_leaf = false;
+    std::vector<std::pair<Var*, std::string>> array_base_regs;
     int64_t cur_sret_offset = 0;
     bool cur_ret_agg = false;
     Type* cur_ret_type = nullptr;
@@ -645,6 +649,7 @@ struct Codegen {
     void gen_syscall(Expr* e);
     void gen_cast(Expr* e);
     void gen_assign(Expr* e, bool want_value = true);
+    bool gen_into_gpr(Expr* e, const std::string& dst);
     void gen_store_to(Type* t, Expr* value);
     void gen_aggregate_into_at(int64_t offset, Type* t, Expr* value);
     void gen_branch(Expr* e, bool jump_if_true, const std::string& label);

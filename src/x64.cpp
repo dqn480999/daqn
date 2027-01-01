@@ -955,18 +955,30 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             const Op& src = op(1);
             const Op& dst = op(2);
             put_rex(x, w, dst.reg, rm_code(src), rm_index(src), false);
-            x.emit8(0x69);
-            put_modrm(x, dst.reg, src);
-            x.emit32((uint32_t)(int32_t)imm.imm);
+            if (imm.imm >= -128 && imm.imm <= 127) {
+                x.emit8(0x6B);
+                put_modrm(x, dst.reg, src);
+                x.emit8((uint8_t)(int8_t)imm.imm);
+            } else {
+                x.emit8(0x69);
+                put_modrm(x, dst.reg, src);
+                x.emit32((uint32_t)(int32_t)imm.imm);
+            }
             return;
         }
         const Op& src = op(0);
         const Op& dst = op(1);
         if (src.kind == Op::IMM) {
             put_rex(x, w, dst.reg, dst.reg, -1, false);
-            x.emit8(0x69);
-            put_modrm_reg(x, dst.reg, dst.reg);
-            x.emit32((uint32_t)(int32_t)src.imm);
+            if (src.imm >= -128 && src.imm <= 127) {
+                x.emit8(0x6B);
+                put_modrm_reg(x, dst.reg, dst.reg);
+                x.emit8((uint8_t)(int8_t)src.imm);
+            } else {
+                x.emit8(0x69);
+                put_modrm_reg(x, dst.reg, dst.reg);
+                x.emit32((uint32_t)(int32_t)src.imm);
+            }
             return;
         }
         put_rex(x, w, dst.reg, rm_code(src), rm_index(src), false);
