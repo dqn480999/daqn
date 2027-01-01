@@ -689,6 +689,11 @@ struct Codegen {
     std::string protect_flag_label;
     std::string protect_junk_label;
     std::string protect_call_table_label;
+    std::string protect_entry_table_label;
+    std::string protect_tables_start_label;
+    std::string protect_tables_end_label;
+    std::string protect_rt_mask_label;
+    std::string protect_poison_label;
     std::string protect_string_pool_label;
     std::string protect_main_body_sym;
     bool protect_has_main = false;
@@ -751,6 +756,8 @@ struct Codegen {
     void emit_itable(StructDef* cls, IfaceImpl& impl);
     void emit_protected_call(Func* f, bool as_jmp);
     void emit_protect_call_table();
+    void emit_protect_entry_table();
+    void emit_protect_tables();
     void emit_protect_decoys();
     std::string map_symbol_name(const std::string& raw);
     void emit_protect_decoder();
