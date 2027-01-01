@@ -1,0 +1,120 @@
+import "std/io.dqn";
+
+class Box<T> {
+    value: T,
+
+    fn new(v: T) -> Box<T> {
+        return Box<T> { value: v };
+    }
+
+    fn get(self) const -> T {
+        return self.value;
+    }
+
+    fn set(self, v: T) -> void {
+        self.value = v;
+    }
+
+    fn bump(self, d: T) -> T {
+        self.value = self.value + d;
+        return self.get();
+    }
+}
+
+class Pair<A, B> {
+    first: A,
+    second: B,
+
+    fn new(a: A, b: B) -> Pair<A, B> {
+        return Pair<A, B> { first: a, second: b };
+    }
+
+    fn swap(self) -> void {
+        let t: A = self.first;
+        self.first = self.second;
+        self.second = t;
+    }
+
+    fn sum_i(self) const -> i64 {
+        return (self.first as i64) + (self.second as i64);
+    }
+}
+
+class Counter<T> {
+    items: [T; 3],
+    count: i64,
+
+    fn new(a: T, b: T, c: T) -> Counter<T> {
+        return Counter<T> { items: [a, b, c], count: 0 };
+    }
+
+    fn at(self, i: i64) -> T {
+        return self.items[i];
+    }
+
+    fn total(self) -> i64 {
+        let mut s: i64 = 0;
+        let mut i: i64 = 0;
+        while i < 3 {
+            s += self.items[i] as i64;
+            i += 1;
+        }
+        self.count = s;
+        return s;
+    }
+}
+
+type IntBox = Box<i64>;
+
+let mut g_box: Box<i64> = Box<i64> { value: 500 };
+
+fn id<T>(x: T) -> T {
+    return x;
+}
+
+fn make_box<T>(x: T) -> Box<T> {
+    return Box<T>.new(id(x));
+}
+
+fn main() -> i32 {
+    let mut b: Box<i64> = Box<i64>.new(42);
+    println_i64(b.get());
+    b.set(77);
+    println_i64(b.get());
+    println_i64(b.bump(3));
+    let ptr: *Box<i64> = &b;
+    ptr.set(88);
+    println_i64(ptr.get());
+    let c: Box<f64> = Box<f64> { value: 1.5 };
+    println_f64(c.get() * 2.0);
+    println_i64(Box<i64>.new(8).get());
+    let p: Box<Box<i64>> = Box<Box<i64>> { value: Box<i64>.new(9) };
+    println_i64(p.get().get());
+    let mut pr: Pair<i64, i64> = Pair<i64, i64>.new(100, 200);
+    println_i64(pr.sum_i());
+    pr.swap();
+    println_i64(pr.first);
+    println_i64(pr.second);
+    let mut cnt: Counter<u16> = Counter<u16>.new(10, 20, 30);
+    println_i64(cnt.total());
+    println_i64(cnt.count);
+    println_i64(cnt.at(1) as i64);
+    cnt.items[2] = 55;
+    println_i64(cnt.total());
+    let mb = make_box(123);
+    println_i64(mb.get());
+    let fb = make_box(2.25);
+    println_f64(fb.get());
+    let ib: IntBox = Box<i64>.new(5);
+    println_i64(ib.get());
+    let mut bm: Box<i32> = Box<i32>.new(-7);
+    bm.set(13);
+    println_i64(bm.get() as i64);
+    let sb: Box<*u8> = Box<*u8>.new("hello");
+    println(sb.get());
+    g_box.bump(1);
+    println_i64(g_box.get());
+    let empty: Box<Pair<i64, i64>> = Box<Pair<i64, i64>>.new(Pair<i64, i64>.new(3, 4));
+    println_i64(empty.get().sum_i());
+    return 0;
+}

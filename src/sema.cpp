@@ -106,6 +106,58 @@ Type* Sema::resolve_struct(StructDef* sd) {
     return sd->ty;
 }
 
+Func* Sema::instantiate_class_method(StructDef* inst, const std::string& mname) {
+    if (!inst || !inst->is_class) return nullptr;
+    auto existing = inst->methods.find(mname);
+    if (existing != inst->methods.end()) return existing->second;
+    if (!inst->is_instantiation || !inst->generic_origin) return nullptr;
+    StructDef* gen = inst->generic_origin;
+    auto git = gen->methods.find(mname);
+    if (git == gen->methods.end()) return nullptr;
+    Func* genm = git->second;
+    auto up = std::make_unique<Func>();
+    Func* f = up.get();
+    f->name = inst->name + "." + mname;
+    f->loc = genm->loc;
+    f->is_defined = true;
+    f->is_instantiation = true;
+    f->owner = inst;
+    f->is_method = true;
+    f->is_instance = genm->is_instance;
+    f->is_const_method = genm->is_const_method;
+    f->naked = genm->naked;
+    f->no_inline = genm->no_inline;
+    auto saved_subst = type_subst;
+    type_subst = inst->subst;
+    for (const auto& p : genm->params) {
+        if (p.default_expr) fail(p.loc, "generic class methods cannot have default parameter values");
+        Param np;
+        np.name = p.name;
+        np.loc = p.loc;
+        if (!p.type_node) {
+            if (p.name != "self") fail(p.loc, "invalid parameter in generic class method");
+            np.type_node = nullptr;
+            np.ty = make_ptr(inst->ty);
+        } else {
+            np.type_node = p.type_node;
+            np.ty = resolve_type(p.type_node);
+            if (np.ty->kind == TypeKind::Void) fail(p.loc, "parameter '" + p.name + "' cannot have type void");
+        }
+        f->params.push_back(np);
+    }
+    f->ret_tn = genm->ret_tn;
+    f->ret = f->ret_tn ? resolve_type(f->ret_tn) : ty_void();
+    f->ret_agg = type_is_aggregate(f->ret);
+    f->body = clone_stmt(genm->body);
+    inst->methods[mname] = f;
+    prog.func_map[f->name] = f;
+    prog.funcs.push_back(std::move(up));
+    type_subst = inst->subst;
+    check_func(f);
+    type_subst = saved_subst;
+    return f;
+}
+
 StructDef* Sema::instantiate_struct(StructDef* gen, const std::vector<Type*>& args, SourceLoc loc) {
     if (args.size() != gen->type_params.size()) {
         fail(loc, "generic struct '" + gen->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(args.size()));
@@ -314,6 +366,10 @@ void Sema::collect_toplevel() {
     for (auto& it : prog.items) {
         if (it.kind != ItemKind::Func) continue;
         Func* f = it.func;
+        if (f->owner && f->owner->is_generic) {
+            f->is_defined = false;
+            continue;
+        }
         if (f->is_generic) {
             if (prog.func_map.count(f->name) || prog.generic_map.count(f->name)) {
                 fail(f->loc, "duplicate function '" + f->name + "'");
@@ -1099,14 +1155,36 @@ void Sema::check_call(Expr* e) {
     if (e->lhs->kind == ExprKind::Member) {
         Expr* m = e->lhs;
         if (m->lhs->kind == ExprKind::Ident && !lookup_var(m->lhs->name)) {
-            auto sit = prog.struct_map.find(m->lhs->name);
-            if (sit != prog.struct_map.end() && sit->second->is_class) {
-                StructDef* sd = sit->second;
-                auto mit = sd->methods.find(m->name);
-                if (mit == sd->methods.end()) {
+            StructDef* sd = nullptr;
+            if (!m->type_args.empty()) {
+                auto git = prog.generic_struct_map.find(m->lhs->name);
+                if (git == prog.generic_struct_map.end()) fail(m->lhs->loc, "unknown generic type '" + m->lhs->name + "'");
+                StructDef* gen = git->second;
+                if (!gen->is_class) fail(m->loc, "type '" + m->lhs->name + "' is not a class");
+                if (m->type_args.size() != gen->type_params.size()) {
+                    fail(m->loc, "generic class '" + m->lhs->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(m->type_args.size()));
+                }
+                std::vector<Type*> args;
+                for (TypeNode* tn : m->type_args) {
+                    Type* at = resolve_type(tn);
+                    if (at->kind == TypeKind::Void) fail(tn->loc, "generic class argument cannot be void");
+                    args.push_back(at);
+                }
+                sd = instantiate_struct(gen, args, m->loc);
+                resolve_struct(sd);
+            } else {
+                auto sit = prog.struct_map.find(m->lhs->name);
+                if (sit != prog.struct_map.end() && sit->second->is_class) sd = sit->second;
+                else if (prog.generic_struct_map.count(m->lhs->name)) {
+                    StructDef* gen = prog.generic_struct_map[m->lhs->name];
+                    if (gen->is_class) fail(m->lhs->loc, "generic class '" + m->lhs->name + "' requires type arguments, write " + m->lhs->name + "<...>." + m->name + "(...)");
+                }
+            }
+            if (sd && sd->is_class) {
+                Func* f = instantiate_class_method(sd, m->name);
+                if (!f) {
                     fail(m->loc, "class '" + sd->name + "' has no method '" + m->name + "'");
                 }
-                Func* f = mit->second;
                 if (f->is_instance) {
                     fail(m->loc, "method '" + m->name + "' is an instance method; call it on a value of type " + sd->name + " or *" + sd->name);
                 }
@@ -1117,6 +1195,8 @@ void Sema::check_call(Expr* e) {
                 e->ty = f->ret;
                 return;
             }
+        } else if (!m->type_args.empty()) {
+            fail(m->loc, "type arguments on a member access require a generic class name");
         }
         Type* bt = check_expr_raw(m->lhs);
         StructDef* sd = nullptr;
@@ -1128,9 +1208,8 @@ void Sema::check_call(Expr* e) {
             ptr_mode = true;
         }
         if (sd && sd->is_class) {
-            auto mit = sd->methods.find(m->name);
-            if (mit != sd->methods.end()) {
-                Func* f = mit->second;
+            Func* f = instantiate_class_method(sd, m->name);
+            if (f) {
                 if (!f->is_instance) {
                     fail(m->loc, "'" + m->name + "' is an associated function of class '" + sd->name + "'; call it as " + sd->name + "." + m->name + "(...)");
                 }
@@ -2385,6 +2464,8 @@ void Sema::optimize_tail_recursion(Func* f) {
 }
 
 void Sema::check_func(Func* f) {
+    if (f->sema_checked) return;
+    f->sema_checked = true;
     Func* saved_func = cur_func;
     int saved_loop_depth = loop_depth;
     std::vector<bool> saved_loop_has_break = loop_has_break;

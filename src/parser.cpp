@@ -331,13 +331,26 @@ void Parser::parse_func(SourceLoc loc, bool is_extern, bool naked, bool no_inlin
 
 void Parser::parse_class(SourceLoc loc) {
     Token name = expect(TokKind::Ident, "class name");
+    std::vector<std::string> type_params;
     if (at(TokKind::Lt)) {
-        fail(peek().loc, "generic classes are not supported; declare a generic struct with 'type " + name.text + "<T> = struct' instead");
+        next();
+        for (;;) {
+            Token p = expect(TokKind::Ident, "type parameter name");
+            for (const auto& prev : type_params) {
+                if (prev == p.text) fail(p.loc, "duplicate type parameter '" + p.text + "'");
+            }
+            type_params.push_back(p.text);
+            if (accept(TokKind::Comma)) continue;
+            break;
+        }
+        if (!accept_gt()) fail(peek().loc, "expected '>' after type parameters");
     }
     auto sd = std::make_unique<StructDef>();
     sd->name = name.text;
     sd->loc = name.loc;
     sd->is_class = true;
+    sd->type_params = type_params;
+    sd->is_generic = !type_params.empty();
     expect(TokKind::LBrace, "'{' to open class body");
     while (!at(TokKind::RBrace)) {
         if (at(TokKind::End)) error_here("unterminated class definition");
@@ -414,7 +427,8 @@ void Parser::parse_class(SourceLoc loc) {
     accept(TokKind::Semi);
     if (sd->fields.empty()) fail(name.loc, "class '" + name.text + "' must have at least one field");
     if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
-    prog.struct_map[sd->name] = sd.get();
+    if (sd->is_generic) prog.generic_struct_map[sd->name] = sd.get();
+    else prog.struct_map[sd->name] = sd.get();
     Item it;
     it.kind = ItemKind::Struct;
     it.sdef = sd.get();
@@ -985,25 +999,38 @@ Expr* Parser::parse_postfix() {
         } else if (at(TokKind::Lt)) {
             size_t save = pos;
             bool saved_pending = pending_gt;
-            bool ok = false;
+            bool is_call = false;
+            bool is_member = false;
             std::vector<TypeNode*> targs;
             try {
                 targs = parse_type_arg_list();
-                if (at(TokKind::LParen)) ok = true;
+                if (at(TokKind::LParen)) is_call = true;
+                else if (at(TokKind::Dot)) is_member = true;
             } catch (const CompileError&) {
-                ok = false;
+                is_call = false;
+                is_member = false;
             }
-            if (!ok) {
+            if (!is_call && !is_member) {
                 pos = save;
                 pending_gt = saved_pending;
                 break;
             }
-            Token lp = next();
-            Expr* n = prog.new_expr(ExprKind::Call, lp.loc);
-            n->lhs = e;
-            n->type_args = targs;
-            n->args = parse_arg_list(TokKind::RParen);
-            e = n;
+            if (is_call) {
+                Token lp = next();
+                Expr* n = prog.new_expr(ExprKind::Call, lp.loc);
+                n->lhs = e;
+                n->type_args = targs;
+                n->args = parse_arg_list(TokKind::RParen);
+                e = n;
+            } else {
+                Token dot = next();
+                Token field = expect(TokKind::Ident, "method name after '.'");
+                Expr* n = prog.new_expr(ExprKind::Member, dot.loc);
+                n->lhs = e;
+                n->name = field.text;
+                n->type_args = targs;
+                e = n;
+            }
         } else if (at(TokKind::LBracket)) {
             Token lb = next();
             Expr* first = parse_expr();

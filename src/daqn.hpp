@@ -243,6 +243,7 @@ struct StructDef {
     std::vector<std::string> type_params;
     bool is_generic = false;
     bool is_instantiation = false;
+    bool methods_instantiated = false;
     StructDef* generic_origin = nullptr;
     std::vector<Type*> type_args;
     std::unordered_map<std::string, Type*> subst;
@@ -304,6 +305,7 @@ struct Func {
     bool is_method = false;
     bool is_instance = false;
     bool is_const_method = false;
+    bool sema_checked = false;
 };
 
 enum class ItemKind { Func, Global, Const, Struct, Alias, Enum };
@@ -481,6 +483,7 @@ struct Sema {
     Type* resolve_type(TypeNode* tn);
     Type* resolve_struct(StructDef* sd);
     StructDef* instantiate_struct(StructDef* gen, const std::vector<Type*>& args, SourceLoc loc);
+    Func* instantiate_class_method(StructDef* inst, const std::string& mname);
     std::vector<std::unique_ptr<Type>> owned_struct_types;
     void resolve_enum_values(EnumDef* ed);
     void collect_toplevel();
