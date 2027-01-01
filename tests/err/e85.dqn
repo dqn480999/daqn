@@ -1,0 +1,6 @@
+enum Expr { Int(i64), Pair(i64, i64), Unit }
+
+fn main() -> i32 {
+    let e: Expr = Expr.Nope(1);
+    return 0;
+}

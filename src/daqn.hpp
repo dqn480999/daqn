@@ -62,6 +62,7 @@ struct Token {
 
 struct Type;
 struct StructDef;
+struct EnumDef;
 struct Func;
 struct IfaceImpl {
     StructDef* iface = nullptr;
@@ -190,9 +191,20 @@ struct Expr {
     bool fn_as_closure = false;
     bool closure_call = false;
     Type* fn_src_ty = nullptr;
+    EnumDef* edef = nullptr;
+    int variant = -1;
 };
 
 enum class StmtKind { Block, Let, Const, ExprStmt, If, While, Loop, For, Break, Continue, Return, Asm, Match, Defer, StaticAssert };
+
+struct TaggedArm {
+    bool tagged = false;
+    bool wildcard = false;
+    EnumDef* edef = nullptr;
+    int variant = -1;
+    std::vector<Var*> binders;
+    std::vector<int64_t> binder_offsets;
+};
 
 struct Stmt {
     StmtKind kind = StmtKind::Block;
@@ -217,6 +229,7 @@ struct Stmt {
     std::vector<std::vector<std::pair<Expr*, Expr*>>> ranges;
     std::vector<Stmt*> bodies;
     Stmt* else_body = nullptr;
+    std::vector<TaggedArm> tagged_arms;
 };
 
 struct Field {
@@ -239,9 +252,20 @@ struct EnumDef {
         Expr* expr = nullptr;
         bool has_value = false;
         ConstValue val;
+        bool has_parens = false;
+        std::vector<TypeNode*> field_tns;
+        std::vector<Type*> field_tys;
+        std::vector<int64_t> field_offsets;
     };
     std::vector<Item> items;
     bool resolved = false;
+    bool is_tagged = false;
+    bool is_generic = false;
+    std::vector<std::string> type_params;
+    StructDef* sdef = nullptr;
+    EnumDef* generic_origin = nullptr;
+    std::vector<Type*> type_args;
+    std::unordered_map<std::string, Type*> subst;
 };
 
 struct StructDef {
@@ -281,6 +305,7 @@ struct StructDef {
     std::vector<std::string> vtable_names;
     std::unordered_map<std::string, int> vtable_index;
     std::vector<Func*> vtable_funcs;
+    EnumDef* enum_def = nullptr;
 };
 
 struct Var {
@@ -382,6 +407,7 @@ struct Program {
     std::vector<std::unique_ptr<Var>> vars;
     std::vector<std::unique_ptr<StructDef>> structs;
     std::vector<std::unique_ptr<EnumDef>> enums;
+    std::vector<std::unique_ptr<EnumDef>> enum_insts;
     std::vector<std::unique_ptr<TypeNode>> owned_tns;
     std::vector<std::unique_ptr<Expr>> owned_exprs;
     std::vector<std::unique_ptr<Stmt>> owned_stmts;
@@ -554,6 +580,11 @@ struct Sema {
     Func* instantiate_generic_method(StructDef* sd, Func* genm, std::unordered_map<std::string, Type*>& msubst, SourceLoc loc);
     std::vector<std::unique_ptr<Type>> owned_struct_types;
     void resolve_enum_values(EnumDef* ed);
+    void resolve_tagged_enum(EnumDef* ed, const std::unordered_map<std::string, Type*>& subst, SourceLoc loc);
+    EnumDef* instantiate_enum(EnumDef* gen, const std::vector<Type*>& args, SourceLoc loc);
+    EnumDef* resolve_enum_ref(const std::string& name, const std::vector<TypeNode*>& type_args, SourceLoc loc);
+    void check_tagged_match(Stmt* s, Type* st);
+    std::unordered_map<std::string, EnumDef*> enum_inst_cache;
     void collect_toplevel();
     void check_const_init(Expr* e, Type* expected, bool allow_struct_lit);
     void check_globals();
@@ -745,6 +776,8 @@ struct Codegen {
     void gen_binary(Expr* e);
     void gen_logical(Expr* e);
     void gen_call(Expr* e);
+    void gen_tagged_init(Expr* e);
+    void gen_tagged_match(Stmt* s);
     void gen_syscall(Expr* e);
     void gen_cast(Expr* e);
     void gen_assign(Expr* e, bool want_value = true);
