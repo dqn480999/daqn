@@ -1,0 +1,3 @@
+expected 2, got 1: FAIL: expected failure
+ok: done
+checks=12 failures=1

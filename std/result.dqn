@@ -1,0 +1,130 @@
+import "std/mem.dqn";
+
+fn zero_value<T>() -> T {
+    let p: *T = calloc(1, sizeof(T)) as *T;
+    let r: T = *p;
+    free(p as *u8);
+    return r;
+}
+
+class Option<T> {
+    has: bool,
+    value: T,
+
+    fn some(v: T) -> Option<T> {
+        return Option<T> { has: true, value: v };
+    }
+
+    fn none() -> Option<T> {
+        return Option<T> { has: false, value: zero_value<T>() };
+    }
+
+    fn is_some(self) const -> bool {
+        return self.has;
+    }
+
+    fn is_none(self) const -> bool {
+        return !self.has;
+    }
+
+    fn unwrap_or(self, fallback: T) const -> T {
+        if self.has {
+            return self.value;
+        }
+        return fallback;
+    }
+
+    fn unwrap_or_else(self, f: fn() -> T) const -> T {
+        if self.has {
+            return self.value;
+        }
+        return f();
+    }
+
+    fn map<U>(self, f: fn(T) -> U) const -> Option<U> {
+        if self.has {
+            return Option<U>.some(f(self.value));
+        }
+        return Option<U>.none();
+    }
+
+    fn and_then<U>(self, f: fn(T) -> Option<U>) const -> Option<U> {
+        if self.has {
+            return f(self.value);
+        }
+        return Option<U>.none();
+    }
+}
+
+fn some<T>(v: T) -> Option<T> {
+    return Option<T>.some(v);
+}
+
+fn none<T>() -> Option<T> {
+    return Option<T>.none();
+}
+
+class Result<T, E> {
+    has: bool,
+    value: T,
+    error: E,
+
+    fn ok(v: T) -> Result<T, E> {
+        return Result<T, E> { has: true, value: v, error: zero_value<E>() };
+    }
+
+    fn err(e: E) -> Result<T, E> {
+        return Result<T, E> { has: false, value: zero_value<T>(), error: e };
+    }
+
+    fn is_ok(self) const -> bool {
+        return self.has;
+    }
+
+    fn is_err(self) const -> bool {
+        return !self.has;
+    }
+
+    fn unwrap_or(self, fallback: T) const -> T {
+        if self.has {
+            return self.value;
+        }
+        return fallback;
+    }
+
+    fn unwrap_or_else(self, f: fn(E) -> T) const -> T {
+        if self.has {
+            return self.value;
+        }
+        return f(self.error);
+    }
+
+    fn map<U>(self, f: fn(T) -> U) const -> Result<U, E> {
+        if self.has {
+            return Result<U, E>.ok(f(self.value));
+        }
+        return Result<U, E>.err(self.error);
+    }
+
+    fn map_err<F>(self, f: fn(E) -> F) const -> Result<T, F> {
+        if self.has {
+            return Result<T, F>.ok(self.value);
+        }
+        return Result<T, F>.err(f(self.error));
+    }
+
+    fn and_then<U>(self, f: fn(T) -> Result<U, E>) const -> Result<U, E> {
+        if self.has {
+            return f(self.value);
+        }
+        return Result<U, E>.err(self.error);
+    }
+}
+
+fn ok<T, E>(v: T) -> Result<T, E> {
+    return Result<T, E>.ok(v);
+}
+
+fn err<T, E>(e: E) -> Result<T, E> {
+    return Result<T, E>.err(e);
+}

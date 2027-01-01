@@ -1,0 +1,180 @@
+import "std/io.dqn";
+import "std/string.dqn";
+import "std/path.dqn";
+import "std/args.dqn";
+
+fn show(s: *String) -> void {
+    println(s.cstr());
+    s.free();
+}
+
+fn or_null(p: *u8) -> *u8 {
+    if p == null {
+        return "<null>";
+    }
+    return p;
+}
+
+fn main() -> i32 {
+    let mut r: String = String.new();
+
+    println("join");
+    r = path_join("a", "b");
+    show(&r);
+    r = path_join("a/", "b");
+    show(&r);
+    r = path_join("a", "/b");
+    show(&r);
+    r = path_join("", "b");
+    show(&r);
+    r = path_join("a", "");
+    show(&r);
+    r = path_join("/", "x");
+    show(&r);
+    r = path_join("", "");
+    show(&r);
+
+    println("dirname");
+    r = path_dirname("/a/b/c");
+    show(&r);
+    r = path_dirname("/a");
+    show(&r);
+    r = path_dirname("a");
+    show(&r);
+    r = path_dirname("");
+    show(&r);
+    r = path_dirname("/");
+    show(&r);
+    r = path_dirname("a/b/");
+    show(&r);
+    r = path_dirname("a//b");
+    show(&r);
+    r = path_dirname("/a/b/");
+    show(&r);
+
+    println("basename");
+    r = path_basename("/a/b/c");
+    show(&r);
+    r = path_basename("/a/b/");
+    show(&r);
+    r = path_basename("/");
+    show(&r);
+    r = path_basename("///");
+    show(&r);
+    r = path_basename("");
+    show(&r);
+    r = path_basename("a");
+    show(&r);
+    r = path_basename(".");
+    show(&r);
+    r = path_basename("..");
+    show(&r);
+
+    println("extension");
+    r = path_extension("a.txt");
+    show(&r);
+    r = path_extension("a.tar.gz");
+    show(&r);
+    r = path_extension("a.");
+    show(&r);
+    r = path_extension(".bashrc");
+    show(&r);
+    r = path_extension("..");
+    show(&r);
+    r = path_extension("foo");
+    show(&r);
+    r = path_extension(".");
+    show(&r);
+    r = path_extension("dir/a.txt");
+    show(&r);
+
+    println("stem");
+    r = path_stem("a.txt");
+    show(&r);
+    r = path_stem("a.tar.gz");
+    show(&r);
+    r = path_stem("a.");
+    show(&r);
+    r = path_stem(".bashrc");
+    show(&r);
+    r = path_stem("..");
+    show(&r);
+    r = path_stem("foo");
+    show(&r);
+    r = path_stem("dir/a.txt");
+    show(&r);
+
+    println("normalize");
+    r = path_normalize("a//b");
+    show(&r);
+    r = path_normalize("a/./b");
+    show(&r);
+    r = path_normalize("a/../b");
+    show(&r);
+    r = path_normalize("/a/../../b");
+    show(&r);
+    r = path_normalize("../../a");
+    show(&r);
+    r = path_normalize("/../..");
+    show(&r);
+    r = path_normalize("");
+    show(&r);
+    r = path_normalize(".");
+    show(&r);
+    r = path_normalize("/");
+    show(&r);
+    r = path_normalize("//a///b/");
+    show(&r);
+    r = path_normalize("a/b/..");
+    show(&r);
+    r = path_normalize("./");
+    show(&r);
+
+    println("is_absolute");
+    println_i64(path_is_absolute("/a") as i64);
+    println_i64(path_is_absolute("/") as i64);
+    println_i64(path_is_absolute("") as i64);
+    println_i64(path_is_absolute("a") as i64);
+    println_i64(path_is_absolute("./a") as i64);
+    println_i64(path_is_absolute("//a") as i64);
+
+    println("exists");
+    println_i64(path_exists("/etc/passwd") as i64);
+    println_i64(path_exists("/") as i64);
+    println_i64(path_exists(".") as i64);
+    println_i64(path_exists("/definitely/not/exists/daqn_xyz") as i64);
+    println_i64(path_exists("") as i64);
+
+    println("args");
+    let mut argv: [*u8; 11] = ["prog", "-v", "--output=out.txt", "--mode", "fast", "--flag", "--", "-x", "file1.txt", "file2.txt", "--late"];
+    let a: Args = Args.new(11, &argv[0]);
+    println_i64(a.count());
+    println(or_null(a.get(0)));
+    println(or_null(a.get(9)));
+    println(or_null(a.get(11)));
+    println(or_null(a.get(-1)));
+    println_i64(a.has_flag("-v") as i64);
+    println_i64(a.has_flag("v") as i64);
+    println_i64(a.has_flag("--verbose") as i64);
+    println_i64(a.has_flag("output") as i64);
+    println_i64(a.has_flag("--output") as i64);
+    println_i64(a.has_flag("--mode") as i64);
+    println_i64(a.has_flag("--flag") as i64);
+    println_i64(a.has_flag("-x") as i64);
+    println_i64(a.has_flag("--late") as i64);
+    println(or_null(a.value_of("--output")));
+    println(or_null(a.value_of("output")));
+    println(or_null(a.value_of("--mode")));
+    println(or_null(a.value_of("mode")));
+    println(or_null(a.value_of("-v")));
+    println(or_null(a.value_of("--flag")));
+    println(or_null(a.value_of("--missing")));
+    println(or_null(a.value_of("--late")));
+    println_i64(a.positional_count());
+    println(or_null(a.positional(0)));
+    println(or_null(a.positional(1)));
+    println(or_null(a.positional(2)));
+    println(or_null(a.positional(3)));
+    println(or_null(a.positional(4)));
+    return 0;
+}

@@ -1,0 +1,202 @@
+import "std/str.dqn";
+
+fn args_opt_kind(tok: *u8, opt: *u8) -> i64 {
+    let mut i: u64 = 0;
+    while opt[i] != 0 {
+        if tok[i] != opt[i] {
+            return 0;
+        }
+        i += 1;
+    }
+    if tok[i] == 0 {
+        return 1;
+    }
+    if tok[i] == 61 {
+        return 2;
+    }
+    return 0;
+}
+
+fn args_match_kind(tok: *u8, name: *u8) -> i64 {
+    if tok[0] != 45 {
+        return 0;
+    }
+    let n: u64 = str_length(name);
+    if n == 0 {
+        return 0;
+    }
+    if name[0] == 45 {
+        return args_opt_kind(tok, name);
+    }
+    if tok[1] == 45 {
+        let k: i64 = args_opt_kind(tok + 2, name);
+        if k != 0 {
+            return k;
+        }
+    }
+    if n == 1 && tok[1] == name[0] {
+        if tok[2] == 0 {
+            return 1;
+        }
+        if tok[2] == 61 {
+            return 2;
+        }
+    }
+    return 0;
+}
+
+fn args_eq_index(tok: *u8) -> i64 {
+    let mut i: u64 = 0;
+    while tok[i] != 0 {
+        if tok[i] == 61 {
+            return i as i64;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn args_is_option(tok: *u8) -> bool {
+    return tok[0] == 45 && tok[1] != 0;
+}
+
+class Args {
+    argc: i32,
+    argv: **u8,
+
+    fn new(argc: i32, argv: **u8) -> Args {
+        return Args { argc: argc, argv: argv };
+    }
+
+    fn count(self) const -> i64 {
+        let c: i64 = self.argc as i64 - 1;
+        if c < 0 {
+            return 0;
+        }
+        return c;
+    }
+
+    fn get(self, i: i64) const -> *u8 {
+        if i < 0 {
+            return null;
+        }
+        let idx: i64 = i + 1;
+        if idx >= self.argc as i64 {
+            return null;
+        }
+        return self.argv[idx];
+    }
+
+    fn has_flag(self, name: *u8) const -> bool {
+        let argc: i64 = self.argc as i64;
+        let mut i: i64 = 1;
+        while i < argc {
+            let tok: *u8 = self.argv[i];
+            if str_eq(tok, "--") {
+                break;
+            }
+            if args_match_kind(tok, name) != 0 {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
+    }
+
+    fn value_of(self, name: *u8) const -> *u8 {
+        let argc: i64 = self.argc as i64;
+        let mut found: *u8 = null;
+        let mut i: i64 = 1;
+        while i < argc {
+            let tok: *u8 = self.argv[i];
+            if str_eq(tok, "--") {
+                break;
+            }
+            let k: i64 = args_match_kind(tok, name);
+            if k == 2 {
+                let eq: i64 = args_eq_index(tok);
+                found = tok + (eq + 1);
+                i += 1;
+                continue;
+            }
+            if k == 1 && i + 1 < argc {
+                let nxt: *u8 = self.argv[i + 1];
+                if !str_eq(nxt, "--") && !args_is_option(nxt) {
+                    found = nxt;
+                    i += 2;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        return found;
+    }
+
+    fn positional_count(self) const -> i64 {
+        let argc: i64 = self.argc as i64;
+        let mut i: i64 = 1;
+        let mut after: bool = false;
+        let mut pos: i64 = 0;
+        while i < argc {
+            let tok: *u8 = self.argv[i];
+            if !after {
+                if str_eq(tok, "--") {
+                    after = true;
+                    i += 1;
+                    continue;
+                }
+                if args_is_option(tok) {
+                    if args_eq_index(tok) < 0 && i + 1 < argc {
+                        let nxt: *u8 = self.argv[i + 1];
+                        if !str_eq(nxt, "--") && !args_is_option(nxt) {
+                            i += 2;
+                            continue;
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
+            pos += 1;
+            i += 1;
+        }
+        return pos;
+    }
+
+    fn positional(self, index: i64) const -> *u8 {
+        if index < 0 {
+            return null;
+        }
+        let argc: i64 = self.argc as i64;
+        let mut i: i64 = 1;
+        let mut after: bool = false;
+        let mut pos: i64 = 0;
+        while i < argc {
+            let tok: *u8 = self.argv[i];
+            if !after {
+                if str_eq(tok, "--") {
+                    after = true;
+                    i += 1;
+                    continue;
+                }
+                if args_is_option(tok) {
+                    if args_eq_index(tok) < 0 && i + 1 < argc {
+                        let nxt: *u8 = self.argv[i + 1];
+                        if !str_eq(nxt, "--") && !args_is_option(nxt) {
+                            i += 2;
+                            continue;
+                        }
+                    }
+                    i += 1;
+                    continue;
+                }
+            }
+            if pos == index {
+                return tok;
+            }
+            pos += 1;
+            i += 1;
+        }
+        return null;
+    }
+}

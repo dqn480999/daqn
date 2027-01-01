@@ -1,0 +1,163 @@
+import "std/io.dqn";
+import "std/result.dqn";
+
+type Point = struct {
+    x: i64,
+    y: i64,
+};
+
+fn double_i64(x: i64) -> i64 {
+    return x * 2;
+}
+
+fn checked_half(x: i64) -> Option<i64> {
+    if x % 2 != 0 {
+        return Option<i64>.none();
+    }
+    return Option<i64>.some(x / 2);
+}
+
+fn parse_positive(x: i64) -> Result<i64, i64> {
+    if x <= 0 {
+        return Result<i64, i64>.err(-1000 + x);
+    }
+    return Result<i64, i64>.ok(x * 10);
+}
+
+fn shift_point(p: Point) -> Point {
+    return Point { x: p.x + 1, y: p.y + 2 };
+}
+
+fn add_ten(x: i64) -> i64 {
+    return x + 10;
+}
+
+fn main() -> i32 {
+    let some_i: Option<i64> = Option<i64>.some(21);
+    let none_i: Option<i64> = Option<i64>.none();
+    println_i64(some_i.is_some() as i64);
+    println_i64(some_i.is_none() as i64);
+    println_i64(none_i.is_some() as i64);
+    println_i64(none_i.is_none() as i64);
+    println_i64(some_i.unwrap_or(0));
+    println_i64(none_i.unwrap_or(99));
+    println_i64(none_i.unwrap_or_else(fn() -> i64 { return 77; }));
+    println_i64(some_i.unwrap_or_else(fn() -> i64 { return 77; }));
+
+    let mapped: Option<i64> = some_i.map(fn(x: i64) -> i64 { return x * 3; });
+    println_i64(mapped.unwrap_or(-1));
+    let mapped_none: Option<i64> = none_i.map(fn(x: i64) -> i64 { return x * 3; });
+    println_i64(mapped_none.is_none() as i64);
+    println_i64(mapped_none.unwrap_or(-1));
+
+    let chained: Option<i64> = some_i.map(&double_i64).and_then(fn(x: i64) -> Option<i64> {
+        return Option<i64>.some(x + 1);
+    });
+    println_i64(chained.unwrap_or(-1));
+    let halted: Option<i64> = some_i.and_then(fn(x: i64) -> Option<i64> {
+        if x > 100 {
+            return Option<i64>.some(x);
+        }
+        return Option<i64>.none();
+    }).map(fn(x: i64) -> i64 { return x + 5; });
+    println_i64(halted.is_none() as i64);
+    println_i64(halted.unwrap_or(-2));
+
+    println_i64(checked_half(8).unwrap_or(-1));
+    println_i64(checked_half(7).unwrap_or(-1));
+    let half_chain: Option<i64> = checked_half(40).map(fn(x: i64) -> i64 { return x + 2; }).and_then(&checked_half);
+    println_i64(half_chain.unwrap_or(-1));
+
+    let p: Option<Point> = Option<Point>.some(Point { x: 3, y: 4 });
+    let pn: Option<Point> = Option<Point>.none();
+    let ps: Option<Point> = p.map(&shift_point);
+    println_i64(ps.unwrap_or(Point { x: 0, y: 0 }).x);
+    println_i64(ps.unwrap_or(Point { x: 0, y: 0 }).y);
+    let psum: Option<i64> = p.map(fn(v: Point) -> i64 { return v.x + v.y; });
+    println_i64(psum.unwrap_or(0));
+    let pn_sum: Option<i64> = pn.map(fn(v: Point) -> i64 { return v.x + v.y; });
+    println_i64(pn_sum.is_none() as i64);
+    println_i64(pn.unwrap_or(Point { x: 8, y: 9 }).x);
+
+    let msg: Option<*u8> = Option<*u8>.some("hello");
+    let no_msg: Option<*u8> = Option<*u8>.none();
+    println(msg.unwrap_or("none"));
+    println(no_msg.unwrap_or("fallback"));
+    println_i64(no_msg.is_none() as i64);
+    let msg_len: Option<i64> = msg.map(fn(s: *u8) -> i64 { return (s[0] as i64) + (s[4] as i64); });
+    println_i64(msg_len.unwrap_or(0));
+
+    let fs: Option<i64> = some<i64>(11);
+    let fnone: Option<i64> = none<i64>();
+    println_i64(fs.unwrap_or(0));
+    println_i64(fnone.unwrap_or(42));
+    println_i64(some<i64>(5).map(fn(x: i64) -> i64 { return x * x; }).unwrap_or(0));
+
+    let ok_r: Result<i64, i64> = Result<i64, i64>.ok(50);
+    let err_r: Result<i64, i64> = Result<i64, i64>.err(-3);
+    println_i64(ok_r.is_ok() as i64);
+    println_i64(ok_r.is_err() as i64);
+    println_i64(err_r.is_ok() as i64);
+    println_i64(err_r.is_err() as i64);
+    println_i64(ok_r.unwrap_or(0));
+    println_i64(err_r.unwrap_or(999));
+    println_i64(ok_r.unwrap_or_else(fn(e: i64) -> i64 { return e * 2; }));
+    println_i64(err_r.unwrap_or_else(fn(e: i64) -> i64 { return e * 2; }));
+    println_i64(err_r.unwrap_or_else(&add_ten));
+
+    let rm: Result<i64, i64> = ok_r.map(fn(x: i64) -> i64 { return x + 5; });
+    println_i64(rm.unwrap_or(-1));
+    let rm_err: Result<i64, i64> = err_r.map(fn(x: i64) -> i64 { return x + 5; });
+    println_i64(rm_err.is_err() as i64);
+    println_i64(rm_err.unwrap_or(-1));
+
+    let re: Result<i64, *u8> = err_r.map_err(fn(e: i64) -> *u8 {
+        if e < 0 {
+            return "negative";
+        }
+        return "other";
+    });
+    println_i64(re.is_err() as i64);
+    println_i64(re.unwrap_or_else(fn(e: *u8) -> i64 { return e[0] as i64; }));
+    let re_ok: Result<i64, *u8> = ok_r.map_err(fn(e: i64) -> *u8 { return "bad"; });
+    println_i64(re_ok.unwrap_or(-1));
+    let re_chain: Result<i64, *u8> = err_r.map(fn(x: i64) -> i64 { return x * 2; }).map_err(fn(e: i64) -> *u8 {
+        if e < 0 {
+            return "neg";
+        }
+        return "pos";
+    });
+    println_i64(re_chain.unwrap_or_else(fn(e: *u8) -> i64 { return e[0] as i64; }));
+
+    let ra: Result<i64, i64> = ok_r.and_then(&parse_positive);
+    println_i64(ra.unwrap_or(-1));
+    let rb: Result<i64, i64> = ok_r.and_then(fn(x: i64) -> Result<i64, i64> {
+        return parse_positive(x - 50);
+    });
+    println_i64(rb.is_err() as i64);
+    println_i64(rb.unwrap_or_else(fn(e: i64) -> i64 { return e; }));
+    let rc: Result<i64, i64> = err_r.and_then(&parse_positive);
+    println_i64(rc.is_err() as i64);
+    println_i64(rc.unwrap_or_else(fn(e: i64) -> i64 { return e; }));
+    let rchain: Result<i64, *u8> = Result<i64, i64>.ok(7).map(fn(x: i64) -> i64 { return x + 1; }).and_then(fn(x: i64) -> Result<i64, i64> {
+        return parse_positive(x);
+    }).map_err(fn(e: i64) -> *u8 { return "err"; });
+    println_i64(rchain.unwrap_or(-1));
+
+    let rp: Result<Point, *u8> = Result<Point, *u8>.ok(Point { x: 10, y: 20 });
+    let rpe: Result<Point, *u8> = Result<Point, *u8>.err("missing");
+    println_i64(rp.map(fn(v: Point) -> i64 { return v.x + v.y; }).unwrap_or(0));
+    println_i64(rp.map(fn(v: Point) -> i64 { return v.x; }).is_ok() as i64);
+    println_i64(rpe.unwrap_or(Point { x: 1, y: 2 }).y);
+    println_i64(rpe.unwrap_or_else(fn(e: *u8) -> Point { return Point { x: 0, y: e[0] as i64 }; }).y);
+    let rp_ok: Result<Point, *u8> = rpe.map_err(fn(e: *u8) -> *u8 { return e; });
+    println_i64(rp_ok.is_err() as i64);
+
+    let ro: Result<*u8, i64> = ok<*u8, i64>("done");
+    let re2: Result<*u8, i64> = err<*u8, i64>(404);
+    println(ro.unwrap_or("no"));
+    println(re2.unwrap_or_else(fn(e: i64) -> *u8 { return "code"; }));
+    println_i64(re2.map_err(fn(e: i64) -> i64 { return e + 1; }).unwrap_or_else(fn(e: i64) -> *u8 { return e as *u8; }) as i64);
+
+    return 0;
+}

@@ -217,6 +217,10 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 | `std/fixed.dqn` | фиксированная точка Q16.16: арифметика, sqrt, sin/cos, lerp/clamp |
 | `std/image.dqn` | программный RGBA-буфер: линии, круги, треугольники, blit, PPM/BMP/TGA |
 | `std/vecmath.dqn` | игровая математика: Vec2/3/4, Mat4, Quat, AABB, Ray, value noise |
+| `std/test.dqn` | утверждения `assert_*` и счётчики тестов для self-hosting |
+| `std/result.dqn` | generic `Option<T>` и `Result<T, E>` с map/and_then/unwrap_or |
+| `std/path.dqn` | пути: join/dirname/basename/extension/stem/normalize/exists |
+| `std/args.dqn` | разбор CLI-аргументов: флаги, значения, позиционные, `--` |
 
 ## Тесты и примеры
 

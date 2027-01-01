@@ -1,0 +1,146 @@
+import "std/io.dqn";
+import "std/str.dqn";
+
+let mut g_checks: i64 = 0;
+let mut g_failures: i64 = 0;
+
+fn test_reset() -> void {
+    g_checks = 0;
+    g_failures = 0;
+}
+
+fn test_checks() -> i64 {
+    return g_checks;
+}
+
+fn test_failures() -> i64 {
+    return g_failures;
+}
+
+fn test_fail(msg: *u8) -> void {
+    g_failures += 1;
+    print("FAIL: ");
+    println(msg);
+}
+
+fn test_ok(msg: *u8) -> void {
+    g_checks += 1;
+    if msg != null {
+        print("ok: ");
+        println(msg);
+    }
+}
+
+fn assert_true(cond: bool, msg: *u8) -> void {
+    g_checks += 1;
+    if !cond {
+        test_fail(msg);
+    }
+}
+
+fn assert_false(cond: bool, msg: *u8) -> void {
+    g_checks += 1;
+    if cond {
+        test_fail(msg);
+    }
+}
+
+fn assert_eq_i64(actual: i64, expected: i64, msg: *u8) -> void {
+    g_checks += 1;
+    if actual != expected {
+        print("expected ");
+        print_i64(expected);
+        print(", got ");
+        print_i64(actual);
+        print(": ");
+        test_fail(msg);
+    }
+}
+
+fn assert_eq_u64(actual: u64, expected: u64, msg: *u8) -> void {
+    g_checks += 1;
+    if actual != expected {
+        print("expected ");
+        print_u64(expected);
+        print(", got ");
+        print_u64(actual);
+        print(": ");
+        test_fail(msg);
+    }
+}
+
+fn assert_eq_bool(actual: bool, expected: bool, msg: *u8) -> void {
+    g_checks += 1;
+    if actual != expected {
+        print("expected ");
+        print_bool(expected);
+        print(", got ");
+        print_bool(actual);
+        print(": ");
+        test_fail(msg);
+    }
+}
+
+fn assert_eq_f64(actual: f64, expected: f64, msg: *u8) -> void {
+    g_checks += 1;
+    if actual != expected {
+        print("expected ");
+        print_f64(expected);
+        print(", got ");
+        print_f64(actual);
+        print(": ");
+        test_fail(msg);
+    }
+}
+
+fn assert_near_f64(actual: f64, expected: f64, eps: f64, msg: *u8) -> void {
+    g_checks += 1;
+    let mut d: f64 = actual - expected;
+    if d < 0.0 {
+        d = -d;
+    }
+    if d > eps {
+        print("expected ");
+        print_f64(expected);
+        print(" +/- ");
+        print_f64(eps);
+        print(", got ");
+        print_f64(actual);
+        print(": ");
+        test_fail(msg);
+    }
+}
+
+fn assert_eq_cstr(actual: *u8, expected: *u8, msg: *u8) -> void {
+    g_checks += 1;
+    if !str_eq(actual, expected) {
+        print("expected '");
+        print(expected);
+        print("', got '");
+        print(actual);
+        print("': ");
+        test_fail(msg);
+    }
+}
+
+fn assert_nonnull(p: *u8, msg: *u8) -> void {
+    g_checks += 1;
+    if p == null {
+        test_fail(msg);
+    }
+}
+
+fn assert_null(p: *u8, msg: *u8) -> void {
+    g_checks += 1;
+    if p != null {
+        test_fail(msg);
+    }
+}
+
+fn test_summary() -> i64 {
+    print("checks=");
+    print_i64(g_checks);
+    print(" failures=");
+    println_i64(g_failures);
+    return g_failures;
+}

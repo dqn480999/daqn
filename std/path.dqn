@@ -1,0 +1,240 @@
+import "std/mem.dqn";
+import "std/str.dqn";
+import "std/string.dqn";
+
+extern fn access(path: *u8, mode: i32) -> i32;
+
+fn path_join(a: *u8, b: *u8) -> String {
+    let al: u64 = str_length(a);
+    let bl: u64 = str_length(b);
+    if bl == 0 {
+        return String.from_cstr(a);
+    }
+    if b[0] == 47 {
+        return String.from_cstr(b);
+    }
+    if al == 0 {
+        return String.from_cstr(b);
+    }
+    let mut r: String = String.with_capacity(al + bl + 2);
+    r.push_str(a);
+    if a[al - 1] != 47 {
+        r.push_byte(47);
+    }
+    r.push_str(b);
+    return r;
+}
+
+fn path_dirname(p: *u8) -> String {
+    let n: u64 = str_length(p);
+    if n == 0 {
+        return String.from_cstr(".");
+    }
+    let mut end: u64 = n;
+    while end > 0 && p[end - 1] == 47 {
+        end -= 1;
+    }
+    if end == 0 {
+        return String.from_cstr("/");
+    }
+    let mut i: u64 = end;
+    while i > 0 && p[i - 1] != 47 {
+        i -= 1;
+    }
+    if i == 0 {
+        return String.from_cstr(".");
+    }
+    let mut d: u64 = i - 1;
+    while d > 0 && p[d - 1] == 47 {
+        d -= 1;
+    }
+    if d == 0 {
+        return String.from_cstr("/");
+    }
+    let mut r: String = String.with_capacity(d + 1);
+    let mut k: u64 = 0;
+    while k < d {
+        r.push_byte(p[k]);
+        k += 1;
+    }
+    return r;
+}
+
+fn path_basename(p: *u8) -> String {
+    let n: u64 = str_length(p);
+    if n == 0 {
+        return String.from_cstr("");
+    }
+    let mut end: u64 = n;
+    while end > 0 && p[end - 1] == 47 {
+        end -= 1;
+    }
+    if end == 0 {
+        return String.from_cstr("/");
+    }
+    let mut start: u64 = end;
+    while start > 0 && p[start - 1] != 47 {
+        start -= 1;
+    }
+    let mut r: String = String.with_capacity(end - start + 1);
+    let mut k: u64 = start;
+    while k < end {
+        r.push_byte(p[k]);
+        k += 1;
+    }
+    return r;
+}
+
+fn path_extension(p: *u8) -> String {
+    let mut base: String = path_basename(p);
+    let b: *u8 = base.cstr();
+    let bl: u64 = base.len();
+    if bl == 0 || str_eq(b, ".") || str_eq(b, "..") {
+        base.free();
+        return String.from_cstr("");
+    }
+    let mut dot: i64 = -1;
+    let mut i: u64 = 0;
+    while i < bl {
+        if b[i] == 46 {
+            dot = i as i64;
+        }
+        i += 1;
+    }
+    if dot <= 0 || dot == bl as i64 - 1 {
+        base.free();
+        return String.from_cstr("");
+    }
+    let mut r: String = String.with_capacity(bl - dot as u64);
+    let mut k: u64 = dot as u64 + 1;
+    while k < bl {
+        r.push_byte(b[k]);
+        k += 1;
+    }
+    base.free();
+    return r;
+}
+
+fn path_stem(p: *u8) -> String {
+    let mut base: String = path_basename(p);
+    let b: *u8 = base.cstr();
+    let bl: u64 = base.len();
+    if bl == 0 || str_eq(b, ".") || str_eq(b, "..") {
+        return base;
+    }
+    let mut dot: i64 = -1;
+    let mut i: u64 = 0;
+    while i < bl {
+        if b[i] == 46 {
+            dot = i as i64;
+        }
+        i += 1;
+    }
+    if dot <= 0 || dot == bl as i64 - 1 {
+        return base;
+    }
+    let mut r: String = String.with_capacity(dot as u64 + 1);
+    let mut k: u64 = 0;
+    while k < dot as u64 {
+        r.push_byte(b[k]);
+        k += 1;
+    }
+    base.free();
+    return r;
+}
+
+fn path_last_seg_dotdot(s: *String) -> bool {
+    let n: u64 = s.len();
+    if n < 2 {
+        return false;
+    }
+    let mut i: u64 = n;
+    while i > 0 && s.data[i - 1] != 47 {
+        i -= 1;
+    }
+    if n - i != 2 {
+        return false;
+    }
+    return s.data[i] == 46 && s.data[i + 1] == 46;
+}
+
+fn path_drop_last_seg(s: *String) -> void {
+    let mut i: u64 = s.len();
+    while i > 0 && s.data[i - 1] != 47 {
+        i -= 1;
+    }
+    if i == 0 {
+        s.clear();
+        return;
+    }
+    let newlen: u64 = i - 1;
+    s.length = newlen;
+    s.data[newlen] = 0;
+}
+
+fn path_normalize(p: *u8) -> String {
+    let n: u64 = str_length(p);
+    let abs: bool = n > 0 && p[0] == 47;
+    let mut segs: String = String.new();
+    let mut i: u64 = 0;
+    while i < n {
+        while i < n && p[i] == 47 {
+            i += 1;
+        }
+        let start: u64 = i;
+        while i < n && p[i] != 47 {
+            i += 1;
+        }
+        let len: u64 = i - start;
+        if len == 0 {
+            continue;
+        }
+        if len == 1 && p[start] == 46 {
+            continue;
+        }
+        if len == 2 && p[start] == 46 && p[start + 1] == 46 {
+            if segs.len() > 0 && !path_last_seg_dotdot(&segs) {
+                path_drop_last_seg(&segs);
+                continue;
+            }
+            if abs {
+                continue;
+            }
+            segs.push_str("/..");
+            continue;
+        }
+        segs.push_byte(47);
+        let mut k: u64 = start;
+        while k < i {
+            segs.push_byte(p[k]);
+            k += 1;
+        }
+    }
+    if segs.len() == 0 {
+        segs.free();
+        if abs {
+            return String.from_cstr("/");
+        }
+        return String.from_cstr(".");
+    }
+    if abs {
+        return segs;
+    }
+    let sl: u64 = segs.len();
+    let mut r: String = String.with_capacity(sl);
+    let mut k: u64 = 1;
+    while k < sl {
+        r.push_byte(segs.data[k]);
+        k += 1;
+    }
+    segs.free();
+    return r;
+}
+
+fn path_is_absolute(p: *u8) -> bool {
+    return p[0] == 47;
+}
+
+fn path_exists(p: *u8) -> bool {
+    return access(p, 0) == 0;
+}

@@ -1123,3 +1123,115 @@ type Ray = struct { origin: Vec3, dir: Vec3 };
 кватерниона возвращает единичный. `ray_intersect_aabb` при старте внутри возвращает
 `0.0`; почти параллельные плоскости/оси обрабатываются без деления на ноль.
 
+
+## std/test.dqn
+
+Лёгкие утверждения и счётчики для тестов на daqn.
+
+```daqn
+fn test_reset() -> void;
+fn test_checks() -> i64;
+fn test_failures() -> i64;
+fn test_fail(msg: *u8) -> void;
+fn test_ok(msg: *u8) -> void;
+fn assert_true(cond: bool, msg: *u8) -> void;
+fn assert_false(cond: bool, msg: *u8) -> void;
+fn assert_eq_i64(actual: i64, expected: i64, msg: *u8) -> void;
+fn assert_eq_u64(actual: u64, expected: u64, msg: *u8) -> void;
+fn assert_eq_bool(actual: bool, expected: bool, msg: *u8) -> void;
+fn assert_eq_f64(actual: f64, expected: f64, msg: *u8) -> void;
+fn assert_near_f64(actual: f64, expected: f64, eps: f64, msg: *u8) -> void;
+fn assert_eq_cstr(actual: *u8, expected: *u8, msg: *u8) -> void;
+fn assert_nonnull(p: *u8, msg: *u8) -> void;
+fn assert_null(p: *u8, msg: *u8) -> void;
+fn test_summary() -> i64;
+```
+
+Проваленная проверка печатает `expected ...: FAIL: сообщение` и увеличивает
+счётчик ошибок; `test_summary` печатает `checks=N failures=M` и возвращает
+число ошибок. Полезно для тестов будущего self-hosted компилятора.
+
+
+## std/result.dqn
+
+Обобщённые `Option<T>` и `Result<T, E>` без исключений. Внутри хранятся
+`has: bool` и поля значения/ошибки; для нулевой инициализации агрегатов
+используется `calloc`.
+
+```daqn
+class Option<T> {
+    has: bool,
+    value: T,
+    fn some(v: T) -> Option<T>;
+    fn none() -> Option<T>;
+    fn is_some(self) const -> bool;
+    fn is_none(self) const -> bool;
+    fn unwrap_or(self, fallback: T) -> T;
+    fn unwrap_or_else(self, f: fn() -> T) -> T;
+    fn map<U>(self, f: fn(T) -> U) -> Option<U>;
+    fn and_then<U>(self, f: fn(T) -> Option<U>) -> Option<U>;
+}
+fn some<T>(v: T) -> Option<T>;
+fn none<T>() -> Option<T>;
+
+class Result<T, E> {
+    has: bool,
+    value: T,
+    error: E,
+    fn ok(v: T) -> Result<T, E>;
+    fn err(e: E) -> Result<T, E>;
+    fn is_ok(self) const -> bool;
+    fn is_err(self) const -> bool;
+    fn unwrap_or(self, fallback: T) -> T;
+    fn unwrap_or_else(self, f: fn(E) -> T) -> T;
+    fn map<U>(self, f: fn(T) -> U) -> Result<U, E>;
+    fn map_err<F>(self, f: fn(E) -> F) -> Result<T, F>;
+    fn and_then<U>(self, f: fn(T) -> Result<U, E>) -> Result<U, E>;
+}
+fn ok<T, E>(v: T) -> Result<T, E>;
+fn err<T, E>(e: E) -> Result<T, E>;
+```
+
+`unwrap_or_else` в `Result` получает ошибку и возвращает значение типа `T`.
+`and_then` в `Option`/`Result` передаёт значение в функцию, возвращающую
+новый `Option`/`Result`. Для колбэков используются `fn(...)`-указатели или
+незахватывающие лямбды; захватывающие замыкания требуют типа `closure(...)`.
+
+
+## std/path.dqn
+
+Работа с путями (строки-владельцы `String`):
+```daqn
+fn path_join(a: *u8, b: *u8) -> String;
+fn path_dirname(p: *u8) -> String;
+fn path_basename(p: *u8) -> String;
+fn path_extension(p: *u8) -> String;
+fn path_stem(p: *u8) -> String;
+fn path_normalize(p: *u8) -> String;
+fn path_is_absolute(p: *u8) -> bool;
+fn path_exists(p: *u8) -> bool;
+```
+`path_join` при абсолютном `b` возвращает `b`; `extension` не включает точку и
+пуст для скрытых файлов без расширения; `normalize` схлопывает `//`, `.`, `..`
+без выхода за корень; `path_exists` проверяет через `access(F_OK)`.
+
+## std/args.dqn
+
+Разбор аргументов командной строки:
+```daqn
+class Args {
+    fn new(argc: i32, argv: **u8) -> Args;
+    fn count(self) const -> i64;
+    fn get(self, i: i64) const -> *u8;
+    fn has_flag(self, name: *u8) const -> bool;
+    fn value_of(self, name: *u8) const -> *u8;
+    fn positional_count(self) const -> i64;
+    fn positional(self, index: i64) const -> *u8;
+}
+```
+`count`/`get`/`positional` работают с пользовательскими аргументами без
+`argv[0]`. `has_flag`/`value_of` понимают `--name`, `-n`, `--name=value`,
+`--name value`, `-n=value`; разбор останавливается на `--`. Для булевых флагов
+перед позиционным аргументом используйте `--` или `--name=value`, так как
+`Args` не ведёт реестр опций с обязательным значением.
+
