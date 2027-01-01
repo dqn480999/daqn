@@ -43,8 +43,60 @@ void Codegen::pop_reg(const char* reg) {
     depth--;
 }
 
+static uint64_t protect_hash(const std::string& s, uint64_t seed) {
+    uint64_t h = 1469598103934665603ULL ^ seed;
+    for (unsigned char c : s) {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    h ^= h >> 33;
+    h *= 0xff51afd7ed558ccdULL;
+    h ^= h >> 33;
+    return h;
+}
+
+static std::string protect_ident(const std::string& prefix, const std::string& name) {
+    uint64_t h = protect_hash(prefix + ":" + name, 0x9E3779B97F4A7C15ULL);
+    char buf[40];
+    std::snprintf(buf, sizeof(buf), "%s_%016llx", prefix.c_str(), (unsigned long long)h);
+    return std::string(buf);
+}
+
+static uint8_t protect_string_key(const std::string& label, size_t index) {
+    uint64_t h = protect_hash(label, 0x243F6A8885A308D3ULL ^ (uint64_t)index * 0x9E3779B97F4A7C15ULL);
+    uint8_t k = (uint8_t)(h & 0xFF);
+    if (k == 0) k = 0xA5;
+    return k;
+}
+
 std::string Codegen::local_addr(Var* v) {
     return std::to_string(-v->offset) + "(%rbp)";
+}
+
+std::string Codegen::sym_of(Func* f) {
+    if (!f || !protect || f->is_extern) return f ? f->name : "";
+    if (f->name == "main" || f->name == "_start") return f->name;
+    auto it = name_syms.find(f->name);
+    if (it != name_syms.end()) return it->second;
+    std::string sym = protect_ident("_dqn_f", f->name);
+    name_syms[f->name] = sym;
+    return sym;
+}
+
+std::string Codegen::sym_of(Var* v) {
+    if (!v || !protect || v->is_extern) return v ? v->label : "";
+    auto it = name_syms.find(v->label);
+    if (it != name_syms.end()) return it->second;
+    std::string sym = protect_ident("_dqn_v", v->label);
+    name_syms[v->label] = sym;
+    return sym;
+}
+
+std::string Codegen::map_symbol_name(const std::string& raw) {
+    if (!protect) return raw;
+    auto it = name_syms.find(raw);
+    if (it != name_syms.end()) return it->second;
+    return raw;
 }
 
 static std::string array_base_of(Codegen& cg, Var* v) {
@@ -55,7 +107,8 @@ static std::string array_base_of(Codegen& cg, Var* v) {
 }
 
 std::string Codegen::global_addr(Var* v) {
-    return v->label + "(%rip)";
+    if (v->is_extern) return v->label + "(%rip)";
+    return map_symbol_name(v->label) + "(%rip)";
 }
 
 static std::string reg32_name(const std::string& r) {
@@ -864,7 +917,7 @@ void Codegen::gen_call(Expr* e) {
     bool ret_agg = f ? f->ret_agg : (ret_ty && is_aggregate_type(ret_ty));
     bool variadic = f ? f->variadic : false;
     bool is_extern = f ? f->is_extern : false;
-    std::string cname = f ? f->name : "";
+    std::string cname = f ? sym_of(f) : "";
     int target_slot = 0;
     if (e->indirect) {
         target_slot = alloc_temp(8, 8);
@@ -1778,7 +1831,7 @@ void Codegen::gen_expr(Expr* e) {
     }
     if (e->cval.kind == ConstValue::Kind::Ptr) {
         if (e->need_got && !e->cval.sym.empty()) {
-            emit_ins("movq " + e->cval.sym + "@GOTPCREL(%rip), %rax");
+            emit_ins("movq " + map_symbol_name(e->cval.sym) + "@GOTPCREL(%rip), %rax");
             if (e->cval.addend != 0) emit_ins("addq $" + std::to_string(e->cval.addend) + ", %rax");
             return;
         }
@@ -1788,7 +1841,7 @@ void Codegen::gen_expr(Expr* e) {
             else if (a >= INT32_MIN && a <= INT32_MAX) emit_ins("movq $" + std::to_string(a) + ", %rax");
             else emit_ins("movabsq $" + std::to_string(a) + ", %rax");
         } else {
-            emit_ins("leaq " + e->cval.sym + (e->cval.addend != 0 ? (e->cval.addend > 0 ? "+" + std::to_string(e->cval.addend) : std::to_string(e->cval.addend)) : "") + "(%rip), %rax");
+            emit_ins("leaq " + map_symbol_name(e->cval.sym) + (e->cval.addend != 0 ? (e->cval.addend > 0 ? "+" + std::to_string(e->cval.addend) : std::to_string(e->cval.addend)) : "") + "(%rip), %rax");
         }
         return;
     }
@@ -2162,9 +2215,9 @@ bool Codegen::gen_tail_call(Expr* call) {
     if (call->indirect) {
         emit_ins("jmp *%r11");
     } else if (f->is_extern) {
-        emit_ins("jmp " + f->name + (freestanding ? "" : "@PLT"));
+        emit_ins("jmp " + sym_of(f) + (freestanding ? "" : "@PLT"));
     } else {
-        emit_ins("jmp " + f->name);
+        emit_ins("jmp " + sym_of(f));
     }
     return true;
 }
@@ -2592,7 +2645,7 @@ void Codegen::gen_stmt(Stmt* s) {
             }
             if (s->expr && !cur_func->naked && s->expr->kind == ExprKind::Call && !s->expr->is_syscall && !cur_ret_agg && defer_mode == DeferModeNone) {
                 if (gen_tail_call(s->expr)) {
-                    emit_ins("jmp .Ldaqn_ret_" + cur_func->name);
+                    emit_ins("jmp .Ldaqn_ret_" + sym_of(cur_func));
                     return;
                 }
             }
@@ -2626,7 +2679,7 @@ void Codegen::gen_stmt(Stmt* s) {
                     }
                 }
             }
-            emit_ins("jmp .Ldaqn_ret_" + cur_func->name);
+            emit_ins("jmp .Ldaqn_ret_" + sym_of(cur_func));
             return;
         }
     }
@@ -2774,13 +2827,14 @@ void Codegen::gen_func(Func* f) {
         std::string body_text = peephole(out);
         out.clear();
         std::string fn;
+        std::string fsym = sym_of(f);
         if (!f->is_lambda) {
-            fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + f->name + "\n";
-            fn += ".type " + f->name + ", @function\n";
+            fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + fsym + "\n";
+            fn += ".type " + fsym + ", @function\n";
         }
-        fn += f->name + ":\n";
+        fn += fsym + ":\n";
         fn += body_text;
-        fn += ".size " + f->name + ", .-" + f->name + "\n\n";
+        fn += ".size " + fsym + ", .-" + fsym + "\n\n";
         listing += fn;
         x64.assemble(fn);
         cur_func = nullptr;
@@ -3033,9 +3087,30 @@ void Codegen::gen_func(Func* f) {
         for (const auto& kv : array_base_regs) {
             emit_ins("leaq " + local_addr(kv.first) + ", " + kv.second);
         }
+        if (protect) {
+            std::string lskip = new_label("protect");
+            emit_ins("cmpb $0, " + protect_junk_label + "(%rip)");
+            emit_ins("je " + lskip);
+            static const char* jregs[7] = {"%rax", "%rcx", "%rdx", "%r8", "%r9", "%r10", "%r11"};
+            uint64_t h = protect_hash(f->name, 0x13198A2E03707344ULL);
+            int n = 4 + (int)(h % 5);
+            for (int ji = 0; ji < n; ji++) {
+                h = h * 6364136223846793005ULL + 1442695040888963407ULL;
+                int kind = (int)((h >> 8) % 5);
+                const char* rn = jregs[(h >> 16) % 7];
+                int imm = 1 + (int)((h >> 24) % 29);
+                if (kind == 0) emit_ins(std::string("xorq ") + rn + ", " + rn);
+                else if (kind == 1) emit_ins("movq $" + std::to_string(imm) + ", " + rn);
+                else if (kind == 2) emit_ins("addq $" + std::to_string(imm) + ", " + rn);
+                else if (kind == 3) emit_ins("imulq $" + std::to_string(imm) + ", " + rn);
+                else emit_ins("rolq $" + std::to_string(imm) + ", " + rn);
+            }
+            emit(lskip + ":");
+            if (protect_strings && (f->name == "main" || f->name == "_start")) emit_ins("call " + protect_init_label);
+        }
         gen_stmt(f->body);
         if (f->ret->kind == TypeKind::Void) emit_ins("xorl %eax, %eax");
-        emit(".Ldaqn_ret_" + f->name + ":");
+        emit(".Ldaqn_ret_" + sym_of(f) + ":");
         emit_epilogue();
         emit_ins("ret");
         fn_framed = out.find("%rbp") != std::string::npos;
@@ -3062,11 +3137,12 @@ void Codegen::gen_func(Func* f) {
     int64_t frame = align_up(frame_max - saved_bytes, 16);
     if (saved_regs.size() % 2 == 1) frame += 8;
     std::string fn;
+    std::string fsym = sym_of(f);
     if (!f->is_lambda) {
-        fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + f->name + "\n";
-        fn += ".type " + f->name + ", @function\n";
+        fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + fsym + "\n";
+        fn += ".type " + fsym + ", @function\n";
     }
-    fn += f->name + ":\n";
+    fn += fsym + ":\n";
     if (fn_framed) {
         fn += "\tpushq %rbp\n";
         fn += "\tmovq %rsp, %rbp\n";
@@ -3077,7 +3153,7 @@ void Codegen::gen_func(Func* f) {
         if (saved_regs.size() % 2 == 0) fn += "\tpushq %rax\n";
     }
     fn += body;
-    fn += ".size " + f->name + ", .-" + f->name + "\n\n";
+    fn += ".size " + fsym + ", .-" + fsym + "\n\n";
     listing += fn;
     x64.assemble(fn);
     cur_func = nullptr;
@@ -3130,7 +3206,7 @@ void Codegen::emit_data_value(Type* t, Expr* e) {
     ConstValue cv = e->cval;
     int64_t size = type_size(t);
     if (cv.kind == ConstValue::Kind::Ptr && (t->kind == TypeKind::Ptr || t->kind == TypeKind::Func)) {
-        x64.quad_ref(cv.sym, cv.addend);
+        x64.quad_ref(map_symbol_name(cv.sym), cv.addend);
         return;
     }
     uint64_t v = cv.val;
@@ -3169,26 +3245,28 @@ void Codegen::emit_global_var(Var* v) {
     if (v->mutable_ && is_zero_value(v->init)) {
         x64.select(X64::SEC_BSS);
         x64.align_to(al);
-        x64.define_label(v->label);
-        x64.mark_hidden(v->label);
+        x64.define_label(sym_of(v));
+        x64.mark_hidden(sym_of(v));
         x64.reserve_nobits((uint64_t)type_size(v->ty));
         return;
     }
     x64.select(v->mutable_ ? X64::SEC_DATA : X64::SEC_DATA_RELRO);
     x64.align_to(al);
-    x64.define_label(v->label);
-    x64.mark_hidden(v->label);
+    x64.define_label(sym_of(v));
+    x64.mark_hidden(sym_of(v));
     emit_data_value(v->ty, v->init);
 }
 
 void Codegen::emit_global_data() {
-    x64.select(X64::SEC_RODATA);
-    for (auto& sp : prog.string_list) {
+    x64.select(protect_strings ? X64::SEC_DATA : X64::SEC_RODATA);
+    for (size_t si = 0; si < prog.string_list.size(); si++) {
+        auto& sp = prog.string_list[si];
         x64.define_label(sp.first);
         const std::string& s = sp.second;
+        uint8_t key = protect_strings ? protect_string_key(sp.first, si) : 0;
         for (size_t i = 0; i <= s.size(); i++) {
             unsigned char c = i < s.size() ? (unsigned char)s[i] : 0;
-            x64.emit8(c);
+            x64.emit8((uint8_t)(c ^ key));
         }
     }
     for (Var* v : prog.globals) {
@@ -3199,11 +3277,76 @@ void Codegen::emit_global_data() {
     }
 }
 
+void Codegen::emit_protect_decoder() {
+    x64.select(X64::SEC_DATA);
+    x64.align_to(4);
+    x64.define_label(protect_flag_label);
+    x64.emit32(0);
+    x64.define_label(protect_junk_label);
+    x64.emit8(1);
+    x64.select(X64::SEC_TEXT);
+    std::string ldecode = ".Ldaqn_pdecode";
+    std::string lwait = ".Ldaqn_pwait";
+    std::string ldone = ".Ldaqn_pdone";
+    std::string a;
+    a += protect_init_label + ":\n";
+    a += "\tcmpl $2, " + protect_flag_label + "(%rip)\n";
+    a += "\tje " + ldone + "\n";
+    a += "\txorl %eax, %eax\n";
+    a += "\tmovl $1, %ecx\n";
+    a += "\tlock cmpxchgl %ecx, " + protect_flag_label + "(%rip)\n";
+    a += "\tje " + ldecode + "\n";
+    a += "\tcmpl $1, %eax\n";
+    a += "\tje " + lwait + "\n";
+    a += ldone + ":\n";
+    a += "\tret\n";
+    a += lwait + ":\n";
+    a += "\tmovl " + protect_flag_label + "(%rip), %eax\n";
+    a += "\tcmpl $1, %eax\n";
+    a += "\tje " + lwait + "\n";
+    a += "\tret\n";
+    a += ldecode + ":\n";
+    for (size_t si = 0; si < prog.string_list.size(); si++) {
+        auto& sp = prog.string_list[si];
+        uint64_t len = (uint64_t)sp.second.size() + 1;
+        uint8_t key = protect_string_key(sp.first, si);
+        std::string loop = ".Ldaqn_pd_" + std::to_string(si);
+        a += "\tleaq " + sp.first + "(%rip), %rax\n";
+        a += "\tmovq $" + std::to_string(len) + ", %rcx\n";
+        a += "\tmovb $" + std::to_string((int)key) + ", %dl\n";
+        a += loop + ":\n";
+        a += "\txorb %dl, (%rax)\n";
+        a += "\tincq %rax\n";
+        a += "\tdecq %rcx\n";
+        a += "\tjnz " + loop + "\n";
+    }
+    a += "\tmovl $2, " + protect_flag_label + "(%rip)\n";
+    a += "\tret\n";
+    x64.assemble(a);
+}
+
 std::string Codegen::run() {
+    if (protect) {
+        protect_init_label = protect_ident("_dqn_d", "init");
+        protect_flag_label = protect_ident("_dqn_d", "flag");
+        protect_junk_label = protect_ident("_dqn_d", "junk");
+        protect_strings = !prog.string_list.empty();
+        for (auto& up : prog.funcs) {
+            Func* f = up.get();
+            if (f->is_extern) continue;
+            if (f->name == "main" || f->name == "_start") continue;
+            if (!name_syms.count(f->name)) name_syms[f->name] = protect_ident("_dqn_f", f->name);
+        }
+        for (Var* v : prog.globals) {
+            if (v->is_extern) continue;
+            if (!name_syms.count(v->label)) name_syms[v->label] = protect_ident("_dqn_v", v->label);
+        }
+    }
     for (auto& f : prog.funcs) {
         if (f->is_defined) gen_func(f.get());
     }
     emit_global_data();
+    if (protect) emit_protect_decoder();
     bool has_user_start = false;
     for (auto& f : prog.funcs) {
         if (f->is_defined && f->name == "_start") has_user_start = true;

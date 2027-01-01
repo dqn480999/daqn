@@ -841,10 +841,14 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             put_modrm_mem(x, 0, dst);
             if (src.symbolic) {
                 if (sz == 8) fail(SourceLoc{}, "x64: symbolic immediate requires movw, movl or movq");
+                if (dst.rip) x.adjust_last_rip(sz == 16 ? 2 : (sz == 64 ? 8 : 4));
                 x.abs_ref(sz == 16 ? 2 : (sz == 64 ? 8 : 4), src.sym, src.sym_addend);
-            } else if (sz == 8) x.emit8((uint8_t)src.imm);
-            else if (sz == 16) x.emit16((uint16_t)src.imm);
-            else x.emit32((uint32_t)(int32_t)src.imm);
+            } else {
+                if (dst.rip) x.adjust_last_rip(sz == 8 ? 1 : (sz == 16 ? 2 : 4));
+                if (sz == 8) x.emit8((uint8_t)src.imm);
+                else if (sz == 16) x.emit16((uint16_t)src.imm);
+                else x.emit32((uint32_t)(int32_t)src.imm);
+            }
             return;
         }
         fail(SourceLoc{}, "x64: unsupported mov form '" + mn + "'");
@@ -888,23 +892,28 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             if (sz == 8) {
                 x.emit8(0x80);
                 put_modrm(x, ext, dst);
+                if (dst.kind == Op::MEM && dst.rip) x.adjust_last_rip(1);
                 x.emit8((uint8_t)src.imm);
             } else if (src.imm >= -128 && src.imm <= 127) {
                 x.emit8(0x83);
                 put_modrm(x, ext, dst);
+                if (dst.kind == Op::MEM && dst.rip) x.adjust_last_rip(1);
                 x.emit8((uint8_t)(int8_t)src.imm);
             } else {
                 x.emit8(0x81);
                 put_modrm(x, ext, dst);
+                if (dst.kind == Op::MEM && dst.rip) x.adjust_last_rip(sz == 16 ? 2 : 4);
                 if (sz == 16) x.emit16((uint16_t)src.imm);
                 else x.emit32((uint32_t)(int32_t)src.imm);
             }
             return;
         }
+        int rm_reg_op = RM_REG[ext] - (sz == 8 ? 1 : 0);
+        int reg_rm_op = REG_RM[ext] - (sz == 8 ? 1 : 0);
         if (dst.kind == Op::REG && src.kind == Op::MEM) {
             if (p66) x.emit8(0x66);
             put_rex(x, w, dst.reg, src.base, src.index, false);
-            x.emit8((uint8_t)REG_RM[ext]);
+            x.emit8((uint8_t)reg_rm_op);
             put_modrm_mem(x, dst.reg, src);
             return;
         }
@@ -912,7 +921,7 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             bool force = byte_force(src, dst.reg, sz == 8);
             if (p66) x.emit8(0x66);
             put_rex(x, w, src.reg, dst.reg, -1, force);
-            x.emit8((uint8_t)RM_REG[ext]);
+            x.emit8((uint8_t)rm_reg_op);
             put_modrm_reg(x, src.reg, dst.reg);
             return;
         }
@@ -920,7 +929,7 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             bool force = byte_force(dst, src.reg, sz == 8);
             if (p66) x.emit8(0x66);
             put_rex(x, w, src.reg, dst.base, dst.index, force);
-            x.emit8((uint8_t)RM_REG[ext]);
+            x.emit8((uint8_t)rm_reg_op);
             put_modrm_mem(x, src.reg, dst);
             return;
         }
@@ -1039,6 +1048,16 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
     if (mn == "sysenter") {
         x.emit8(0x0F);
         x.emit8(0x34);
+        return;
+    }
+    if (mn == "cmpxchgq" || mn == "cmpxchgl") {
+        const Op& src = op(0);
+        const Op& dst = op(1);
+        bool w2 = mn == "cmpxchgq";
+        put_rex(x, w2, src.reg, rm_code(dst), rm_index(dst), false);
+        x.emit8(0x0F);
+        x.emit8(0xB1);
+        put_modrm(x, src.reg, dst);
         return;
     }
     if (mn == "xchgq" || mn == "xaddq" || mn == "cmpxchgq") {
@@ -1186,6 +1205,13 @@ void X64::add_fixup(int kind, const std::string& sym, int64_t addend) {
     f.addend = addend;
     fixups.push_back(f);
     emit32(0);
+}
+
+void X64::adjust_last_rip(int extra) {
+    if (fixups.empty()) return;
+    ObjFixup& f = fixups.back();
+    if (f.section != cur) return;
+    if (f.kind == 1 || f.kind == 3) f.addend -= extra;
 }
 
 void X64::quad_ref(const std::string& sym, int64_t addend) {

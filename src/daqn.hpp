@@ -618,6 +618,7 @@ public:
     void parse_instruction(const std::string& line);
     void assemble(const std::string& text);
     void add_fixup(int kind, const std::string& sym, int64_t addend);
+    void adjust_last_rip(int extra);
     void quad_ref(const std::string& sym, int64_t addend);
     void abs_ref(int bytes, const std::string& sym, int64_t addend);
     void mark_hidden(const std::string& name);
@@ -644,6 +645,12 @@ struct Codegen {
     int scratch_index = 0;
     int cs_temp_depth = 0;
     bool cur_leaf = false;
+    bool protect = false;
+    bool protect_strings = false;
+    std::unordered_map<std::string, std::string> name_syms;
+    std::string protect_init_label;
+    std::string protect_flag_label;
+    std::string protect_junk_label;
     std::vector<std::pair<Var*, std::string>> array_base_regs;
     int64_t cur_sret_offset = 0;
     bool cur_ret_agg = false;
@@ -653,7 +660,7 @@ struct Codegen {
     std::vector<size_t> loop_defer_depth;
     bool cur_can_tco = true;
 
-    explicit Codegen(Program& prog, bool freestanding, uint64_t base = 0x400000, bool flat_bin = false, bool multiboot1 = false) : prog(prog), freestanding(freestanding), flat_bin(flat_bin), multiboot1(multiboot1), image_base(base) {}
+    explicit Codegen(Program& prog, bool freestanding, uint64_t base = 0x400000, bool flat_bin = false, bool multiboot1 = false, bool protect = false) : prog(prog), freestanding(freestanding), flat_bin(flat_bin), multiboot1(multiboot1), image_base(base), protect(protect) {}
     std::string run();
     void gen_program();
     void gen_func(Func* f);
@@ -690,6 +697,10 @@ struct Codegen {
     void store_to_rcx(Type* t);
     std::string local_addr(Var* v);
     std::string global_addr(Var* v);
+    std::string sym_of(Func* f);
+    std::string sym_of(Var* v);
+    std::string map_symbol_name(const std::string& raw);
+    void emit_protect_decoder();
     std::string simple_operand(Expr* e, bool* is_imm = nullptr);
     bool is_simple(Expr* e);
     void emit_op_rax_operand(BinOp op, const std::string& operand, bool is_imm, Type* t);

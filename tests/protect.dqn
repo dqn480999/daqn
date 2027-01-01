@@ -1,0 +1,18 @@
+import "std/io.dqn";
+
+let g_secret: *u8 = "GLOBAL_SECRET_STRING_5521";
+
+noinline fn hidden_mul(a: i64, b: i64) -> i64 {
+    return a * b + 7;
+}
+
+fn hidden_text() -> *u8 {
+    return "INTERNAL_SECRET_MARKER_9371";
+}
+
+fn main() -> i32 {
+    println_i64(hidden_mul(6, 7));
+    println(hidden_text());
+    println(g_secret);
+    return 0;
+}

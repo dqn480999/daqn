@@ -6,7 +6,7 @@
 #include <climits>
 #include <sys/stat.h>
 
-static const char* DAQN_VERSION = "0.31.0";
+static const char* DAQN_VERSION = "0.32.0";
 
 static std::string dir_of(const std::string& path) {
     size_t slash = path.find_last_of('/');
@@ -52,7 +52,7 @@ static std::string temp_base() {
     return base;
 }
 
-static std::string compile_to_object(const std::vector<std::string>& paths, bool freestanding, uint64_t base, bool no_inline, std::string* listing = nullptr, bool flat_bin = false, bool multiboot1 = false) {
+static std::string compile_to_object(const std::vector<std::string>& paths, bool freestanding, uint64_t base, bool no_inline, std::string* listing = nullptr, bool flat_bin = false, bool multiboot1 = false, bool protect = false) {
     Program prog;
     Parser parser(prog);
     SourceLoc root{-1, 1, 1};
@@ -60,7 +60,7 @@ static std::string compile_to_object(const std::vector<std::string>& paths, bool
     Sema sema(parser.prog);
     sema.enable_inline = !no_inline;
     sema.run();
-    Codegen cg(parser.prog, freestanding, base, flat_bin, multiboot1);
+    Codegen cg(parser.prog, freestanding, base, flat_bin, multiboot1, protect);
     std::string obj = cg.run();
     if (listing) *listing = cg.listing;
     return obj;
@@ -103,7 +103,8 @@ static void print_usage(FILE* f) {
         "  daqn run   <file.dqn> [--freestanding [--base <addr>]] [-I <dir>] [-O0] [-- <program args>]\n"
         "  options: extra .dqn arguments are compiled together as one unit; -O0 / --no-inline\n"
         "           disables function inlining; -c / --emit-obj keeps the ELF object;\n"
-        "           --format bin writes a flat binary image (requires --freestanding)\n"
+        "           --format bin writes a flat binary image (requires --freestanding);\n"
+        "           --protect obfuscates symbols, encrypts strings and adds code noise\n"
         "  daqn version\n"
         "  daqn help\n",
         DAQN_VERSION);
@@ -131,6 +132,7 @@ int main(int argc, char** argv) {
     bool freestanding = false;
     bool flat_bin = false;
     bool multiboot1 = false;
+    bool protect = false;
     bool keep_obj = false;
     bool no_inline = false;
     uint64_t base = 0x400000;
@@ -163,6 +165,8 @@ int main(int argc, char** argv) {
             }
         } else if (a == "--multiboot1") {
             multiboot1 = true;
+        } else if (a == "--protect") {
+            protect = true;
         } else if (a == "--emit-obj") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "daqn: --emit-obj requires a file argument\n");
@@ -239,7 +243,7 @@ int main(int argc, char** argv) {
         std::vector<std::string> sources;
         sources.push_back(input);
         for (const auto& es : extra_sources) sources.push_back(es);
-        std::string obj_bytes = compile_to_object(sources, standalone, base, no_inline, cmd == "listing" ? &listing : nullptr, flat_bin, multiboot1);
+        std::string obj_bytes = compile_to_object(sources, standalone, base, no_inline, cmd == "listing" ? &listing : nullptr, flat_bin, multiboot1, protect);
         if (cmd == "check") {
             return 0;
         }
@@ -284,6 +288,7 @@ int main(int argc, char** argv) {
             std::string obj_tmp = temp_base() + ".o";
             write_file_or_fail(obj_tmp, obj_bytes);
             std::vector<std::string> link_cmd = {"cc", "-o", output, obj_tmp};
+            if (protect) link_cmd.push_back("-s");
             for (const auto& li : link_inputs) link_cmd.push_back(li);
             link_cmd.push_back("-lm");
             bool ok = run_command(link_cmd);

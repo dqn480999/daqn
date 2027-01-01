@@ -137,6 +137,19 @@ else
     ok "multi_gen"
 fi
 
+"$DAQN" build "$ROOT/tests/protect.dqn" --protect -o "$TMP/protect" > /dev/null 2> "$TMP/protect.err"
+if [ $? -ne 0 ]; then
+    bad "protect" "protected build failed: $(head -1 "$TMP/protect.err")"
+elif ! "$TMP/protect" | diff -q - "$ROOT/tests/protect.out" > /dev/null; then
+    bad "protect" "protected program produced wrong output"
+elif grep -aq "INTERNAL_SECRET_MARKER_9371" "$TMP/protect" || grep -aq "GLOBAL_SECRET_STRING_5521" "$TMP/protect"; then
+    bad "protect" "plaintext string literals found in protected binary"
+elif grep -aq "hidden_mul\|hidden_text" "$TMP/protect"; then
+    bad "protect" "function names found in protected binary"
+else
+    ok "protect"
+fi
+
 "$DAQN" obj "$ROOT/tests/pos/hello.dqn" -o "$TMP/hello.o" 2> "$TMP/obj.err"
 if [ $? -ne 0 ]; then
     bad "obj/hello" "daqn obj failed"
