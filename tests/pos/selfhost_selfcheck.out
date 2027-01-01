@@ -18,11 +18,11 @@ parse: ok
 decls: 63
 sema: ok funcs=269 types=297 structs=36
 == selfhost/sema.dqn
-size: 312376 bytes
-tokens: 72418
+size: 318352 bytes
+tokens: 73888
 parse: ok
-decls: 235
-sema: ok funcs=607 types=624 structs=70
+decls: 243
+sema: ok funcs=615 types=630 structs=70
 == selfhost/x64.dqn
 size: 137576 bytes
 tokens: 32185
@@ -40,11 +40,11 @@ size: 20536 bytes
 tokens: 5196
 parse: ok
 decls: 37
-sema: ok funcs=708 types=705 structs=78
+sema: ok funcs=716 types=711 structs=78
 == selfhost/codegen.dqn
-size: 157343 bytes
-tokens: 32273
+size: 160449 bytes
+tokens: 32980
 parse: ok
-decls: 114
-sema: ok funcs=908 types=870 structs=97
+decls: 116
+sema: ok funcs=918 types=877 structs=97
 selfhost selfcheck: 8/8 files passed

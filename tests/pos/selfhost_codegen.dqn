@@ -230,6 +230,57 @@ fn parse_ints_file(path: *u8, a: *i64, b: *i64) -> void {
     s.free();
 }
 
+fn check_selfhost_obj(name: *u8, need_main: bool) -> void {
+    let mut rel: String = String.new();
+    rel.push_str("selfhost/");
+    rel.push_str(name);
+    rel.push_str(".dqn");
+    let mut path: String = String.new();
+    if !find_path(rel.cstr(), &path) {
+        print("missing selfhost source ");
+        println(name);
+        check(name, false);
+        return;
+    }
+    let mut dr: DriverResult = compile_file(path.cstr());
+    if !dr.ok {
+        print("selfhost driver failed for ");
+        println(name);
+        driver_print_diagnostics(dr);
+        check(name, false);
+        return;
+    }
+    let mut cg: CodegenResult = codegen(dr.prog, &dr.sema);
+    if !cg.ok {
+        print("selfhost codegen failed for ");
+        print(name);
+        print(": ");
+        println(cg.message.cstr());
+        check(name, false);
+        return;
+    }
+    let ob: []u8 = cg.object_slice();
+    let h: u64 = hash_bytes(ob);
+    print(name);
+    print(" size=");
+    print_i64(cg.object_len());
+    print(" hash=");
+    println_u64(h);
+    let s_text: i64 = find_section(ob, ".text");
+    let s_sym: i64 = find_section(ob, ".symtab");
+    let s_str: i64 = find_section(ob, ".strtab");
+    let mut sym_ok: bool = true;
+    if need_main {
+        sym_ok = sym_entry_off(ob, s_sym, s_str, "main") > 0;
+    }
+    check("selfhost ELF/symbols", cg.object_len() > 64 && s_text > 0 && s_sym > 0 && s_str > 0 && sym_ok && h != 0);
+    let mut opath: String = String.new();
+    opath.push_str("/tmp/daqn_shcg_");
+    opath.push_str(name);
+    opath.push_str(".o");
+    check("selfhost save object", cg.save_object(opath.cstr()));
+}
+
 fn check_real_program(name: *u8, rel: *u8, out_rel: *u8, want_rc: i64) -> void {
     let mut prog_path: String = String.new();
     if !find_path(rel, &prog_path) {
@@ -432,6 +483,18 @@ fn main() -> i32 {
     print("linked e2e exit code: ");
     println_i64(rc);
     check("e2e link and run returns 42", rc == 42);
+
+    println("== selfhost objects ==");
+    check_selfhost_obj("lexer", false);
+    check_selfhost_obj("ast", false);
+    check_selfhost_obj("parser", false);
+    check_selfhost_obj("elf", false);
+    check_selfhost_obj("x64", false);
+    check_selfhost_obj("sema", false);
+    check_selfhost_obj("codegen", false);
+    check_selfhost_obj("driver", false);
+    check_selfhost_obj("driver_cli", false);
+    check_selfhost_obj("selfhost_main", true);
 
     println("== feature compile checks ==");
     check_compile("recursion and loops",

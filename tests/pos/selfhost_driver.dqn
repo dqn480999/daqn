@@ -192,5 +192,21 @@ fn main() -> i32 {
     write_text(badparse_import_main, "import \"daqn_driver_fixture_badparse_lib.dqn\";\n");
     let imp_parse: DriverResult = compile_file(badparse_import_main);
     print_result("import_parse_error", imp_parse);
+    let lam: DriverResult = compile_file("tests/pos/lambdas.dqn");
+    print_result("lambdas_file", lam);
+    let mix: DriverResult = compile_file("tests/pos/mixed_features.dqn");
+    print_result("mixed_features_file", mix);
+    let upath: *u8 = "/tmp/daqn_driver_fixture_upcast.dqn";
+    write_text(upath,
+        "interface I1 { fn a(self) const -> i64; }\n"
+        "interface I2 : I1 { fn b(self) const -> i64; }\n"
+        "class C : I2 { x: i64, fn a(self) const -> i64 { return self.x; } fn b(self) const -> i64 { return self.x + 1; } }\n"
+        "fn take(i: I1) -> i64 { return i.a(); }\n"
+        "fn main() -> i32 { let c: C = C { x: 5 }; let x: I2 = &c; let y: I1 = x; let z: I1 = x as I1; return (take(y) + take(z)) as i32; }\n");
+    let upr: DriverResult = compile_file(upath);
+    print_result("interface_upcast", upr);
+    if upr.ok {
+        list_types(upr.sema.ctx, "I1 I2 C");
+    }
     return 0;
 }

@@ -181,6 +181,7 @@ class FuncInfo {
     expr_syms: HashMap,
     expr_flags: HashMap,
     expr_offsets: HashMap,
+    expr_consts: HashMap,
     call_infos: HashMap,
     lit_infos: HashMap,
     stmt_syms: HashMap,
@@ -955,6 +956,7 @@ fn sem_new_func_info(ctx: *SemaCtx, f: *Func, name: String, sym_id: i64) -> *Fun
         expr_syms: HashMap.new(),
         expr_flags: HashMap.new(),
         expr_offsets: HashMap.new(),
+        expr_consts: HashMap.new(),
         call_infos: HashMap.new(),
         lit_infos: HashMap.new(),
         stmt_syms: HashMap.new(),
@@ -1027,6 +1029,20 @@ fn fi_get_expr_offset(fi: *FuncInfo, e: *Expr) -> i64 {
         return 0;
     }
     return map_get(&fi.expr_offsets, expr_addr(e), 0);
+}
+
+fn fi_set_expr_const(fi: *FuncInfo, e: *Expr, value: i64) -> void {
+    if fi == null || e == null {
+        return;
+    }
+    fi.expr_consts.put(expr_addr(e), value);
+}
+
+fn fi_get_expr_const(fi: *FuncInfo, e: *Expr, fallback: i64) -> i64 {
+    if fi == null || e == null {
+        return fallback;
+    }
+    return map_get(&fi.expr_consts, expr_addr(e), fallback);
 }
 
 fn fi_set_call_info(fi: *FuncInfo, e: *Expr, ci_id: i64) -> void {
@@ -1168,6 +1184,9 @@ fn eval_const_expr(ctx: *SemaCtx, fi: *FuncInfo, e: *Expr) -> ConstVal {
         return cv_ptr(-1);
     }
     if e.kind == ExprKind.StrLit {
+        return cv_ptr(-2);
+    }
+    if e.kind == ExprKind.Lambda {
         return cv_ptr(-2);
     }
     if e.kind == ExprKind.Ident {
@@ -3861,6 +3880,9 @@ fn is_const_expr(ctx: *SemaCtx, e: *Expr) -> bool {
     if e.kind == ExprKind.Sizeof || e.kind == ExprKind.OffsetOf {
         return true;
     }
+    if e.kind == ExprKind.Lambda {
+        return true;
+    }
     if e.kind == ExprKind.Ident {
         if e.name.eq_cstr("super") {
             return false;
@@ -4189,6 +4211,105 @@ fn class_implements_type(ctx: *SemaCtx, cls_t: *Type, iface_t: *Type) -> bool {
     return false;
 }
 
+fn interface_derives_from_depth(ctx: *SemaCtx, src: *Type, target: *Type, depth: i64) -> bool {
+    if src == null || target == null || depth > 64 {
+        return false;
+    }
+    if src.id == target.id {
+        return true;
+    }
+    if src.kind != SemTypeKind.Interface || target.kind != SemTypeKind.Interface {
+        return false;
+    }
+    let si: *StructInfo = struct_info_by_type(ctx, src);
+    if si == null {
+        return false;
+    }
+    let mut bases: Vector<*Type> = si.interface_bases;
+    let mut i: i64 = 0;
+    while i < bases.size() {
+        let b: *Type = bases.get(i);
+        if b != null {
+            if b.id == target.id {
+                return true;
+            }
+            if interface_derives_from_depth(ctx, b, target, depth + 1) {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn interface_derives_from(ctx: *SemaCtx, src: *Type, target: *Type) -> bool {
+    return interface_derives_from_depth(ctx, src, target, 0);
+}
+
+fn copy_expr_shallow(dst: *Expr, src: *Expr) -> void {
+    if dst == null || src == null {
+        return;
+    }
+    dst.kind = src.kind;
+    dst.line = src.line;
+    dst.col = src.col;
+    dst.uval = src.uval;
+    dst.fval = src.fval;
+    dst.bval = src.bval;
+    dst.sval = src.sval;
+    dst.name = src.name;
+    dst.uop = src.uop;
+    dst.bop = src.bop;
+    dst.aop = src.aop;
+    dst.lhs = src.lhs;
+    dst.rhs = src.rhs;
+    dst.rhs2 = src.rhs2;
+    dst.args = src.args;
+    dst.type_args = src.type_args;
+    dst.field_names = src.field_names;
+    dst.arg_names = src.arg_names;
+    dst.type_node = src.type_node;
+    dst.repeat = src.repeat;
+    dst.repeat_count = src.repeat_count;
+    dst.func = src.func;
+}
+
+fn fi_migrate_expr_annotations(ctx: *SemaCtx, fi: *FuncInfo, dst: *Expr, src: *Expr) -> void {
+    if fi == null || dst == null || src == null {
+        return;
+    }
+    let sa: i64 = expr_addr(src);
+    let da: i64 = expr_addr(dst);
+    let t: *Type = fi_expr_type(ctx, fi, src);
+    if t != null {
+        fi.expr_types.put(da, t.id);
+    }
+    let sid: i64 = map_get(&fi.expr_syms, sa, -2);
+    if sid != -2 {
+        fi.expr_syms.put(da, sid);
+    }
+    let fl: i64 = map_get(&fi.expr_flags, sa, -1);
+    if fl >= 0 {
+        fi.expr_flags.put(da, fl);
+    }
+    let off: i64 = map_get(&fi.expr_offsets, sa, -1);
+    if off >= 0 {
+        fi.expr_offsets.put(da, off);
+    }
+    let cid: i64 = map_get(&fi.call_infos, sa, -1);
+    if cid >= 0 {
+        fi.call_infos.put(da, cid);
+    }
+    let lid: i64 = map_get(&fi.lit_infos, sa, -1);
+    if lid >= 0 {
+        fi.lit_infos.put(da, lid);
+    }
+    let cv: i64 = map_get(&fi.expr_consts, sa, -1);
+    if cv != -1 {
+        fi.expr_consts.put(da, cv);
+    }
+}
+
 fn func_to_closure_compatible(src: *Type, target: *Type) -> bool {
     if src == null || target == null {
         return false;
@@ -4227,6 +4348,21 @@ fn finalize_expr(ctx: *SemaCtx, fi: *FuncInfo, e: *Expr, expected: *Type, ctxmsg
     if expected != null && expected.kind == SemTypeKind.Interface {
         if type_same(raw, expected) {
             return raw;
+        }
+        if raw.kind == SemTypeKind.Interface {
+            if interface_derives_from(ctx, raw, expected) {
+                fi_set_expr_type(fi, e, expected);
+                return expected;
+            }
+            let mut sbi: StrBuf = StrBuf.new();
+            sbi.append("interface '");
+            sbi.append(raw.name.cstr());
+            sbi.append("' does not inherit interface '");
+            sbi.append(expected.name.cstr());
+            sbi.append("'");
+            sem_add_error(ctx, String.from_cstr(sbi.cstr()), e.line, e.col);
+            fi_set_expr_type(fi, e, ctx.t_error);
+            return ctx.t_error;
         }
         if raw.kind == SemTypeKind.Null {
             fi_set_expr_type(fi, e, expected);
@@ -4608,7 +4744,10 @@ fn check_sizeof(ctx: *SemaCtx, fi: *FuncInfo, e: *Expr) -> *Type {
         return ctx.t_error;
     }
     let sz: i64 = type_size(ctx, t);
-    e.uval = sz as u64;
+    fi_set_expr_const(fi, e, sz);
+    if ctx.subst_types.size() == 0 && (fi == null || fi.subst_types.size() == 0) {
+        e.uval = sz as u64;
+    }
     fi_set_expr_type(fi, e, ctx.t_u64);
     fi_add_flags(fi, e, 64);
     return ctx.t_u64;
@@ -4651,7 +4790,10 @@ fn check_offsetof(ctx: *SemaCtx, fi: *FuncInfo, e: *Expr) -> *Type {
         fi_set_expr_type(fi, e, ctx.t_error);
         return ctx.t_error;
     }
-    e.uval = off as u64;
+    fi_set_expr_const(fi, e, off);
+    if ctx.subst_types.size() == 0 && (fi == null || fi.subst_types.size() == 0) {
+        e.uval = off as u64;
+    }
     fi_set_expr_type(fi, e, ctx.t_u64);
     fi_add_flags(fi, e, 64);
     return ctx.t_u64;
@@ -5505,6 +5647,38 @@ fn check_cast(ctx: *SemaCtx, fi: *FuncInfo, e: *Expr) -> *Type {
     }
     if target.kind == SemTypeKind.Interface {
         let src: *Type = check_raw(ctx, fi, e.lhs);
+        if src.kind == SemTypeKind.Error {
+            fi_set_expr_type(fi, e, ctx.t_error);
+            return ctx.t_error;
+        }
+        if src.kind == SemTypeKind.Interface {
+            if type_same(src, target) {
+                fi_set_expr_type(fi, e, target);
+                return target;
+            }
+            if interface_derives_from(ctx, src, target) {
+                let orig_lhs: *Expr = e.lhs;
+                let dline: i64 = e.line;
+                let dcol: i64 = e.col;
+                copy_expr_shallow(e, orig_lhs);
+                fi_migrate_expr_annotations(ctx, fi, e, orig_lhs);
+                e.line = dline;
+                e.col = dcol;
+                let old_fl: i64 = map_get(&fi.expr_flags, expr_addr(e), 0);
+                fi.expr_flags.put(expr_addr(e), old_fl & (~7));
+                fi_set_expr_type(fi, e, target);
+                return target;
+            }
+            let mut sbi2: StrBuf = StrBuf.new();
+            sbi2.append("interface '");
+            sbi2.append(src.name.cstr());
+            sbi2.append("' does not inherit interface '");
+            sbi2.append(target.name.cstr());
+            sbi2.append("'");
+            sem_add_error(ctx, String.from_cstr(sbi2.cstr()), e.line, e.col);
+            fi_set_expr_type(fi, e, ctx.t_error);
+            return ctx.t_error;
+        }
         if src.kind == SemTypeKind.Null {
             fi_set_expr_type(fi, e, target);
             fi_set_expr_type(fi, e.lhs, target);
@@ -8673,4 +8847,20 @@ fn sema_class_implements(ctx: *SemaCtx, cls_t: *Type, iface_t: *Type) -> bool {
 
 fn sema_type_derives(ctx: *SemaCtx, derived_t: *Type, base_t: *Type) -> bool {
     return struct_derives_from(ctx, derived_t, base_t);
+}
+
+
+fn sema_const_value_of_expr(ctx: *SemaCtx, fi: *FuncInfo, e: *Expr) -> i64 {
+    if fi == null || e == null {
+        return 0;
+    }
+    let mut fb: i64 = 0;
+    if e.kind == ExprKind.Sizeof || e.kind == ExprKind.OffsetOf {
+        fb = e.uval as i64;
+    }
+    return fi_get_expr_const(fi, e, fb);
+}
+
+fn sema_const_u64_of_expr(ctx: *SemaCtx, fi: *FuncInfo, e: *Expr) -> u64 {
+    return sema_const_value_of_expr(ctx, fi, e) as u64;
 }

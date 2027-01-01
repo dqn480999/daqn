@@ -51,6 +51,15 @@ local plain : fn(i64)->i64 lambda=fn(i64)->i64 captures=0
 local v : i64 call->i64 args=1 callee=16 funcinfo=4
 == statics
 OK
+== lambda_constants
+OK
+== interface_upcast
+OK
+== err_interface_upcast
+FAIL 3:32 interface 'B' does not inherit interface 'A'
+errors=2
+  3:32 interface 'B' does not inherit interface 'A'
+  3:48 interface 'B' does not inherit interface 'A'
 == err_duplicates
 FAIL 2:1 duplicate type 'A'
 errors=3
@@ -133,3 +142,8 @@ errors=5
 FAIL 1:109 cannot return a closure from a function
 errors=1
   1:109 cannot return a closure from a function
+== generic_const_annotations
+same_node=true
+sizeof=8 1
+offsetof=8 1
+uval=0 0

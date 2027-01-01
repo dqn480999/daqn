@@ -1303,7 +1303,7 @@ err_top_level
 ERR 2:1 expected top-level declaration
 PARSE_OK ast items=70
 PARSE_OK parser items=69
-PARSE_OK sema items=244
+PARSE_OK sema items=252
 PROGRAM
   ITEM kind=Func line=1 col=1
     FUNC name=tiny extern=false naked=false noinline=false variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=1 col=4

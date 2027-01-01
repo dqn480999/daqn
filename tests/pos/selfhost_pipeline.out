@@ -48,9 +48,9 @@ PASS tests/pos/closure_capture.dqn driver ok
 PASS tests/pos/closure_capture.dqn codegen ok bytes=9840
 PASS tests/pos/closure_capture.dqn elf ok
 PASS tests/pos/lambdas.dqn read ok
-FAIL tests/pos/lambdas.dqn driver tests/pos/lambdas.dqn:21:5: error: global initializer must be a compile-time constant
-  tests/pos/lambdas.dqn tests/pos/lambdas.dqn:21:5: error: global initializer must be a compile-time constant
-  tests/pos/lambdas.dqn tests/pos/lambdas.dqn:22:5: error: global initializer must be a compile-time constant
+PASS tests/pos/lambdas.dqn driver ok
+PASS tests/pos/lambdas.dqn codegen ok bytes=15160
+PASS tests/pos/lambdas.dqn elf ok
 PASS tests/pos/vec_generic.dqn read ok
 PASS tests/pos/vec_generic.dqn driver ok
 PASS tests/pos/vec_generic.dqn codegen ok bytes=42056
@@ -95,5 +95,5 @@ PASS tests/pos/floats_basic.dqn read ok
 PASS tests/pos/floats_basic.dqn driver ok
 PASS tests/pos/floats_basic.dqn codegen ok bytes=13160
 PASS tests/pos/floats_basic.dqn elf ok
-summary: read 24/24 driver 23/24 codegen 23/24 elf 23/24
-23/24 passed
+summary: read 24/24 driver 24/24 codegen 24/24 elf 24/24
+24/24 passed

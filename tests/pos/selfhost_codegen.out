@@ -27,6 +27,37 @@ object bytes: 984
 [ok] e2e text bytes accessor
 linked e2e exit code: 42
 [ok] e2e link and run returns 42
+== selfhost objects ==
+lexer size=106992 hash=13566507155991158453
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+ast size=111624 hash=10490216910070009597
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+parser size=331280 hash=531066422348010410
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+elf size=150512 hash=4544503755108084047
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+x64 size=452024 hash=7878926400548482478
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+sema size=1047392 hash=833500433066394451
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+codegen size=1704320 hash=6765779277980017483
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+driver size=1175512 hash=6281018460308826593
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+driver_cli size=1875936 hash=14999625519187040989
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
+selfhost_main size=1876072 hash=18297207486957177581
+[ok] selfhost ELF/symbols
+[ok] selfhost save object
 == feature compile checks ==
 [ok] recursion and loops
 [ok] pointers arrays slices
@@ -58,7 +89,7 @@ interfaces size=15200 hash=4823451329751399160
 [ok] real save
 [ok] real ELF/symbols
 [ok] real link+run
-generics size=18032 hash=14664345892570156046
+generics size=18032 hash=5083600646919840533
 [ok] real save
 [ok] real ELF/symbols
 [ok] real link+run

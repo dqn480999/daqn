@@ -57,3 +57,25 @@ files=2
   /tmp/daqn_driver_fixture_badparse_lib.dqn
 first=/tmp/daqn_driver_fixture_badparse_lib.dqn:1:12 expected parameter name
 /tmp/daqn_driver_fixture_badparse_lib.dqn:1:12: error: expected parameter name
+== lambdas_file
+ok=true
+files=3
+  tests/pos/lambdas.dqn
+  std/io.dqn
+  std/sort.dqn
+diagnostics=0
+== mixed_features_file
+ok=true
+files=3
+  tests/pos/mixed_features.dqn
+  std/io.dqn
+  std/generic.dqn
+diagnostics=0
+== interface_upcast
+ok=true
+files=1
+  /tmp/daqn_driver_fixture_upcast.dqn
+diagnostics=0
+type I1 -> I1 size=16 align=8
+type I2 -> I2 size=16 align=8
+type C -> C size=8 align=8

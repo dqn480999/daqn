@@ -49,21 +49,34 @@ ELF64-объект; после линковки `cc` исполняемый фа
 `tagged_enums`, `closure_capture`, `abstract_methods`, `inheritance`,
 `virtual_methods`, `defer`, `match_ranges`, `floats_basic`,
 `function_pointers`, `registers_lowlevel`, `slices`, `vec`, `stdlib`,
-`bigint`, `math_precision` и другие. `selfhost/selfcheck.dqn` проходит
-parse+sema по всем 8 исходникам `selfhost/*.dqn`. `selfhost/pipeline_check.dqn`
-на 24 файлах даёт 23/24 (остался `lambdas.dqn`: selfhost Sema не считает
-fn-литерал константой в глобальном инициализаторе). `selfhost/driver_cli.dqn`
-и `selfhost/selfhost_main.dqn` реализуют self-host CLI `check`/`build`/`obj`;
-он уже собран текущим daqn и компилирует `e2e_test.dqn` в рабочий бинарник.
+`bigint`, `math_precision`, `lambdas`, `mixed_features` и другие.
+`selfhost/selfcheck.dqn` проходит parse+sema по всем 8 исходникам
+`selfhost/*.dqn`. `selfhost/pipeline_check.dqn` на 24 файлах даёт **24/24**:
+selfhost Sema считает fn-литералы константами в глобальных инициализаторах
+и default-параметрах, поддерживает interface upcast `I2 -> I1` и
+per-FuncInfo значения `sizeof`/`offset_of` для generic-инстансов (C++
+`src/sema.cpp` также поддерживает interface upcast). `selfhost/driver_cli.dqn`
+и `selfhost/selfhost_main.dqn` реализуют self-host CLI `check`/`build`/`obj`.
+
+**Bootstrap fixed point достигнут.** Через self-hosted пайплайн собираются все
+10 корней `selfhost/*.dqn` (`lexer`, `ast`, `parser`, `elf`, `x64`, `sema`,
+`codegen`, `driver`, `driver_cli`, `selfhost_main`) в ELF64-объекты. Stage1
+`selfhost_main`, слинкованный через `cc -lm` (`/tmp/daqn_boot1`), умеет
+`--version`/`check`/`build`/`obj` и собирает `e2e_test` с кодом возврата 42.
+Stage1 компилирует `selfhost/selfhost_main.dqn` в объект, который байт-в-байт
+совпадает со stage0-объектом: размер 1876072 байта, sha256
+`9b449f2e79c0768d08a80d876ea8749b12e72a9ebcdc21c75e9fd03489be49df`.
+Для `mixed_features.dqn` добавлена self-tail-call оптимизация, устранившая
+переполнение стека на глубокой рекурсии.
 - инструменты: `tests/tools/run.sh` (`daqn test`, `-g`, `.debug_line`).
 
 ## Что осталось
 
-- Исправить в selfhost Sema: `ExprKind.Lambda` как константа в глобальных
-  инициализаторах/default-параметрах (`lambdas.dqn`), interface upcast
-  `I2 -> I1`, per-FuncInfo значения `sizeof`/`offset_of` для generic-инстансов.
-- Расширять codegen/x64 до компиляции всех `selfhost/*.dqn` и stdlib
-  (bootstrap); глобальные инициализаторы пока выполняются в runtime
-  `__cg_init`, оптимизаций нет.
-- Bootstrap: собрать self-hosted версию компилятора текущим daqn, затем
-  самосборка (`daqn` собирает `daqn`, результаты совпадают на тестах).
+- Довести self-hosted компилятор до функционального паритета с C++ `daqn`
+  (CLI-флаги `--freestanding`, `--protect`, `daqn test`, `-g`, `obj`/линковка,
+  диагностика, оптимизации), заменить установленный `daqn` self-hosted версией.
+- Расширение codegen/x64 (статически инициализированные глобалы вместо
+  `__cg_init`, constant folding/оптимизации, `asm16/asm32`, полный набор
+  директив/инструкций, DWARF `.debug_line` в self-hosted ELF).
+- Расширить регрессионный набор self-hosted компилятора (сейчас `pipeline_check`
+  24/24 и `selfhost_codegen` по 10 корням; bootstrap-тест в `tests/tools`).

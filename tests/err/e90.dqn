@@ -1,0 +1,18 @@
+interface A {
+    fn a(self) const -> i64;
+}
+
+interface B {
+    fn b(self) const -> i64;
+}
+
+class C : A {
+    fn a(self) const -> i64 { return 1; }
+}
+
+fn main() -> i32 {
+    let mut c: C = C {};
+    let a: A = &c;
+    let b: B = a as B;
+    return 0;
+}

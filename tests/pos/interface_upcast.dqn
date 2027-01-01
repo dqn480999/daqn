@@ -1,0 +1,15 @@
+import "std/io.dqn";
+interface A { fn a(self) const -> i64; }
+interface B : A { fn b(self) const -> i64; }
+class C : B { fn a(self) const -> i64 { return 1; } fn b(self) const -> i64 { return 2; } }
+fn show(x: A) -> i64 { return x.a(); }
+fn main() -> i32 {
+    let mut c: C = C {};
+    let b: B = &c;
+    let a: A = b;
+    println_i64(a.a());
+    println_i64(show(b));
+    let a2: A = b as A;
+    println_i64(a2.a());
+    return 0;
+}

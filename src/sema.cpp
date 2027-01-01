@@ -478,6 +478,16 @@ Func* Sema::find_concrete_method(StructDef* sd, const std::string& name) {
     return nullptr;
 }
 
+static bool interface_prefix_compatible(StructDef* src, StructDef* dst) {
+    if (!src || !dst) return false;
+    if (src == dst) return true;
+    if (dst->interface_methods.size() > src->interface_methods.size()) return false;
+    for (size_t i = 0; i < dst->interface_methods.size(); i++) {
+        if (src->interface_methods[i] != dst->interface_methods[i]) return false;
+    }
+    return true;
+}
+
 bool Sema::try_interface_wrap(Expr* e, Type* target) {
     if (!target || target->kind != TypeKind::Struct || !target->sdef || !target->sdef->is_interface) return false;
     if (!e || !e->ty) return false;
@@ -486,6 +496,12 @@ bool Sema::try_interface_wrap(Expr* e, Type* target) {
     bool ok = false;
     if (e->ty->kind == TypeKind::Null) {
         ok = true;
+    } else if (e->ty->kind == TypeKind::Struct && e->ty->sdef && e->ty->sdef->is_interface) {
+        if (!interface_prefix_compatible(e->ty->sdef, iface)) {
+            fail(e->loc, "interface '" + e->ty->sdef->name + "' is not derived from interface '" + iface->name + "'");
+        }
+        e->ty = target;
+        return true;
     } else if (e->ty->kind == TypeKind::Ptr && e->ty->base && e->ty->base->kind == TypeKind::Struct && e->ty->base->sdef && e->ty->base->sdef->is_class) {
         StructDef* cls = e->ty->base->sdef;
         if (!class_implements(cls, iface)) {
@@ -1461,6 +1477,16 @@ void Sema::check_cast(Expr* e) {
             e->ty = target;
             e->sdef = target->sdef;
             e->type_node = nullptr;
+            return;
+        }
+        if (src->kind == TypeKind::Struct && src->sdef && src->sdef->is_interface) {
+            if (!interface_prefix_compatible(src->sdef, target->sdef)) {
+                fail(e->loc, "interface '" + src->sdef->name + "' is not derived from interface '" + target->sdef->name + "'");
+            }
+            Expr copy = *e->lhs;
+            *e = copy;
+            e->ty = target;
+            e->sdef = target->sdef;
             return;
         }
         if (src->kind == TypeKind::Ptr && src->base && src->base->kind == TypeKind::Struct && src->base->sdef && src->base->sdef->is_class) {

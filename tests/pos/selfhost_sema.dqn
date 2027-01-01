@@ -365,6 +365,71 @@ fn dump_locals(name: *u8, src: *u8) -> void {
     }
 }
 
+fn find_fi_by_name(ctx: *SemaCtx, name: *u8) -> *FuncInfo {
+    let mut fis: Vector<*FuncInfo> = ctx.func_infos;
+    let mut i: i64 = 0;
+    while i < fis.size() {
+        let fi: *FuncInfo = fis.get(i);
+        if fi.name.eq_cstr(name) {
+            return fi;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn find_return_expr(fi: *FuncInfo) -> *Expr {
+    if fi == null || fi.func == null || fi.func.body == null {
+        return null;
+    }
+    let mut st: Vector<*Stmt> = fi.func.body.stmts;
+    let mut i: i64 = 0;
+    while i < st.size() {
+        let s: *Stmt = st.get(i);
+        if s.kind == StmtKind.Return {
+            return s.expr;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn dump_generic_consts() -> void {
+    print("== generic_const_annotations\n");
+    let src: *u8 = "type Box<T> = struct { a: T, b: T };\nfn sz<T>() -> u64 { return sizeof(T) + offset_of(Box<T>, b); }\nfn main() -> i32 { let a: u64 = sz<i64>(); let b: u64 = sz<u8>(); let p: Box<i64> = Box<i64> { a: 1, b: 2 }; return a as i32; }\n";
+    let r: SemaResult = analyze_source(src);
+    if !r.ok {
+        println("FAIL");
+        return;
+    }
+    let fi64: *FuncInfo = find_fi_by_name(r.ctx, "sz$i64");
+    let fi8: *FuncInfo = find_fi_by_name(r.ctx, "sz$u8");
+    let e64: *Expr = find_return_expr(fi64);
+    let e8: *Expr = find_return_expr(fi8);
+    if e64 == null || e8 == null {
+        println("missing");
+        return;
+    }
+    print("same_node=");
+    print_bool(e64.lhs == e8.lhs);
+    print("\n");
+    print("sizeof=");
+    print_i64(sema_const_value_of_expr(r.ctx, fi64, e64.lhs));
+    print(" ");
+    print_i64(sema_const_value_of_expr(r.ctx, fi8, e8.lhs));
+    print("\n");
+    print("offsetof=");
+    print_i64(sema_const_value_of_expr(r.ctx, fi64, e64.rhs));
+    print(" ");
+    print_i64(sema_const_value_of_expr(r.ctx, fi8, e8.rhs));
+    print("\n");
+    print("uval=");
+    print_i64(e64.lhs.uval as i64);
+    print(" ");
+    print_i64(e8.lhs.uval as i64);
+    print("\n");
+}
+
 fn main() -> i32 {
     show_case("types_layout",
         "type Point = struct { x: i64, y: i64 };\n"
@@ -467,6 +532,30 @@ fn main() -> i32 {
         "static_assert(sizeof([]i64) == 16, \"slice\");\n"
         "static_assert(sizeof(closure() -> void) == 16, \"closure\");\n"
         "fn f() -> i64 { const K: i64 = 3; let a: [u8; K] = [0; K]; return a[0] as i64; }\n");
+    show_case("lambda_constants",
+        "type Op = fn(i64, i64) -> i64;\n"
+        "type Un = fn(i64) -> i64;\n"
+        "type Ops = struct { name: *u8, apply: Op };\n"
+        "let g: Op = fn(a: i64, b: i64) -> i64 { return a - b; };\n"
+        "let table: Ops = Ops { name: \"t\", apply: fn(a: i64, b: i64) -> i64 { return a * b; } };\n"
+        "fn dbl(x: i64) -> i64 { return x * 2; }\n"
+        "fn half(x: i64) -> i64 { return x / 2; }\n"
+        "let gp: Un = &dbl;\n"
+        "let hp: Un = &half;\n"
+        "fn with_def(x: i64, f: Op = fn(a: i64, b: i64) -> i64 { return a + b; }) -> i64 { return f(x, 1); }\n"
+        "class Calc { base: i64, fn run(self, x: i64, op: Op = fn(a: i64, b: i64) -> i64 { return a * b; }) -> i64 { return self.base + op(x, 2); } }\n"
+        "fn main() -> i32 { let mut c: Calc = Calc { base: 1 }; let x: i64 = c.run(3); let y: i64 = with_def(4); let z: i64 = table.apply(2, 3) + g(5, 1) + gp(3) + hp(4); return x as i32; }\n");
+    show_case("interface_upcast",
+        "interface I1 { fn a(self) const -> i64; }\n"
+        "interface I2 : I1 { fn b(self) const -> i64; }\n"
+        "interface I3 : I2 { fn c(self) const -> i64; }\n"
+        "class C : I3 { x: i64, fn a(self) const -> i64 { return self.x; } fn b(self) const -> i64 { return self.x + 1; } fn c(self) const -> i64 { return self.x + 2; } }\n"
+        "fn take(i: I1) -> i64 { return i.a(); }\n"
+        "fn main() -> i32 { let c: C = C { x: 5 }; let x: I3 = &c; let a: I2 = x; let b: I1 = x; let d: I1 = x as I1; let e: I2 = x; let f: I1 = e as I1; let p: *I2 = &e; return (take(a) + take(b) + take(d) + take(e) + take(f)) as i32; }\n");
+    show_case("err_interface_upcast",
+        "interface A { fn a(self) const -> i64; }\n"
+        "interface B { fn b(self) const -> i64; }\n"
+        "fn f(x: B) -> i64 { let y: A = x; let z: A = x as A; return y.a(); }\n");
     show_case("err_duplicates",
         "type A = i64;\n"
         "type A = u8;\n"
@@ -514,5 +603,6 @@ fn main() -> i32 {
         "fn f(x: u32, p: P) -> u64 { let a: u8 = x as u8; let b: *void = x as *void; let c: P = p as P; return sizeof(void) + offset_of(i64, x); }\n");
     show_case("err_closures",
         "fn outer(a: i64) -> closure(i64) -> i64 { let f: closure(i64) -> i64 = fn(x: i64) -> i64 { return x + a; }; return f; }\n");
+    dump_generic_consts();
     return 0;
 }

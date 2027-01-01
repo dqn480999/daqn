@@ -2753,6 +2753,99 @@ class Gen {
         }
     }
 
+    fn emit_pin_restore(self) -> void {
+        if self.pin_save_codes.size() > 0 {
+            let mut ps2: i64 = 0;
+            while ps2 < self.pin_save_codes.size() {
+                self.body.append("    movq ");
+                self.body.append_i64(self.pin_save_offs.get(ps2));
+                self.body.append("(%rbp), ");
+                self.body.append(cg_pin_name(self.pin_save_codes.get(ps2)));
+                self.body.push(10);
+                ps2 += 1;
+            }
+        }
+    }
+
+    fn try_tail_self_call(self, e: *Expr, rt: *Type) -> bool {
+        if self.fi == null || self.fi.func == null || self.fi.is_naked || cg_is_agg(rt) || cg_is_float(rt) {
+            return false;
+        }
+        if self.defers.size() > 0 {
+            return false;
+        }
+        let ci: *CallInfo = sema_call_of_expr(self.ctx, self.fi, e);
+        if ci == null {
+            return false;
+        }
+        if ci.is_syscall || ci.is_variant || ci.is_method || ci.is_interface || ci.is_virtual || ci.is_indirect || ci.is_closure {
+            return false;
+        }
+        let mut fi2: *FuncInfo = null;
+        if ci.func_info_id >= 0 {
+            fi2 = sema_ctx_func_info(self.ctx, ci.func_info_id);
+        }
+        if fi2 == null && ci.callee_sym >= 0 {
+            let sym: *Symbol = sema_ctx_symbol(self.ctx, ci.callee_sym);
+            if sym != null && sym.func_info >= 0 {
+                fi2 = sema_ctx_func_info(self.ctx, sym.func_info);
+            }
+        }
+        if fi2 == null || fi2.id != self.fi.id {
+            return false;
+        }
+        if fi2.is_variadic || fi2.is_extern {
+            return false;
+        }
+        let np: i64 = fi2.param_types.size();
+        if np > 6 || np != ci.arg_order.size() || np != ci.num_params {
+            return false;
+        }
+        let mut k0: i64 = 0;
+        while k0 < np {
+            let pt0: *Type = fi2.param_types.get(k0);
+            if cg_is_float(pt0) || cg_is_agg(pt0) {
+                return false;
+            }
+            let ai0: i64 = ci.arg_order.get(k0);
+            if ai0 < 0 || ai0 >= e.args.size() {
+                return false;
+            }
+            k0 += 1;
+        }
+        let ov: Vector<i64> = Vector<i64>.new();
+        let isfl: Vector<i64> = Vector<i64>.new();
+        let fszs: Vector<i64> = Vector<i64>.new();
+        let mut ovm: Vector<i64> = ov;
+        let mut ism: Vector<i64> = isfl;
+        let mut fsm: Vector<i64> = fszs;
+        let mut k: i64 = 0;
+        while k < np {
+            let pt: *Type = fi2.param_types.get(k);
+            let ai: i64 = ci.arg_order.get(k);
+            let ex: *Expr = e.args.get(ai);
+            let off: i64 = self.alloc_temp(8);
+            self.compile_expr(ex);
+            self.emit_normalize(pt);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp)\n");
+            ovm.push(off);
+            ism.push(0);
+            fsm.push(8);
+            k += 1;
+        }
+        let stk: i64 = self.load_call_args(&ovm, &ism, &fsm);
+        if stk != 0 {
+            return false;
+        }
+        self.emit_pin_restore();
+        self.body.append("    movq %rbp, %rsp\n    popq %rbp\n    jmp ");
+        self.body.append(fi2.name.cstr());
+        self.body.push(10);
+        return true;
+    }
+
     fn compile_stmt(self, s: *Stmt) -> void {
         if self.failed || s == null {
             return;
@@ -2932,6 +3025,11 @@ class Gen {
             let mut rt: *Type = null;
             if self.fi != null {
                 rt = self.fi.ret_type;
+            }
+            if s.expr != null && s.expr.kind == ExprKind.Call && rt != null {
+                if self.try_tail_self_call(s.expr, rt) {
+                    return;
+                }
             }
             if s.expr != null {
                 self.compile_expr(s.expr);
@@ -3817,17 +3915,7 @@ class Gen {
         self.compile_stmt(fi.func.body);
         self.emit_defers();
         self.emit_lbl(self.ret_label);
-        if self.pin_save_codes.size() > 0 {
-            let mut ps2: i64 = 0;
-            while ps2 < self.pin_save_codes.size() {
-                self.body.append("    movq ");
-                self.body.append_i64(self.pin_save_offs.get(ps2));
-                self.body.append("(%rbp), ");
-                self.body.append(cg_pin_name(self.pin_save_codes.get(ps2)));
-                self.body.push(10);
-                ps2 += 1;
-            }
-        }
+        self.emit_pin_restore();
         self.body.append("    leave\n    ret\n");
         self.emit_prologue(fi.name, true);
     }
