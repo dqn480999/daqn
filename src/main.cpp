@@ -52,15 +52,104 @@ static std::string temp_base() {
     return base;
 }
 
-static std::string compile_to_object(const std::vector<std::string>& paths, bool freestanding, uint64_t base, bool no_inline, std::string* listing = nullptr, bool flat_bin = false, bool multiboot1 = false, bool protect = false) {
+static void write_file_or_fail(const std::string& path, const std::string& content);
+
+static std::string canonical_path(const std::string& path) {
+    char buf[PATH_MAX];
+    if (realpath(path.c_str(), buf)) return buf;
+    return path;
+}
+
+static std::string compile_to_object(const std::vector<std::string>& paths, bool freestanding, uint64_t base, bool no_inline, std::string* listing = nullptr, bool flat_bin = false, bool multiboot1 = false, bool protect = false, bool debug = false, bool test_mode = false, const std::string& test_filter = "") {
     Program prog;
     Parser parser(prog);
     SourceLoc root{-1, 1, 1};
+    std::unordered_set<std::string> root_paths;
+    for (const auto& path : paths) root_paths.insert(canonical_path(path));
     for (const auto& path : paths) parser.parse_file(path, root);
+    if (test_mode) {
+        std::unordered_set<int> root_files;
+        for (int i = 0; i < (int)g_files.size(); i++) {
+            if (root_paths.count(g_files[i].path)) root_files.insert(i);
+        }
+        bool has_main = false;
+        bool has_lib_failures = false;
+        std::vector<Func*> tests;
+        for (auto& it : prog.items) {
+            if (it.kind != ItemKind::Func) continue;
+            Func* f = it.func;
+            if (!f || f->is_extern || !f->is_defined) continue;
+            if (!f->owner && f->name == "main") has_main = true;
+            if (f->name == "test_failures" && !f->owner && f->params.empty() &&
+                f->ret_tn && f->ret_tn->kind == TypeNode::Kind::Named && f->ret_tn->name == "i64") {
+                has_lib_failures = true;
+            }
+            if (!f->owner && !f->is_generic && !f->variadic && f->params.empty() &&
+                root_files.count(f->loc.file) && f->name.compare(0, 5, "test_") == 0) {
+                bool ret_ok = false;
+                bool ret_i32 = false;
+                if (!f->ret_tn) ret_ok = true;
+                else if (f->ret_tn->kind == TypeNode::Kind::Named) {
+                    if (f->ret_tn->name == "void") ret_ok = true;
+                    else if (f->ret_tn->name == "i32") { ret_ok = true; ret_i32 = true; }
+                }
+                if (ret_ok && (test_filter.empty() || f->name.find(test_filter) != std::string::npos)) {
+                    tests.push_back(f);
+                    (void)ret_i32;
+                }
+            }
+        }
+        if (!has_main) {
+            if (tests.empty()) {
+                if (test_filter.empty()) fail(SourceLoc{}, "no main function and no test_* functions found");
+                fail(SourceLoc{}, "no test_* functions match filter '" + test_filter + "'");
+            }
+            std::string src;
+            src += "extern fn puts(s: *u8) -> i32;\n";
+            src += "extern fn printf(fmt: *u8, ...) -> i32;\n";
+            src += "fn main() -> i32 {\n";
+            src += "    let mut __daqn_tests_passed: i64 = 0;\n";
+            src += "    let mut __daqn_tests_failed: i64 = 0;\n";
+            for (Func* f : tests) {
+                bool ret_i32 = f->ret_tn && f->ret_tn->kind == TypeNode::Kind::Named && f->ret_tn->name == "i32";
+                if (ret_i32) {
+                    src += "    if " + f->name + "() != 0 {\n";
+                    src += "        __daqn_tests_failed += 1;\n";
+                    src += "        puts(\"FAIL " + f->name + "\");\n";
+                    src += "    } else {\n";
+                    src += "        __daqn_tests_passed += 1;\n";
+                    src += "        puts(\"ok " + f->name + "\");\n";
+                    src += "    }\n";
+                } else {
+                    src += "    " + f->name + "();\n";
+                    src += "    __daqn_tests_passed += 1;\n";
+                    src += "    puts(\"ok " + f->name + "\");\n";
+                }
+            }
+            if (has_lib_failures) {
+                src += "    let __daqn_lib_failed: i64 = test_failures();\n";
+                src += "    if __daqn_lib_failed > 0 {\n";
+                src += "        __daqn_tests_failed += __daqn_lib_failed;\n";
+                src += "    }\n";
+            }
+            src += "    printf(\"%ld passed, %ld failed\\n\", __daqn_tests_passed, __daqn_tests_failed);\n";
+            src += "    return __daqn_tests_failed as i32;\n";
+            src += "}\n";
+            std::string wrapper = temp_base() + ".dqn";
+            write_file_or_fail(wrapper, src);
+            try {
+                parser.parse_file(wrapper, root);
+            } catch (...) {
+                unlink(wrapper.c_str());
+                throw;
+            }
+            unlink(wrapper.c_str());
+        }
+    }
     Sema sema(parser.prog);
     sema.enable_inline = !no_inline;
     sema.run();
-    Codegen cg(parser.prog, freestanding, base, flat_bin, multiboot1, protect);
+    Codegen cg(parser.prog, freestanding, base, flat_bin, multiboot1, protect, debug);
     std::string obj = cg.run();
     if (listing) *listing = cg.listing;
     return obj;
@@ -100,11 +189,13 @@ static void print_usage(FILE* f) {
         "  daqn obj   <file.dqn> [-o <file.o>] [-I <dir>] [-O0] [--protect]\n"
         "  daqn check <file.dqn> [-I <dir>] [-O0]\n"
         "  daqn listing <file.dqn> [-o <file>] [-I <dir>] [-O0] [--protect]\n"
-        "  daqn run   <file.dqn> [--freestanding [--base <addr>]] [-I <dir>] [-O0] [--protect] [-- <program args>]\n"
+        "  daqn run   <file.dqn> [--freestanding [--base <addr>]] [-I <dir>] [-O0] [--protect] [-g] [-- <program args>]\n"
+        "  daqn test  <file.dqn> [more.dqn ...] [-I <dir>] [-O0] [-g] [-- <test-name-filter>]\n"
         "  options: extra .dqn arguments are compiled together as one unit; -O0 / --no-inline\n"
         "           disables function inlining; -c / --emit-obj keeps the ELF object;\n"
         "           --format bin writes a flat binary image (requires --freestanding);\n"
-        "           --protect obfuscates symbols, encrypts strings and adds code noise\n"
+        "           --protect obfuscates symbols, encrypts strings and adds code noise;\n"
+        "           -g / --debug emits DWARF .debug_line source line information\n"
         "  daqn version\n"
         "  daqn help\n",
         DAQN_VERSION);
@@ -135,6 +226,7 @@ int main(int argc, char** argv) {
     bool protect = false;
     bool keep_obj = false;
     bool no_inline = false;
+    bool debug = false;
     uint64_t base = 0x400000;
     std::vector<std::string> program_args;
     std::vector<std::string> link_inputs;
@@ -167,6 +259,8 @@ int main(int argc, char** argv) {
             multiboot1 = true;
         } else if (a == "--protect") {
             protect = true;
+        } else if (a == "-g" || a == "--debug") {
+            debug = true;
         } else if (a == "--emit-obj") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "daqn: --emit-obj requires a file argument\n");
@@ -217,8 +311,12 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "daqn: no input file\n");
         return 1;
     }
-    if (cmd != "build" && cmd != "obj" && cmd != "check" && cmd != "run" && cmd != "listing") {
+    if (cmd != "build" && cmd != "obj" && cmd != "check" && cmd != "run" && cmd != "listing" && cmd != "test") {
         std::fprintf(stderr, "daqn: unknown command '%s'\n", cmd.c_str());
+        return 1;
+    }
+    if (cmd == "test" && freestanding) {
+        std::fprintf(stderr, "daqn: 'test' does not support --freestanding\n");
         return 1;
     }
     if (flat_bin && !freestanding) {
@@ -243,7 +341,9 @@ int main(int argc, char** argv) {
         std::vector<std::string> sources;
         sources.push_back(input);
         for (const auto& es : extra_sources) sources.push_back(es);
-        std::string obj_bytes = compile_to_object(sources, standalone, base, no_inline, cmd == "listing" ? &listing : nullptr, flat_bin, multiboot1, protect);
+        std::string test_filter;
+        if (cmd == "test" && !program_args.empty()) test_filter = program_args[0];
+        std::string obj_bytes = compile_to_object(sources, standalone, base, no_inline, cmd == "listing" ? &listing : nullptr, flat_bin, multiboot1, protect, debug, cmd == "test", test_filter);
         if (cmd == "check") {
             return 0;
         }
@@ -257,7 +357,7 @@ int main(int argc, char** argv) {
             else std::fwrite(obj_bytes.data(), 1, obj_bytes.size(), stdout);
             return 0;
         }
-        bool is_run = cmd == "run";
+        bool is_run = cmd == "run" || cmd == "test";
         if (is_run) {
             if (output.empty()) output = temp_base();
         } else if (output.empty()) {

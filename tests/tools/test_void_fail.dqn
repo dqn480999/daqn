@@ -1,0 +1,9 @@
+import "std/test.dqn";
+
+fn test_assert_pass() -> void {
+    assert_eq_i64(2 + 2, 4, "math");
+}
+
+fn test_assert_fail() -> void {
+    assert_true(1 == 2, "intentional failure");
+}

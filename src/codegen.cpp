@@ -36,6 +36,16 @@ void Codegen::emit_ins(const std::string& s) {
     out += "\n";
 }
 
+void Codegen::emit_loc(SourceLoc loc) {
+    if (!debug) return;
+    if (loc.file < 0 || loc.line <= 0) return;
+    if (loc.file == cur_debug_file && loc.line == cur_debug_line) return;
+    cur_debug_file = loc.file;
+    cur_debug_line = loc.line;
+    std::string path = loc.file < (int)g_files.size() ? g_files[loc.file].path : "";
+    emit(".loc " + std::to_string(loc.file) + " " + std::to_string(loc.line) + " # " + path + ":" + std::to_string(loc.line));
+}
+
 void Codegen::push_rax() {
     emit_ins("pushq %rax");
     depth++;
@@ -2082,6 +2092,7 @@ void Codegen::gen_addr(Expr* e) {
 }
 
 void Codegen::gen_expr(Expr* e) {
+    emit_loc(e->loc);
     if (e->fn_as_closure) {
         int64_t off = alloc_temp(16, 8);
         Type* saved_ty = e->ty;
@@ -2655,6 +2666,7 @@ void Codegen::gen_branch(Expr* e, bool jump_if_true, const std::string& label) {
 }
 
 void Codegen::gen_stmt(Stmt* s) {
+    emit_loc(s->loc);
     if (protect && s->kind != StmtKind::Block && s->kind != StmtKind::Defer &&
         s->kind != StmtKind::StaticAssert && s->kind != StmtKind::Asm) {
         emit_obfuscation_stub();
@@ -3183,6 +3195,9 @@ void Codegen::gen_func(Func* f) {
     defer_stack.clear();
     loop_defer_depth.clear();
     cur_can_tco = true;
+    cur_debug_file = -1;
+    cur_debug_line = -1;
+    emit_loc(f->loc);
     for (Var* v : f->vars) {
         if (v->addr_taken) cur_can_tco = false;
     }
@@ -3200,6 +3215,7 @@ void Codegen::gen_func(Func* f) {
             fn += ".type " + fsym + ", @function\n";
         }
         fn += fsym + ":\n";
+        if (debug && f->loc.file >= 0) fn += ".loc " + std::to_string(f->loc.file) + " " + std::to_string(f->loc.line) + "\n";
         fn += body_text;
         fn += ".size " + fsym + ", .-" + fsym + "\n\n";
         listing += fn;
@@ -3558,6 +3574,7 @@ void Codegen::gen_func(Func* f) {
         }
     }
     fn += fsym + ":\n";
+    if (debug && f->loc.file >= 0) fn += ".loc " + std::to_string(f->loc.file) + " " + std::to_string(f->loc.line) + "\n";
     if (protect) {
         for (int ni = 0; ni < 8; ni++) fn += "\tnop\n";
     }
