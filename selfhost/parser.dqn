@@ -26,18 +26,73 @@ fn new_arg_list() -> ArgList {
     };
 }
 
+fn is_ident_like(k: TokenKind) -> bool {
+    match k {
+        TokenKind.Ident => { return true; }
+        TokenKind.KwFn => { return true; }
+        TokenKind.KwClosure => { return true; }
+        TokenKind.KwExtern => { return true; }
+        TokenKind.KwNaked => { return true; }
+        TokenKind.KwNoinline => { return true; }
+        TokenKind.KwLet => { return true; }
+        TokenKind.KwMut => { return true; }
+        TokenKind.KwConst => { return true; }
+        TokenKind.KwType => { return true; }
+        TokenKind.KwStruct => { return true; }
+        TokenKind.KwPacked => { return true; }
+        TokenKind.KwClass => { return true; }
+        TokenKind.KwEnum => { return true; }
+        TokenKind.KwImport => { return true; }
+        TokenKind.KwIf => { return true; }
+        TokenKind.KwElse => { return true; }
+        TokenKind.KwWhile => { return true; }
+        TokenKind.KwLoop => { return true; }
+        TokenKind.KwFor => { return true; }
+        TokenKind.KwIn => { return true; }
+        TokenKind.KwBreak => { return true; }
+        TokenKind.KwContinue => { return true; }
+        TokenKind.KwReturn => { return true; }
+        TokenKind.KwTrue => { return true; }
+        TokenKind.KwFalse => { return true; }
+        TokenKind.KwNull => { return true; }
+        TokenKind.KwSizeof => { return true; }
+        TokenKind.KwOffsetOf => { return true; }
+        TokenKind.KwStaticAssert => { return true; }
+        TokenKind.KwAs => { return true; }
+        TokenKind.KwVoid => { return true; }
+        TokenKind.KwBool => { return true; }
+        TokenKind.KwI8 => { return true; }
+        TokenKind.KwI16 => { return true; }
+        TokenKind.KwI32 => { return true; }
+        TokenKind.KwI64 => { return true; }
+        TokenKind.KwU8 => { return true; }
+        TokenKind.KwU16 => { return true; }
+        TokenKind.KwU32 => { return true; }
+        TokenKind.KwU64 => { return true; }
+        TokenKind.KwF32 => { return true; }
+        TokenKind.KwF64 => { return true; }
+        TokenKind.KwSelf => { return true; }
+        TokenKind.KwSuper => { return true; }
+        TokenKind.KwVirtual => { return true; }
+        TokenKind.KwOverride => { return true; }
+        TokenKind.KwInterface => { return true; }
+        TokenKind.KwAsm => { return true; }
+        TokenKind.KwAsm16 => { return true; }
+        TokenKind.KwAsm32 => { return true; }
+        TokenKind.KwMatch => { return true; }
+        TokenKind.KwDefer => { return true; }
+        TokenKind.KwReg => { return true; }
+        TokenKind.KwAligned => { return true; }
+        else => { return false; }
+    }
+}
+
 fn is_name_kind(k: TokenKind) -> bool {
-    return k == TokenKind.Ident || k == TokenKind.KwSelf;
+    return is_ident_like(k);
 }
 
 fn is_type_name_kind(k: TokenKind) -> bool {
-    if k == TokenKind.Ident { return true; }
-    if k == TokenKind.KwVoid { return true; }
-    if k == TokenKind.KwBool { return true; }
-    if k == TokenKind.KwI8 || k == TokenKind.KwI16 || k == TokenKind.KwI32 || k == TokenKind.KwI64 { return true; }
-    if k == TokenKind.KwU8 || k == TokenKind.KwU16 || k == TokenKind.KwU32 || k == TokenKind.KwU64 { return true; }
-    if k == TokenKind.KwF32 || k == TokenKind.KwF64 { return true; }
-    return false;
+    return is_ident_like(k);
 }
 
 fn is_assign_tok(k: TokenKind) -> bool {
@@ -679,7 +734,7 @@ class Parser {
                 return al;
             }
             let mut argname: String = String.new();
-            if self.at(TokenKind.Ident, 0) && self.at(TokenKind.Colon, 1) {
+            if is_ident_like(self.peek(0).kind) && self.at(TokenKind.Colon, 1) {
                 let nm: Token = self.next();
                 self.next();
                 argname = nm.text;
@@ -970,7 +1025,7 @@ class Parser {
             e.func = f;
             return e;
         }
-        if t.kind == TokenKind.Ident && self.at(TokenKind.LBrace, 1) && ((self.peek(2).kind == TokenKind.Ident && self.peek(3).kind == TokenKind.Colon) || self.peek(2).kind == TokenKind.RBrace) {
+        if is_ident_like(t.kind) && self.at(TokenKind.LBrace, 1) && ((is_ident_like(self.peek(2).kind) && self.peek(3).kind == TokenKind.Colon) || self.peek(2).kind == TokenKind.RBrace) {
             self.next();
             self.next();
             let e: *Expr = new_expr(ExprKind.StructLit, t.line, t.col);
@@ -978,12 +1033,12 @@ class Parser {
             self.parse_struct_lit_body(e);
             return e;
         }
-        if t.kind == TokenKind.Ident && self.at(TokenKind.Lt, 1) {
+        if is_ident_like(t.kind) && self.at(TokenKind.Lt, 1) {
             let st: SaveState = self.save_state();
             self.next();
             let targs: Vector<*TypeNode> = self.parse_type_arg_list();
             let mut is_lit: bool = false;
-            if !self.failed && self.at(TokenKind.LBrace, 0) && ((self.peek(1).kind == TokenKind.Ident && self.peek(2).kind == TokenKind.Colon) || self.peek(1).kind == TokenKind.RBrace) {
+            if !self.failed && self.at(TokenKind.LBrace, 0) && ((is_ident_like(self.peek(1).kind) && self.peek(2).kind == TokenKind.Colon) || self.peek(1).kind == TokenKind.RBrace) {
                 is_lit = true;
             }
             if is_lit {
@@ -996,7 +1051,7 @@ class Parser {
             }
             self.restore_state(st);
         }
-        if t.kind == TokenKind.Ident || t.kind == TokenKind.KwSelf || t.kind == TokenKind.KwSuper {
+        if is_ident_like(t.kind) {
             self.next();
             let e: *Expr = new_expr(ExprKind.Ident, t.line, t.col);
             e.name = t.text;

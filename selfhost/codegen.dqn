@@ -1,0 +1,3616 @@
+import "std/mem.dqn";
+import "std/str.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+import "std/vec.dqn";
+import "std/hash.dqn";
+import "std/fileio.dqn";
+import "selfhost/ast.dqn";
+import "selfhost/parser.dqn";
+import "selfhost/sema.dqn";
+import "selfhost/x64.dqn";
+
+const CG_OP_ADD: i64 = 1;
+const CG_OP_SUB: i64 = 2;
+const CG_OP_MUL: i64 = 3;
+const CG_OP_DIV: i64 = 4;
+const CG_OP_MOD: i64 = 5;
+const CG_OP_SHL: i64 = 6;
+const CG_OP_SHR: i64 = 7;
+const CG_OP_AND: i64 = 8;
+const CG_OP_OR: i64 = 9;
+const CG_OP_XOR: i64 = 10;
+const CG_OP_EQ: i64 = 11;
+const CG_OP_NE: i64 = 12;
+const CG_OP_LT: i64 = 13;
+const CG_OP_LE: i64 = 14;
+const CG_OP_GT: i64 = 15;
+const CG_OP_GE: i64 = 16;
+
+type CgSlot = struct {
+    sym_id: i64,
+    offset: i64,
+    ptr_off: i64,
+    size: i64,
+    typ: *Type,
+};
+
+class CodegenResult {
+    ok: bool,
+    message: String,
+    line: i64,
+    listing: String,
+    object_bytes: Vector<u8>,
+    text_bytes: Vector<u8>,
+    x64: X64,
+
+    fn new() -> CodegenResult {
+        return CodegenResult {
+            ok: false,
+            message: String.new(),
+            line: 0,
+            listing: String.new(),
+            object_bytes: Vector<u8>.new(),
+            text_bytes: Vector<u8>.new(),
+            x64: X64.new(),
+        };
+    }
+
+    fn save_object(self, path: *u8) -> bool {
+        if !self.ok {
+            return false;
+        }
+        return self.x64.save_object(path);
+    }
+
+    fn save_listing(self, path: *u8) -> bool {
+        if !self.ok {
+            return false;
+        }
+        return file_write_string(path, &self.listing);
+    }
+
+    fn text_slice(self) -> []u8 {
+        return self.text_bytes.slice(0, self.text_bytes.size());
+    }
+
+    fn object_slice(self) -> []u8 {
+        return self.object_bytes.slice(0, self.object_bytes.size());
+    }
+
+    fn listing_text(self) -> *u8 {
+        return self.listing.cstr();
+    }
+
+    fn text_len(self) -> i64 {
+        return self.text_bytes.size();
+    }
+
+    fn object_len(self) -> i64 {
+        return self.object_bytes.size();
+    }
+}
+
+fn cg_is_float(t: *Type) -> bool {
+    return t != null && t.kind == SemTypeKind.Float;
+}
+
+fn cg_is_tagged_enum(t: *Type) -> bool {
+    if t == null || t.kind != SemTypeKind.Enum {
+        return false;
+    }
+    if t.edef != null {
+        return t.edef.is_tagged;
+    }
+    return false;
+}
+
+fn cg_is_agg(t: *Type) -> bool {
+    if t == null {
+        return false;
+    }
+    if t.kind == SemTypeKind.Struct || t.kind == SemTypeKind.Array || t.kind == SemTypeKind.Slice || t.kind == SemTypeKind.Closure || t.kind == SemTypeKind.Interface {
+        return true;
+    }
+    if cg_is_tagged_enum(t) {
+        return true;
+    }
+    return false;
+}
+
+fn cg_is_ptrish(t: *Type) -> bool {
+    return t != null && (t.kind == SemTypeKind.Ptr || t.kind == SemTypeKind.Fn);
+}
+
+fn cg_is_plain_enum(t: *Type) -> bool {
+    return t != null && t.kind == SemTypeKind.Enum && !cg_is_tagged_enum(t);
+}
+
+fn cg_int_bits(t: *Type) -> i64 {
+    if t == null {
+        return 64;
+    }
+    if t.kind == SemTypeKind.Int {
+        return t.bits;
+    }
+    if t.kind == SemTypeKind.Bool {
+        return 8;
+    }
+    if t.kind == SemTypeKind.Ptr || t.kind == SemTypeKind.Fn {
+        return 64;
+    }
+    if t.kind == SemTypeKind.Enum {
+        return 64;
+    }
+    return 64;
+}
+
+fn cg_is_signed(t: *Type) -> bool {
+    if t == null {
+        return false;
+    }
+    if t.kind == SemTypeKind.Int {
+        return t.is_signed;
+    }
+    return false;
+}
+
+fn cg_binop_code(b: BinOp) -> i64 {
+    if b == BinOp.Add { return CG_OP_ADD; }
+    if b == BinOp.Sub { return CG_OP_SUB; }
+    if b == BinOp.Mul { return CG_OP_MUL; }
+    if b == BinOp.Div { return CG_OP_DIV; }
+    if b == BinOp.Mod { return CG_OP_MOD; }
+    if b == BinOp.Shl { return CG_OP_SHL; }
+    if b == BinOp.Shr { return CG_OP_SHR; }
+    if b == BinOp.BitAnd { return CG_OP_AND; }
+    if b == BinOp.BitOr { return CG_OP_OR; }
+    if b == BinOp.BitXor { return CG_OP_XOR; }
+    if b == BinOp.Eq { return CG_OP_EQ; }
+    if b == BinOp.Ne { return CG_OP_NE; }
+    if b == BinOp.Lt { return CG_OP_LT; }
+    if b == BinOp.Le { return CG_OP_LE; }
+    if b == BinOp.Gt { return CG_OP_GT; }
+    if b == BinOp.Ge { return CG_OP_GE; }
+    return 0;
+}
+
+fn cg_assignop_code(a: AssignOp) -> i64 {
+    if a == AssignOp.Add { return CG_OP_ADD; }
+    if a == AssignOp.Sub { return CG_OP_SUB; }
+    if a == AssignOp.Mul { return CG_OP_MUL; }
+    if a == AssignOp.Div { return CG_OP_DIV; }
+    if a == AssignOp.Mod { return CG_OP_MOD; }
+    if a == AssignOp.Shl { return CG_OP_SHL; }
+    if a == AssignOp.Shr { return CG_OP_SHR; }
+    if a == AssignOp.BitAnd { return CG_OP_AND; }
+    if a == AssignOp.BitOr { return CG_OP_OR; }
+    if a == AssignOp.BitXor { return CG_OP_XOR; }
+    return 0;
+}
+
+fn cg_f64_bits(v: f64) -> u64 {
+    let mut f: f64 = v;
+    let mut bits: u64 = 0;
+    memcpy(&bits as *u8, &f as *u8, 8);
+    return bits;
+}
+
+fn cg_f32_bits(v: f32) -> u64 {
+    let mut f: f32 = v;
+    let mut bits: u32 = 0;
+    memcpy(&bits as *u8, &f as *u8, 4);
+    return bits as u64;
+}
+
+class Gen {
+    ctx: *SemaCtx,
+    prog: *Program,
+    fi: *FuncInfo,
+    out: StrBuf,
+    body: StrBuf,
+    rodata: StrBuf,
+    bss_defs: StrBuf,
+    frame_size: i64,
+    label_counter: i64,
+    str_counter: i64,
+    slots: Vector<CgSlot>,
+    locals: HashMap,
+    param_offsets: Vector<i64>,
+    param_ptr_offsets: Vector<i64>,
+    break_labels: Vector<i64>,
+    cont_labels: Vector<i64>,
+    defers: Vector<*Expr>,
+    ret_label: i64,
+    ret_tmp: i64,
+    sret_slot: i64,
+    env_slot: i64,
+    cap_offsets: Vector<i64>,
+    failed: bool,
+    err_msg: String,
+    err_line: i64,
+    init_exists: bool,
+    global_inits: Vector<*Var>,
+    global_defs: Vector<*Var>,
+    cur_fn_name: String,
+
+    fn new(prog: *Program, ctx: *SemaCtx) -> Gen {
+        return Gen {
+            ctx: ctx,
+            prog: prog,
+            fi: null,
+            out: StrBuf.new(),
+            body: StrBuf.new(),
+            rodata: StrBuf.new(),
+            bss_defs: StrBuf.new(),
+            frame_size: 0,
+            label_counter: 0,
+            str_counter: 0,
+            slots: Vector<CgSlot>.new(),
+            locals: HashMap.new(),
+            param_offsets: Vector<i64>.new(),
+            param_ptr_offsets: Vector<i64>.new(),
+            break_labels: Vector<i64>.new(),
+            cont_labels: Vector<i64>.new(),
+            defers: Vector<*Expr>.new(),
+            ret_label: -1,
+            ret_tmp: 0,
+            sret_slot: -1,
+            env_slot: -1,
+            cap_offsets: Vector<i64>.new(),
+            failed: false,
+            err_msg: String.new(),
+            err_line: 0,
+            init_exists: false,
+            global_inits: Vector<*Var>.new(),
+            global_defs: Vector<*Var>.new(),
+            cur_fn_name: String.new(),
+        };
+    }
+
+    fn fail(self, msg: *u8, line: i64) -> void {
+        if !self.failed {
+            self.failed = true;
+            self.err_msg = String.from_cstr(msg);
+            self.err_line = line;
+        }
+    }
+
+    fn new_label(self) -> i64 {
+        let id: i64 = self.label_counter;
+        self.label_counter += 1;
+        return id;
+    }
+
+    fn emit_lbl(self, id: i64) -> void {
+        self.body.append(".Lcg");
+        self.body.append_i64(id);
+        self.body.append(":\n");
+    }
+
+    fn emit_lbl_out(self, id: i64) -> void {
+        self.out.append(".Lcg");
+        self.out.append_i64(id);
+        self.out.append(":\n");
+    }
+
+    fn line(self, s: *u8) -> void {
+        self.body.append(s);
+        self.body.push(10);
+    }
+
+    fn line_i(self, a: *u8, v: i64, b: *u8) -> void {
+        self.body.append(a);
+        self.body.append_i64(v);
+        self.body.append(b);
+        self.body.push(10);
+    }
+
+    fn slot_of(self, sym_id: i64) -> i64 {
+        let mut v: i64 = -1;
+        if self.locals.get(sym_id, &v) {
+            return v;
+        }
+        return -1;
+    }
+
+    fn get_slot(self, idx: i64) -> CgSlot {
+        let mut sl: Vector<CgSlot> = self.slots;
+        return sl.get(idx);
+    }
+
+    fn alloc_slot(self, size: i64, align: i64) -> i64 {
+        let mut sz: i64 = size;
+        if sz < 8 {
+            sz = 8;
+        }
+        sz = ((sz + 7) / 8) * 8;
+        let mut al: i64 = align;
+        if al < 8 {
+            al = 8;
+        }
+        if al > 16 {
+            al = 16;
+        }
+        let mut nf: i64 = self.frame_size + sz;
+        nf = ((nf + al - 1) / al) * al;
+        self.frame_size = nf;
+        return -nf;
+    }
+
+    fn alloc_temp(self, size: i64) -> i64 {
+        return self.alloc_slot(size, 8);
+    }
+
+    fn and_align(self, v: i64, a: i64) -> i64 {
+        if a <= 1 {
+            return v;
+        }
+        return ((v + a - 1) / a) * a;
+    }
+
+    fn emit_load_slot(self, off: i64, t: *Type) -> void {
+        if t != null && t.kind == SemTypeKind.Void {
+            return;
+        }
+        if cg_is_agg(t) {
+            self.body.append("    leaq ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp), %rax\n");
+            return;
+        }
+        if cg_is_float(t) {
+            if t.bits == 32 {
+                self.body.append("    movss ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %xmm0\n");
+            } else {
+                self.body.append("    movsd ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %xmm0\n");
+            }
+            return;
+        }
+        let sz: i64 = type_size(self.ctx, t);
+        let mut sgn: bool = cg_is_signed(t);
+        if sz == 1 {
+            if sgn { self.body.append("    movsbq "); } else { self.body.append("    movzbq "); }
+            self.body.append_i64(off);
+            self.body.append("(%rbp), %rax\n");
+        } else if sz == 2 {
+            if sgn { self.body.append("    movswq "); } else { self.body.append("    movzwq "); }
+            self.body.append_i64(off);
+            self.body.append("(%rbp), %rax\n");
+        } else if sz == 4 {
+            if sgn {
+                self.body.append("    movslq ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %rax\n");
+            } else {
+                self.body.append("    movl ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %eax\n");
+            }
+        } else {
+            self.body.append("    movq ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp), %rax\n");
+        }
+    }
+
+    fn emit_store_slot(self, off: i64, t: *Type) -> void {
+        if t != null && t.kind == SemTypeKind.Void {
+            return;
+        }
+        if cg_is_agg(t) {
+            let sz: i64 = type_size(self.ctx, t);
+            self.body.append("    leaq ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp), %rdi\n    movq %rax, %rsi\n    movq $");
+            self.body.append_i64(sz);
+            self.body.append(", %rcx\n    rep movsb\n");
+            return;
+        }
+        if cg_is_float(t) {
+            if t.bits == 32 {
+                self.body.append("    movss %xmm0, ");
+            } else {
+                self.body.append("    movsd %xmm0, ");
+            }
+            self.body.append_i64(off);
+            self.body.append("(%rbp)\n");
+            return;
+        }
+        let sz: i64 = type_size(self.ctx, t);
+        if sz == 1 {
+            self.body.append("    movb %al, ");
+        } else if sz == 2 {
+            self.body.append("    movw %ax, ");
+        } else if sz == 4 {
+            self.body.append("    movl %eax, ");
+        } else {
+            self.body.append("    movq %rax, ");
+        }
+        self.body.append_i64(off);
+        self.body.append("(%rbp)\n");
+    }
+
+    fn emit_load_addr(self, t: *Type) -> void {
+        if cg_is_agg(t) {
+            return;
+        }
+        if cg_is_float(t) {
+            if t.bits == 32 {
+                self.line("    movss (%rax), %xmm0");
+            } else {
+                self.line("    movsd (%rax), %xmm0");
+            }
+            return;
+        }
+        let sz: i64 = type_size(self.ctx, t);
+        let mut sgn: bool = cg_is_signed(t);
+        if sz == 1 {
+            if sgn { self.line("    movsbq (%rax), %rax"); } else { self.line("    movzbq (%rax), %rax"); }
+        } else if sz == 2 {
+            if sgn { self.line("    movswq (%rax), %rax"); } else { self.line("    movzwq (%rax), %rax"); }
+        } else if sz == 4 {
+            if sgn { self.line("    movslq (%rax), %rax"); } else { self.line("    movl (%rax), %eax"); }
+        } else {
+            self.line("    movq (%rax), %rax");
+        }
+    }
+
+    fn emit_normalize(self, t: *Type) -> void {
+        if t == null || cg_is_float(t) || cg_is_agg(t) {
+            return;
+        }
+        if t.kind == SemTypeKind.Bool {
+            self.line("    movzbq %al, %rax");
+            return;
+        }
+        if cg_is_ptrish(t) || t.kind == SemTypeKind.Null {
+            return;
+        }
+        let mut sz: i64 = type_size(self.ctx, t);
+        let mut sgn: bool = cg_is_signed(t);
+        if t.kind == SemTypeKind.Enum {
+            if t.is_signed {
+                sgn = true;
+            }
+        }
+        if sz == 1 {
+            if sgn { self.line("    movsbq %al, %rax"); } else { self.line("    movzbq %al, %rax"); }
+        } else if sz == 2 {
+            if sgn { self.line("    movswq %ax, %rax"); } else { self.line("    movzwq %ax, %rax"); }
+        } else if sz == 4 {
+            if sgn { self.line("    movslq %eax, %rax"); } else { self.line("    movl %eax, %eax"); }
+        }
+    }
+
+    fn lvalue_addr(self, e: *Expr) -> void {
+        if e == null {
+            self.fail("codegen: null lvalue", 0);
+            return;
+        }
+        if e.kind == ExprKind.Ident {
+            let sym: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e);
+            if sym == null {
+                self.fail("codegen: unresolved identifier lvalue", e.line);
+                return;
+            }
+            if sym.kind == SymKind.SymLocal || sym.kind == SymKind.SymParam || sym.kind == SymKind.SymCapture {
+                let idx: i64 = self.slot_of(sym.id);
+                if idx < 0 {
+                    self.fail("codegen: no stack slot for local", e.line);
+                    return;
+                }
+                let sl: CgSlot = self.get_slot(idx);
+                self.body.append("    leaq ");
+                self.body.append_i64(sl.offset);
+                self.body.append("(%rbp), %rax\n");
+                return;
+            }
+            if sym.kind == SymKind.SymGlobal {
+                self.body.append("    leaq ");
+                self.body.append(sym.name.cstr());
+                self.body.append("(%rip), %rax\n");
+                return;
+            }
+            self.fail("codegen: identifier is not an lvalue", e.line);
+            return;
+        }
+        if e.kind == ExprKind.Deref {
+            self.compile_expr(e.lhs);
+            return;
+        }
+        if e.kind == ExprKind.Index {
+            let bt: *Type = sema_type_of_expr(self.ctx, self.fi, e.lhs);
+            let et: *Type = sema_type_of_expr(self.ctx, self.fi, e);
+            let esz: i64 = type_size(self.ctx, et);
+            if bt != null && bt.kind == SemTypeKind.Ptr {
+                let base_off: i64 = self.alloc_temp(8);
+                self.compile_expr(e.lhs);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(base_off);
+                self.body.append("(%rbp)\n");
+                self.compile_expr(e.rhs);
+                if esz > 1 {
+                    self.body.append("    imulq $");
+                    self.body.append_i64(esz);
+                    self.body.append(", %rax, %rax\n");
+                }
+                self.body.append("    movq ");
+                self.body.append_i64(base_off);
+                self.body.append("(%rbp), %rcx\n    addq %rcx, %rax\n");
+                return;
+            }
+            if bt != null && bt.kind == SemTypeKind.Array {
+                let base_off: i64 = self.alloc_temp(8);
+                self.eval_agg_addr(e.lhs);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(base_off);
+                self.body.append("(%rbp)\n");
+                self.compile_expr(e.rhs);
+                if esz > 1 {
+                    self.body.append("    imulq $");
+                    self.body.append_i64(esz);
+                    self.body.append(", %rax, %rax\n");
+                }
+                self.body.append("    movq ");
+                self.body.append_i64(base_off);
+                self.body.append("(%rbp), %rcx\n    addq %rcx, %rax\n");
+                return;
+            }
+            if bt != null && bt.kind == SemTypeKind.Slice {
+                let sl_off: i64 = self.alloc_temp(8);
+                self.eval_agg_addr(e.lhs);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(sl_off);
+                self.body.append("(%rbp)\n");
+                self.compile_expr(e.rhs);
+                if esz > 1 {
+                    self.body.append("    imulq $");
+                    self.body.append_i64(esz);
+                    self.body.append(", %rax, %rax\n");
+                }
+                self.body.append("    movq ");
+                self.body.append_i64(sl_off);
+                self.body.append("(%rbp), %rcx\n    movq (%rcx), %rcx\n    addq %rcx, %rax\n");
+                return;
+            }
+            self.fail("codegen: invalid index base", e.line);
+            return;
+        }
+        if e.kind == ExprKind.Member {
+            let bt: *Type = sema_type_of_expr(self.ctx, self.fi, e.lhs);
+            let off: i64 = sema_offset_of_expr(self.fi, e);
+            if bt != null && bt.kind == SemTypeKind.Ptr {
+                self.compile_expr(e.lhs);
+            } else {
+                self.eval_agg_addr(e.lhs);
+            }
+            if off != 0 {
+                self.body.append("    addq $");
+                self.body.append_i64(off);
+                self.body.append(", %rax\n");
+            }
+            return;
+        }
+        self.fail("codegen: unsupported lvalue expression", e.line);
+    }
+
+    fn eval_agg_addr(self, e: *Expr) -> void {
+        if e == null {
+            self.fail("codegen: null aggregate expression", 0);
+            return;
+        }
+        if e.kind == ExprKind.Ident || e.kind == ExprKind.Index || e.kind == ExprKind.Member || e.kind == ExprKind.Deref {
+            self.lvalue_addr(e);
+        } else {
+            self.compile_expr(e);
+        }
+    }
+
+    fn emit_int_imm(self, v: u64, t: *Type) -> void {
+        self.body.append("    movabsq $");
+        self.body.append_u64(v);
+        self.body.append(", %rax\n");
+        self.emit_normalize(t);
+    }
+
+    fn emit_float_imm(self, v: f64, t: *Type) -> void {
+        if t != null && t.bits == 32 {
+            let b32: u64 = cg_f32_bits(v as f32);
+            self.body.append("    movabsq $");
+            self.body.append_u64(b32);
+            self.body.append(", %rax\n    movd %eax, %xmm0\n");
+        } else {
+            let b64: u64 = cg_f64_bits(v);
+            self.body.append("    movabsq $");
+            self.body.append_u64(b64);
+            self.body.append(", %rax\n    movq %rax, %xmm0\n");
+        }
+    }
+
+    fn intern_string(self, s: String, min_len: i64) -> i64 {
+        let id: i64 = self.str_counter;
+        self.str_counter += 1;
+        self.rodata.append(".Lstr");
+        self.rodata.append_i64(id);
+        self.rodata.append(":\n");
+        let sl: []u8 = s.slice(0, s.len());
+        let mut i: i64 = 0;
+        while i < sl.len {
+            self.rodata.append("    .byte ");
+            self.rodata.append_i64(sl[i] as i64);
+            self.rodata.push(10);
+            i += 1;
+        }
+        self.rodata.append("    .byte 0\n");
+        let mut total: i64 = sl.len + 1;
+        while total < min_len {
+            self.rodata.append("    .byte 0\n");
+            total += 1;
+        }
+        return id;
+    }
+
+    fn emit_load_const_sym(self, sym: *Symbol) -> bool {
+        if sym == null || !(sym.kind == SymKind.SymConst || sym.kind == SymKind.SymEnumItem || sym.is_const) {
+            return false;
+        }
+        if !sym.has_value {
+            return false;
+        }
+        if sym.const_kind == 2 {
+            self.emit_float_imm(sym.value_f64, sym.type);
+            return true;
+        }
+        if sym.const_kind == 3 && sym.const_sym >= 0 {
+            let mut syms: Vector<*Symbol> = self.ctx.symbols;
+            if sym.const_sym >= 0 && sym.const_sym < syms.size() {
+                let target: *Symbol = syms.get(sym.const_sym);
+                if target.kind == SymKind.SymFunc || target.kind == SymKind.SymMethod {
+                    let mut fi2: *FuncInfo = null;
+                    if target.func_info >= 0 {
+                        fi2 = sema_ctx_func_info(self.ctx, target.func_info);
+                    }
+                    if fi2 != null {
+                        self.body.append("    leaq ");
+                        self.body.append(fi2.name.cstr());
+                        self.body.append("(%rip), %rax\n");
+                        return true;
+                    }
+                }
+                self.body.append("    leaq ");
+                self.body.append(target.name.cstr());
+                self.body.append("(%rip), %rax\n");
+                return true;
+            }
+        }
+        let mut v: u64 = sym.value_i64 as u64;
+        self.emit_int_imm(v, sym.type);
+        return true;
+    }
+
+    fn compile_expr(self, e: *Expr) -> void {
+        if self.failed || e == null {
+            return;
+        }
+        let t: *Type = sema_type_of_expr(self.ctx, self.fi, e);
+        if t == null {
+            self.fail("codegen: expression has no sema type", e.line);
+            return;
+        }
+        if e.kind != ExprKind.Ident {
+            let cs: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e);
+            if cs != null && self.emit_load_const_sym(cs) {
+                return;
+            }
+        }
+        if t.kind == SemTypeKind.Interface {
+            let fl: i64 = sema_flags_of_expr(self.fi, e);
+            if (fl & 4) != 0 {
+                self.compile_interface_wrap(e, t);
+                return;
+            }
+        }
+        if e.kind == ExprKind.IntLit {
+            self.emit_int_imm(e.uval, t);
+            return;
+        }
+        if e.kind == ExprKind.FloatLit {
+            self.emit_float_imm(e.fval, t);
+            return;
+        }
+        if e.kind == ExprKind.BoolLit {
+            if e.bval { self.line("    movl $1, %eax"); } else { self.line("    xorl %eax, %eax"); }
+            return;
+        }
+        if e.kind == ExprKind.CharLit {
+            self.emit_int_imm(e.uval, t);
+            return;
+        }
+        if e.kind == ExprKind.NullLit {
+            self.line("    xorl %eax, %eax");
+            return;
+        }
+        if e.kind == ExprKind.StrLit {
+            let mut min_len: i64 = 0;
+            if t.kind == SemTypeKind.Array {
+                min_len = t.array_len;
+            }
+            let id: i64 = self.intern_string(e.sval, min_len);
+            self.body.append("    leaq .Lstr");
+            self.body.append_i64(id);
+            self.body.append("(%rip), %rax\n");
+            return;
+        }
+        if e.kind == ExprKind.Ident {
+            if e.name.eq_cstr("true") {
+                let sym0: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e);
+                if sym0 == null {
+                    self.line("    movl $1, %eax");
+                    return;
+                }
+            }
+            if e.name.eq_cstr("false") {
+                let sym1: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e);
+                if sym1 == null {
+                    self.line("    xorl %eax, %eax");
+                    return;
+                }
+            }
+            let sym: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e);
+            if sym != null && self.emit_load_const_sym(sym) {
+                return;
+            }
+            if sym != null && (sym.kind == SymKind.SymFunc || sym.kind == SymKind.SymMethod) {
+                let mut fi2: *FuncInfo = null;
+                if sym.func_info >= 0 {
+                    fi2 = sema_ctx_func_info(self.ctx, sym.func_info);
+                }
+                if fi2 != null {
+                    self.body.append("    leaq ");
+                    self.body.append(fi2.name.cstr());
+                    self.body.append("(%rip), %rax\n");
+                    return;
+                }
+            }
+            self.lvalue_addr(e);
+            self.emit_load_addr(t);
+            return;
+        }
+        if e.kind == ExprKind.Unary {
+            self.compile_unary(e, t);
+            return;
+        }
+        if e.kind == ExprKind.Binary {
+            self.compile_binary(e, t);
+            return;
+        }
+        if e.kind == ExprKind.Assign {
+            self.compile_assign(e, t);
+            return;
+        }
+        if e.kind == ExprKind.Cast {
+            self.compile_cast(e, t);
+            return;
+        }
+        if e.kind == ExprKind.Lambda {
+            let lsym: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e);
+            if lsym == null || lsym.func == null {
+                self.fail("codegen: invalid lambda expression", e.line);
+                return;
+            }
+            let lfi: *FuncInfo = sema_func_info_for(self.ctx, lsym.func);
+            if lfi == null {
+                self.fail("codegen: lambda has no FuncInfo", e.line);
+                return;
+            }
+            if lfi.captures.size() == 0 {
+                self.body.append("    leaq ");
+                self.body.append(lfi.name.cstr());
+                self.body.append("(%rip), %rax\n");
+                return;
+            }
+            let mut env_size: i64 = 0;
+            let mut offs: Vector<i64> = Vector<i64>.new();
+            let mut ci: i64 = 0;
+            while ci < lfi.captures.size() {
+                let cap: *CaptureInfo = lfi.captures.get(ci);
+                let mut al: i64 = type_align(self.ctx, cap.type);
+                if al < 1 { al = 1; }
+                env_size = ((env_size + al - 1) / al) * al;
+                offs.push(env_size);
+                let sz: i64 = type_size(self.ctx, cap.type);
+                env_size += sz;
+                ci += 1;
+            }
+            let env_off: i64 = self.alloc_slot(env_size, 8);
+            self.zero_slot(env_off, env_size);
+            ci = 0;
+            while ci < lfi.captures.size() {
+                let cap2: *CaptureInfo = lfi.captures.get(ci);
+                let outer: *Symbol = sema_ctx_symbol(self.ctx, cap2.outer_sym);
+                if outer == null {
+                    self.fail("codegen: closure capture missing outer symbol", e.line);
+                    return;
+                }
+                let mut oidx: i64 = self.slot_of(outer.id);
+                if oidx < 0 && self.fi != null {
+                    let mut cj: i64 = 0;
+                    while cj < self.fi.captures.size() {
+                        let pcap: *CaptureInfo = self.fi.captures.get(cj);
+                        if pcap.outer_sym == outer.id || pcap.inner_sym == outer.id {
+                            let cand: i64 = self.slot_of(pcap.inner_sym);
+                            if cand >= 0 {
+                                oidx = cand;
+                            }
+                        }
+                        cj += 1;
+                    }
+                }
+                if oidx < 0 {
+                    self.fail("codegen: closure capture outer has no slot", e.line);
+                    return;
+                }
+                let osl: CgSlot = self.get_slot(oidx);
+                let coff: i64 = env_off + offs.get(ci);
+                if cg_is_agg(cap2.type) {
+                    self.body.append("    leaq ");
+                    self.body.append_i64(osl.offset);
+                    self.body.append("(%rbp), %rsi\n    leaq ");
+                    self.body.append_i64(coff);
+                    self.body.append("(%rbp), %rdi\n    movq $");
+                    self.body.append_i64(type_size(self.ctx, cap2.type));
+                    self.body.append(", %rcx\n    rep movsb\n");
+                } else {
+                    self.emit_load_slot(osl.offset, cap2.type);
+                    self.store_value_to_slot_off(coff, cap2.type);
+                }
+                ci += 1;
+            }
+            let clos_off: i64 = self.alloc_temp(16);
+            self.zero_slot(clos_off, 16);
+            self.body.append("    leaq ");
+            self.body.append(lfi.name.cstr());
+            self.body.append("(%rip), %rax\n    movq %rax, ");
+            self.body.append_i64(clos_off);
+            self.body.append("(%rbp)\n    leaq ");
+            self.body.append_i64(env_off);
+            self.body.append("(%rbp), %rax\n    movq %rax, ");
+            self.body.append_i64(clos_off + 8);
+            self.body.append("(%rbp)\n    leaq ");
+            self.body.append_i64(clos_off);
+            self.body.append("(%rbp), %rax\n");
+            return;
+        }
+        if e.kind == ExprKind.Call {
+            self.compile_call(e, t);
+            return;
+        }
+        if e.kind == ExprKind.Member {
+            let vci: *CallInfo = sema_call_of_expr(self.ctx, self.fi, e);
+            if vci != null && vci.is_variant {
+                self.compile_variant_construct(e, t, vci);
+                return;
+            }
+        }
+        if e.kind == ExprKind.Index || e.kind == ExprKind.Member || e.kind == ExprKind.Deref {
+            self.lvalue_addr(e);
+            self.emit_load_addr(t);
+            return;
+        }
+        if e.kind == ExprKind.AddrOf {
+            if e.lhs != null && e.lhs.kind == ExprKind.Ident {
+                let fsym: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e.lhs);
+                if fsym != null && (fsym.kind == SymKind.SymFunc || fsym.kind == SymKind.SymMethod) {
+                    let mut ffi: *FuncInfo = null;
+                    if fsym.func_info >= 0 {
+                        ffi = sema_ctx_func_info(self.ctx, fsym.func_info);
+                    }
+                    if ffi != null {
+                        self.body.append("    leaq ");
+                        self.body.append(ffi.name.cstr());
+                        self.body.append("(%rip), %rax\n");
+                        return;
+                    }
+                }
+            }
+            self.lvalue_addr(e.lhs);
+            return;
+        }
+        if e.kind == ExprKind.Sizeof || e.kind == ExprKind.OffsetOf {
+            self.emit_int_imm(e.uval, t);
+            return;
+        }
+        if e.kind == ExprKind.StructLit {
+            self.compile_struct_lit(e, t);
+            return;
+        }
+        if e.kind == ExprKind.ArrayLit {
+            self.compile_array_lit(e, t);
+            return;
+        }
+        if e.kind == ExprKind.SliceExpr {
+            self.compile_slice_expr(e, t);
+            return;
+        }
+        self.fail("codegen: unsupported expression kind", e.line);
+    }
+
+    fn compile_unary(self, e: *Expr, t: *Type) -> void {
+        self.compile_expr(e.lhs);
+        if e.uop == UnOp.Neg {
+            if cg_is_float(t) {
+                if t.bits == 32 {
+                    self.line("    movl $0x80000000, %eax");
+                    self.line("    movd %eax, %xmm1");
+                    self.line("    xorps %xmm1, %xmm0");
+                } else {
+                    self.line("    movabsq $0x8000000000000000, %rax");
+                    self.line("    movq %rax, %xmm1");
+                    self.line("    xorpd %xmm1, %xmm0");
+                }
+            } else {
+                self.line("    negq %rax");
+                self.emit_normalize(t);
+            }
+            return;
+        }
+        if e.uop == UnOp.Not {
+            self.line("    testq %rax, %rax");
+            self.line("    sete %al");
+            self.line("    movzbq %al, %rax");
+            return;
+        }
+        if e.uop == UnOp.BitNot {
+            self.line("    notq %rax");
+            self.emit_normalize(t);
+            return;
+        }
+        self.fail("codegen: unsupported unary operator", e.line);
+    }
+
+    fn emit_int_binop(self, code: i64, t: *Type, lhs_off: i64) -> void {
+        if code == CG_OP_SHL || code == CG_OP_SHR {
+            self.line("    movq %rax, %rcx");
+            self.body.append("    movq ");
+            self.body.append_i64(lhs_off);
+            self.body.append("(%rbp), %rax\n");
+            if code == CG_OP_SHL {
+                self.line("    shlq %cl, %rax");
+            } else {
+                if cg_is_signed(t) {
+                    self.line("    sarq %cl, %rax");
+                } else {
+                    self.line("    shrq %cl, %rax");
+                }
+            }
+            self.emit_normalize(t);
+            return;
+        }
+        if code == CG_OP_DIV || code == CG_OP_MOD {
+            self.line("    movq %rax, %rsi");
+            self.body.append("    movq ");
+            self.body.append_i64(lhs_off);
+            self.body.append("(%rbp), %rax\n");
+            if cg_is_signed(t) {
+                self.line("    cqto");
+                self.line("    idivq %rsi");
+            } else {
+                self.line("    xorl %edx, %edx");
+                self.line("    divq %rsi");
+            }
+            if code == CG_OP_MOD {
+                self.line("    movq %rdx, %rax");
+            }
+            self.emit_normalize(t);
+            return;
+        }
+        self.body.append("    movq ");
+        self.body.append_i64(lhs_off);
+        self.body.append("(%rbp), %rcx\n");
+        if code == CG_OP_ADD {
+            self.line("    addq %rcx, %rax");
+        } else if code == CG_OP_SUB {
+            self.line("    subq %rax, %rcx");
+            self.line("    movq %rcx, %rax");
+        } else if code == CG_OP_MUL {
+            self.line("    imulq %rcx, %rax");
+        } else if code == CG_OP_AND {
+            self.line("    andq %rcx, %rax");
+        } else if code == CG_OP_OR {
+            self.line("    orq %rcx, %rax");
+        } else if code == CG_OP_XOR {
+            self.line("    xorq %rcx, %rax");
+        } else if code == CG_OP_EQ || code == CG_OP_NE || code == CG_OP_LT || code == CG_OP_LE || code == CG_OP_GT || code == CG_OP_GE {
+            self.line("    cmpq %rax, %rcx");
+            let mut sgn: bool = cg_is_signed(t);
+            if code == CG_OP_EQ {
+                self.line("    sete %al");
+            } else if code == CG_OP_NE {
+                self.line("    setne %al");
+            } else if code == CG_OP_LT {
+                if sgn { self.line("    setl %al"); } else { self.line("    setb %al"); }
+            } else if code == CG_OP_LE {
+                if sgn { self.line("    setle %al"); } else { self.line("    setbe %al"); }
+            } else if code == CG_OP_GT {
+                if sgn { self.line("    setg %al"); } else { self.line("    seta %al"); }
+            } else {
+                if sgn { self.line("    setge %al"); } else { self.line("    setae %al"); }
+            }
+            self.line("    movzbq %al, %rax");
+            return;
+        }
+        self.emit_normalize(t);
+    }
+
+    fn emit_float_binop(self, code: i64, t: *Type, lhs_off: i64) -> void {
+        let is32: bool = t.bits == 32;
+        if is32 {
+            self.body.append("    movss ");
+        } else {
+            self.body.append("    movsd ");
+        }
+        self.body.append_i64(lhs_off);
+        self.body.append("(%rbp), %xmm1\n");
+        if code == CG_OP_ADD || code == CG_OP_SUB || code == CG_OP_MUL || code == CG_OP_DIV {
+            if is32 {
+                if code == CG_OP_ADD { self.line("    addss %xmm0, %xmm1"); }
+                else if code == CG_OP_SUB { self.line("    subss %xmm0, %xmm1"); }
+                else if code == CG_OP_MUL { self.line("    mulss %xmm0, %xmm1"); }
+                else { self.line("    divss %xmm0, %xmm1"); }
+                self.line("    movss %xmm1, %xmm0");
+            } else {
+                if code == CG_OP_ADD { self.line("    addsd %xmm0, %xmm1"); }
+                else if code == CG_OP_SUB { self.line("    subsd %xmm0, %xmm1"); }
+                else if code == CG_OP_MUL { self.line("    mulsd %xmm0, %xmm1"); }
+                else { self.line("    divsd %xmm0, %xmm1"); }
+                self.line("    movsd %xmm1, %xmm0");
+            }
+            return;
+        }
+        if is32 {
+            self.line("    ucomiss %xmm0, %xmm1");
+        } else {
+            self.line("    ucomisd %xmm0, %xmm1");
+        }
+        if code == CG_OP_EQ { self.line("    sete %al"); }
+        else if code == CG_OP_NE { self.line("    setne %al"); }
+        else if code == CG_OP_LT { self.line("    setb %al"); }
+        else if code == CG_OP_LE { self.line("    setbe %al"); }
+        else if code == CG_OP_GT { self.line("    seta %al"); }
+        else { self.line("    setae %al"); }
+        self.line("    movzbq %al, %rax");
+    }
+
+    fn compile_binary(self, e: *Expr, t: *Type) -> void {
+        if e.bop == BinOp.LAnd || e.bop == BinOp.LOr {
+            let short_lbl: i64 = self.new_label();
+            let end_lbl: i64 = self.new_label();
+            self.compile_expr(e.lhs);
+            self.line("    testq %rax, %rax");
+            if e.bop == BinOp.LAnd {
+                self.body.append("    je .Lcg");
+            } else {
+                self.body.append("    jne .Lcg");
+            }
+            self.body.append_i64(short_lbl);
+            self.body.push(10);
+            self.compile_expr(e.rhs);
+            self.line("    testq %rax, %rax");
+            if e.bop == BinOp.LAnd {
+                self.body.append("    je .Lcg");
+            } else {
+                self.body.append("    jne .Lcg");
+            }
+            self.body.append_i64(short_lbl);
+            self.body.push(10);
+            if e.bop == BinOp.LAnd {
+                self.line("    movl $1, %eax");
+            } else {
+                self.line("    xorl %eax, %eax");
+            }
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+            self.emit_lbl(short_lbl);
+            if e.bop == BinOp.LAnd {
+                self.line("    xorl %eax, %eax");
+            } else {
+                self.line("    movl $1, %eax");
+            }
+            self.emit_lbl(end_lbl);
+            return;
+        }
+        let code: i64 = cg_binop_code(e.bop);
+        let mut lt: *Type = sema_type_of_expr(self.ctx, self.fi, e.lhs);
+        let mut rt: *Type = sema_type_of_expr(self.ctx, self.fi, e.rhs);
+        if lt == null {
+            lt = t;
+        }
+        if rt == null {
+            rt = t;
+        }
+        if cg_is_float(lt) || cg_is_float(rt) {
+            let ft: *Type = lt;
+            let off: i64 = self.alloc_temp(8);
+            self.compile_expr(e.lhs);
+            if ft.bits == 32 {
+                self.body.append("    movss %xmm0, ");
+            } else {
+                self.body.append("    movsd %xmm0, ");
+            }
+            self.body.append_i64(off);
+            self.body.append("(%rbp)\n");
+            self.compile_expr(e.rhs);
+            self.emit_float_binop(code, ft, off);
+            return;
+        }
+        let lp: bool = cg_is_ptrish(lt) || lt.kind == SemTypeKind.Null;
+        let rp: bool = cg_is_ptrish(rt) || rt.kind == SemTypeKind.Null;
+        if (lp || rp) && (e.bop == BinOp.Add || e.bop == BinOp.Sub) {
+            if lp && rp && e.bop == BinOp.Sub {
+                let off: i64 = self.alloc_temp(8);
+                self.compile_expr(e.lhs);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                self.compile_expr(e.rhs);
+                self.body.append("    movq ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %rcx\n    subq %rax, %rcx\n    movq %rcx, %rax\n");
+                let esz: i64 = type_size(self.ctx, lt.base);
+                if esz > 1 {
+                    self.body.append("    movq $");
+                    self.body.append_i64(esz);
+                    self.body.append(", %rcx\n    cqto\n    idivq %rcx\n");
+                }
+                return;
+            }
+            let mut ptr_t: *Type = lt;
+            let mut ptr_is_lhs: bool = true;
+            if !lp {
+                ptr_t = rt;
+                ptr_is_lhs = false;
+            }
+            let esz: i64 = type_size(self.ctx, ptr_t.base);
+            let off: i64 = self.alloc_temp(8);
+            if ptr_is_lhs {
+                self.compile_expr(e.lhs);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                self.compile_expr(e.rhs);
+                if esz > 1 {
+                    self.body.append("    imulq $");
+                    self.body.append_i64(esz);
+                    self.body.append(", %rax, %rax\n");
+                }
+                self.body.append("    movq ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %rcx\n");
+                if e.bop == BinOp.Add {
+                    self.line("    addq %rcx, %rax");
+                } else {
+                    self.line("    subq %rax, %rcx");
+                    self.line("    movq %rcx, %rax");
+                }
+            } else {
+                self.compile_expr(e.lhs);
+                if esz > 1 {
+                    self.body.append("    imulq $");
+                    self.body.append_i64(esz);
+                    self.body.append(", %rax, %rax\n");
+                }
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                self.compile_expr(e.rhs);
+                self.body.append("    movq ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %rcx\n    addq %rcx, %rax\n");
+            }
+            return;
+        }
+        let off: i64 = self.alloc_temp(8);
+        self.compile_expr(e.lhs);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(off);
+        self.body.append("(%rbp)\n");
+        self.compile_expr(e.rhs);
+        let mut op_t: *Type = lt;
+        if (e.bop == BinOp.LAnd || e.bop == BinOp.LOr) {
+            op_t = t;
+        }
+        self.emit_int_binop(code, op_t, off);
+    }
+
+    fn store_rax_to_addr_type(self, t: *Type) -> void {
+        let sz: i64 = type_size(self.ctx, t);
+        if sz == 1 {
+            self.line("    movb %al, (%rcx)");
+        } else if sz == 2 {
+            self.line("    movw %ax, (%rcx)");
+        } else if sz == 4 {
+            self.line("    movl %eax, (%rcx)");
+        } else {
+            self.line("    movq %rax, (%rcx)");
+        }
+    }
+
+    fn compile_assign(self, e: *Expr, t: *Type) -> void {
+        let mut lt: *Type = sema_type_of_expr(self.ctx, self.fi, e.lhs);
+        if lt == null {
+            lt = t;
+        }
+        if e.aop == AssignOp.Assign {
+            if cg_is_agg(lt) {
+                let src_off: i64 = self.alloc_temp(8);
+                self.compile_expr(e.rhs);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(src_off);
+                self.body.append("(%rbp)\n");
+                self.lvalue_addr(e.lhs);
+                self.line("    movq %rax, %rdi");
+                self.body.append("    movq ");
+                self.body.append_i64(src_off);
+                self.body.append("(%rbp), %rsi\n    movq $");
+                self.body.append_i64(type_size(self.ctx, lt));
+                self.body.append(", %rcx\n    rep movsb\n    leaq -");
+                self.body.append_i64(type_size(self.ctx, lt));
+                self.body.append("(%rdi), %rax\n");
+                return;
+            }
+            if cg_is_float(lt) {
+                let off: i64 = self.alloc_temp(8);
+                self.compile_expr(e.rhs);
+                if lt.bits == 32 {
+                    self.body.append("    movss %xmm0, ");
+                } else {
+                    self.body.append("    movsd %xmm0, ");
+                }
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                self.lvalue_addr(e.lhs);
+                self.line("    movq %rax, %rcx");
+                if lt.bits == 32 {
+                    self.body.append("    movss ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp), %xmm0\n    movss %xmm0, (%rcx)\n");
+                } else {
+                    self.body.append("    movsd ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp), %xmm0\n    movsd %xmm0, (%rcx)\n");
+                }
+                return;
+            }
+            let off: i64 = self.alloc_temp(8);
+            self.compile_expr(e.rhs);
+            self.emit_normalize(lt);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp)\n");
+            self.lvalue_addr(e.lhs);
+            self.line("    movq %rax, %rcx");
+            self.body.append("    movq ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp), %rax\n");
+            self.store_rax_to_addr_type(lt);
+            return;
+        }
+        let code: i64 = cg_assignop_code(e.aop);
+        let addr_off: i64 = self.alloc_temp(8);
+        self.lvalue_addr(e.lhs);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(addr_off);
+        self.body.append("(%rbp)\n");
+        self.body.append("    movq ");
+        self.body.append_i64(addr_off);
+        self.body.append("(%rbp), %rax\n");
+        self.emit_load_addr(lt);
+        if cg_is_float(lt) {
+            let lhs_off: i64 = self.alloc_temp(8);
+            if lt.bits == 32 {
+                self.body.append("    movss %xmm0, ");
+            } else {
+                self.body.append("    movsd %xmm0, ");
+            }
+            self.body.append_i64(lhs_off);
+            self.body.append("(%rbp)\n");
+            self.compile_expr(e.rhs);
+            self.emit_float_binop(code, lt, lhs_off);
+            self.body.append("    movq ");
+            self.body.append_i64(addr_off);
+            self.body.append("(%rbp), %rcx\n");
+            if lt.bits == 32 {
+                self.line("    movss %xmm0, (%rcx)");
+            } else {
+                self.line("    movsd %xmm0, (%rcx)");
+            }
+            return;
+        }
+        let lhs_off: i64 = self.alloc_temp(8);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(lhs_off);
+        self.body.append("(%rbp)\n");
+        self.compile_expr(e.rhs);
+        if lt.kind == SemTypeKind.Ptr && (code == CG_OP_ADD || code == CG_OP_SUB) {
+            let esz: i64 = type_size(self.ctx, lt.base);
+            if esz > 1 {
+                self.body.append("    imulq $");
+                self.body.append_i64(esz);
+                self.body.append(", %rax, %rax\n");
+            }
+            self.body.append("    movq ");
+            self.body.append_i64(lhs_off);
+            self.body.append("(%rbp), %rcx\n");
+            if code == CG_OP_ADD {
+                self.line("    addq %rcx, %rax");
+            } else {
+                self.line("    subq %rax, %rcx");
+                self.line("    movq %rcx, %rax");
+            }
+        } else {
+            self.emit_int_binop(code, lt, lhs_off);
+        }
+        self.body.append("    movq ");
+        self.body.append_i64(addr_off);
+        self.body.append("(%rbp), %rcx\n");
+        self.store_rax_to_addr_type(lt);
+    }
+
+    fn compile_cast(self, e: *Expr, t: *Type) -> void {
+        let st: *Type = sema_type_of_expr(self.ctx, self.fi, e.lhs);
+        if st == null {
+            self.fail("codegen: cast source has no type", e.line);
+            return;
+        }
+        if cg_is_agg(t) {
+            self.fail("codegen: cast to aggregate type is not supported", e.line);
+            return;
+        }
+        self.compile_expr(e.lhs);
+        if cg_is_float(st) {
+            if cg_is_float(t) {
+                if st.bits == 32 && t.bits != 32 {
+                    self.line("    cvtss2sd %xmm0, %xmm0");
+                } else if st.bits != 32 && t.bits == 32 {
+                    self.line("    cvtsd2ss %xmm0, %xmm0");
+                }
+                return;
+            }
+            if st.bits == 32 {
+                self.line("    cvttss2siq %xmm0, %rax");
+            } else {
+                self.line("    cvttsd2siq %xmm0, %rax");
+            }
+            if t.kind == SemTypeKind.Bool {
+                self.line("    testq %rax, %rax");
+                self.line("    setne %al");
+                self.line("    movzbq %al, %rax");
+            } else {
+                self.emit_normalize(t);
+            }
+            return;
+        }
+        if cg_is_float(t) {
+            if t.bits == 32 {
+                self.line("    cvtsi2ssq %rax, %xmm0");
+            } else {
+                self.line("    cvtsi2sdq %rax, %xmm0");
+            }
+            return;
+        }
+        if t.kind == SemTypeKind.Bool {
+            self.line("    testq %rax, %rax");
+            self.line("    setne %al");
+            self.line("    movzbq %al, %rax");
+            return;
+        }
+        if cg_is_ptrish(t) {
+            return;
+        }
+        self.emit_normalize(t);
+    }
+
+    fn zero_slot(self, off: i64, size: i64) -> void {
+        let mut n: i64 = size;
+        if n < 8 {
+            n = 8;
+        }
+        n = ((n + 7) / 8) * 8;
+        let mut i: i64 = 0;
+        while i < n {
+            self.body.append("    movq $0, ");
+            self.body.append_i64(off + i);
+            self.body.append("(%rbp)\n");
+            i += 8;
+        }
+    }
+
+    fn store_value_to_slot_off(self, off: i64, t: *Type) -> void {
+        if cg_is_agg(t) {
+            self.body.append("    leaq ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp), %rdi\n    movq %rax, %rsi\n    movq $");
+            self.body.append_i64(type_size(self.ctx, t));
+            self.body.append(", %rcx\n    rep movsb\n");
+            return;
+        }
+        if cg_is_float(t) {
+            if t.bits == 32 {
+                self.body.append("    movss %xmm0, ");
+            } else {
+                self.body.append("    movsd %xmm0, ");
+            }
+            self.body.append_i64(off);
+            self.body.append("(%rbp)\n");
+            return;
+        }
+        let sz: i64 = type_size(self.ctx, t);
+        if sz == 1 {
+            self.body.append("    movb %al, ");
+        } else if sz == 2 {
+            self.body.append("    movw %ax, ");
+        } else if sz == 4 {
+            self.body.append("    movl %eax, ");
+        } else {
+            self.body.append("    movq %rax, ");
+        }
+        self.body.append_i64(off);
+        self.body.append("(%rbp)\n");
+    }
+
+    fn compile_struct_lit(self, e: *Expr, t: *Type) -> void {
+        let si: *StructInfo = sema_type_struct_info(self.ctx, t);
+        if si == null {
+            self.fail("codegen: struct literal has no struct info", e.line);
+            return;
+        }
+        let sz: i64 = type_size(self.ctx, t);
+        let al: i64 = type_align(self.ctx, t);
+        let off: i64 = self.alloc_slot(sz, al);
+        self.zero_slot(off, sz);
+        if si.has_vtable {
+            self.body.append("    leaq .Lcgvt");
+            self.body.append_i64(si.id);
+            self.body.append("(%rip), %rax\n    movq %rax, ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp)\n");
+        }
+        let li: *LiteralInfo = sema_literal_of_expr(self.ctx, self.fi, e);
+        let mut fi_idx: i64 = 0;
+        let mut flds: Vector<*FieldInfo> = si.fields;
+        while fi_idx < flds.size() {
+            let fld: *FieldInfo = flds.get(fi_idx);
+            let mut expr: *Expr = null;
+            if li != null {
+                let mut k: i64 = 0;
+                let mut kk: Vector<i64> = li.field_indexes;
+                while k < kk.size() {
+                    if kk.get(k) == fi_idx {
+                        expr = e.args.get(k);
+                    }
+                    k += 1;
+                }
+            }
+            if expr == null {
+                expr = fld.default_expr;
+            }
+            if expr != null {
+                self.compile_expr(expr);
+                self.store_value_to_slot_off(off + fld.offset, fld.type);
+            }
+            fi_idx += 1;
+        }
+        self.body.append("    leaq ");
+        self.body.append_i64(off);
+        self.body.append("(%rbp), %rax\n");
+    }
+
+    fn compile_array_lit(self, e: *Expr, t: *Type) -> void {
+        let esz: i64 = type_size(self.ctx, t.base);
+        let sz: i64 = type_size(self.ctx, t);
+        let al: i64 = type_align(self.ctx, t);
+        let off: i64 = self.alloc_slot(sz, al);
+        self.zero_slot(off, sz);
+        if e.repeat {
+            let cnt: i64 = t.array_len;
+            if cg_is_agg(t.base) {
+                let src_off: i64 = self.alloc_temp(8);
+                self.compile_expr(e.lhs);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(src_off);
+                self.body.append("(%rbp)\n");
+                let mut i: i64 = 0;
+                while i < cnt {
+                    self.body.append("    leaq ");
+                    self.body.append_i64(off + i * esz);
+                    self.body.append("(%rbp), %rdi\n    movq ");
+                    self.body.append_i64(src_off);
+                    self.body.append("(%rbp), %rsi\n    movq $");
+                    self.body.append_i64(esz);
+                    self.body.append(", %rcx\n    rep movsb\n");
+                    i += 1;
+                }
+            } else {
+                let elem_off: i64 = self.alloc_temp(8);
+                self.compile_expr(e.lhs);
+                self.store_value_to_slot_off(elem_off, t.base);
+                let mut i2: i64 = 0;
+                while i2 < cnt {
+                    self.emit_load_slot(elem_off, t.base);
+                    self.store_value_to_slot_off(off + i2 * esz, t.base);
+                    i2 += 1;
+                }
+            }
+        } else {
+            let mut i3: i64 = 0;
+            let mut args: Vector<*Expr> = e.args;
+            while i3 < args.size() {
+                self.compile_expr(args.get(i3));
+                self.store_value_to_slot_off(off + i3 * esz, t.base);
+                i3 += 1;
+            }
+        }
+        self.body.append("    leaq ");
+        self.body.append_i64(off);
+        self.body.append("(%rbp), %rax\n");
+    }
+
+    fn compile_slice_expr(self, e: *Expr, t: *Type) -> void {
+        let bt: *Type = sema_type_of_expr(self.ctx, self.fi, e.lhs);
+        let esz: i64 = type_size(self.ctx, t.base);
+        let tmp: i64 = self.alloc_temp(16);
+        let base_off: i64 = self.alloc_temp(8);
+        let lo_off: i64 = self.alloc_temp(8);
+        let hi_off: i64 = self.alloc_temp(8);
+        if bt != null && bt.kind == SemTypeKind.Array {
+            self.eval_agg_addr(e.lhs);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(base_off);
+            self.body.append("(%rbp)\n");
+        } else if bt != null && bt.kind == SemTypeKind.Ptr {
+            self.compile_expr(e.lhs);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(base_off);
+            self.body.append("(%rbp)\n");
+        } else if bt != null && bt.kind == SemTypeKind.Slice {
+            self.eval_agg_addr(e.lhs);
+            self.line("    movq (%rax), %rax");
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(base_off);
+            self.body.append("(%rbp)\n");
+        } else {
+            self.fail("codegen: unsupported slice base", e.line);
+            return;
+        }
+        self.compile_expr(e.rhs);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(lo_off);
+        self.body.append("(%rbp)\n");
+        self.compile_expr(e.rhs2);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(hi_off);
+        self.body.append("(%rbp)\n");
+        self.body.append("    movq ");
+        self.body.append_i64(lo_off);
+        self.body.append("(%rbp), %rax\n");
+        if esz > 1 {
+            self.body.append("    imulq $");
+            self.body.append_i64(esz);
+            self.body.append(", %rax, %rax\n");
+        }
+        self.body.append("    movq ");
+        self.body.append_i64(base_off);
+        self.body.append("(%rbp), %rcx\n    addq %rcx, %rax\n");
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(tmp);
+        self.body.append("(%rbp)\n");
+        self.body.append("    movq ");
+        self.body.append_i64(hi_off);
+        self.body.append("(%rbp), %rax\n    movq ");
+        self.body.append_i64(lo_off);
+        self.body.append("(%rbp), %rcx\n    subq %rcx, %rax\n");
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(tmp + 8);
+        self.body.append("(%rbp)\n");
+        self.body.append("    leaq ");
+        self.body.append_i64(tmp);
+        self.body.append("(%rbp), %rax\n");
+    }
+
+    fn int_reg_name(self, idx: i64) -> *u8 {
+        if idx == 0 { return "%rdi"; }
+        if idx == 1 { return "%rsi"; }
+        if idx == 2 { return "%rdx"; }
+        if idx == 3 { return "%rcx"; }
+        if idx == 4 { return "%r8"; }
+        if idx == 5 { return "%r9"; }
+        return "%r10";
+    }
+
+    fn syscall_reg_name(self, idx: i64) -> *u8 {
+        if idx == 1 { return "%rdi"; }
+        if idx == 2 { return "%rsi"; }
+        if idx == 3 { return "%rdx"; }
+        if idx == 4 { return "%r10"; }
+        if idx == 5 { return "%r8"; }
+        return "%r9";
+    }
+
+    fn compile_expr_in_fi(self, e: *Expr, fi2: *FuncInfo) -> void {
+        let saved: *FuncInfo = self.fi;
+        self.fi = fi2;
+        self.compile_expr(e);
+        self.fi = saved;
+    }
+
+    fn compile_syscall(self, e: *Expr, ci: *CallInfo) -> void {
+        let offs: Vector<i64> = Vector<i64>.new();
+        let mut ov: Vector<i64> = offs;
+        let mut j: i64 = 0;
+        let mut ao: Vector<i64> = ci.arg_order;
+        while j < ao.size() {
+            let ai: i64 = ao.get(j);
+            let ex: *Expr = e.args.get(ai);
+            let off: i64 = self.alloc_temp(8);
+            self.compile_expr(ex);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(off);
+            self.body.append("(%rbp)\n");
+            ov.push(off);
+            j += 1;
+        }
+        if ov.size() > 0 {
+            self.body.append("    movq ");
+            self.body.append_i64(ov.get(0));
+            self.body.append("(%rbp), %rax\n");
+        }
+        j = 1;
+        while j < ov.size() && j < 7 {
+            self.body.append("    movq ");
+            self.body.append_i64(ov.get(j));
+            self.body.append("(%rbp), ");
+            self.body.append(self.syscall_reg_name(j));
+            self.body.push(10);
+            j += 1;
+        }
+        self.line("    syscall");
+    }
+
+    fn compile_interface_wrap(self, e: *Expr, t: *Type) -> void {
+        let tmp: i64 = self.alloc_temp(16);
+        self.zero_slot(tmp, 16);
+        let mut inner: *Expr = e;
+        if e.kind == ExprKind.Cast {
+            inner = e.lhs;
+        }
+        if inner == null || inner.kind == ExprKind.NullLit || (e.kind == ExprKind.NullLit) {
+            self.body.append("    leaq ");
+            self.body.append_i64(tmp);
+            self.body.append("(%rbp), %rax\n");
+            return;
+        }
+        let mut cls_t: *Type = null;
+        if e.kind == ExprKind.AddrOf {
+            cls_t = sema_type_of_expr(self.ctx, self.fi, e.lhs);
+            self.lvalue_addr(e.lhs);
+        } else if e.kind == ExprKind.Cast {
+            let st: *Type = sema_type_of_expr(self.ctx, self.fi, inner);
+            if st != null && st.kind == SemTypeKind.Ptr {
+                cls_t = st.base;
+            }
+            self.compile_expr(inner);
+        } else {
+            let sym: *Symbol = sema_sym_of_expr(self.ctx, self.fi, e);
+            if sym != null && sym.type != null && sym.type.kind == SemTypeKind.Ptr {
+                cls_t = sym.type.base;
+                self.lvalue_addr(e);
+                self.emit_load_addr(sym.type);
+            } else {
+                self.compile_expr(e);
+            }
+        }
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(tmp);
+        self.body.append("(%rbp)\n");
+        if cls_t != null {
+            let csi: *StructInfo = sema_type_struct_info(self.ctx, cls_t);
+            let isi: *StructInfo = sema_type_struct_info(self.ctx, t);
+            if csi != null && isi != null {
+                self.body.append("    leaq .Lcgit");
+                self.body.append_i64(csi.id);
+                self.body.append("_");
+                self.body.append_i64(isi.id);
+                self.body.append("(%rip), %rax\n    movq %rax, ");
+                self.body.append_i64(tmp + 8);
+                self.body.append("(%rbp)\n");
+            } else {
+                self.fail("codegen: interface wrap missing struct info", e.line);
+                return;
+            }
+        }
+        self.body.append("    leaq ");
+        self.body.append_i64(tmp);
+        self.body.append("(%rbp), %rax\n");
+    }
+
+    fn compile_interface_call(self, e: *Expr, t: *Type, ci: *CallInfo) -> void {
+        let mut fi2: *FuncInfo = null;
+        if ci.func_info_id >= 0 {
+            fi2 = sema_ctx_func_info(self.ctx, ci.func_info_id);
+        }
+        if fi2 == null && ci.callee_sym >= 0 {
+            let sym: *Symbol = sema_ctx_symbol(self.ctx, ci.callee_sym);
+            if sym != null && sym.func_info >= 0 {
+                fi2 = sema_ctx_func_info(self.ctx, sym.func_info);
+            }
+        }
+        if fi2 == null {
+            self.fail("codegen: interface call has no signature", e.line);
+            return;
+        }
+        let offs: Vector<i64> = Vector<i64>.new();
+        let isfl: Vector<i64> = Vector<i64>.new();
+        let fszs: Vector<i64> = Vector<i64>.new();
+        let mut ov: Vector<i64> = offs;
+        let mut iv: Vector<i64> = isfl;
+        let mut sv: Vector<i64> = fszs;
+        let mut ret_agg_off: i64 = -1;
+        if cg_is_agg(t) {
+            ret_agg_off = self.alloc_slot(type_size(self.ctx, t), type_align(self.ctx, t));
+            let hoff: i64 = self.alloc_temp(8);
+            self.body.append("    leaq ");
+            self.body.append_i64(ret_agg_off);
+            self.body.append("(%rbp), %rax\n    movq %rax, ");
+            self.body.append_i64(hoff);
+            self.body.append("(%rbp)\n");
+            ov.push(hoff);
+            iv.push(0);
+            sv.push(8);
+        }
+        let mut mbase: *Expr = null;
+        if e.lhs != null && e.lhs.kind == ExprKind.Member {
+            mbase = e.lhs.lhs;
+        }
+        if mbase == null {
+            self.fail("codegen: interface call missing receiver", e.line);
+            return;
+        }
+        let bt: *Type = sema_type_of_expr(self.ctx, self.fi, mbase);
+        if bt != null && bt.kind == SemTypeKind.Ptr {
+            self.compile_expr(mbase);
+        } else {
+            self.eval_agg_addr(mbase);
+        }
+        let desc_off: i64 = self.alloc_temp(8);
+        let data_off: i64 = self.alloc_temp(8);
+        let target_off: i64 = self.alloc_temp(8);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(desc_off);
+        self.body.append("(%rbp)\n    movq (%rax), %rcx\n    movq %rcx, ");
+        self.body.append_i64(data_off);
+        self.body.append("(%rbp)\n    movq 8(%rax), %rdx\n    movq ");
+        self.body.append_i64(ci.interface_slot * 8);
+        self.body.append("(%rdx), %rdx\n    movq %rdx, ");
+        self.body.append_i64(target_off);
+        self.body.append("(%rbp)\n");
+        ov.push(data_off);
+        iv.push(0);
+        sv.push(8);
+        let mut ao: Vector<i64> = ci.arg_order;
+        let mut j: i64 = 0;
+        while j < ao.size() {
+            let ai: i64 = ao.get(j);
+            let mut pt: *Type = null;
+            let mut ex: *Expr = null;
+            let mut use_fi: *FuncInfo = self.fi;
+            if j < ci.num_params {
+                if 1 + j < fi2.param_types.size() {
+                    pt = fi2.param_types.get(1 + j);
+                }
+                if ai < 0 {
+                    if 1 + j < fi2.func.params.size() {
+                        ex = fi2.func.params.get(1 + j).default_expr;
+                        use_fi = fi2;
+                    }
+                } else if ai < e.args.size() {
+                    ex = e.args.get(ai);
+                }
+            } else if ai >= 0 && ai < e.args.size() {
+                ex = e.args.get(ai);
+                pt = sema_type_of_expr(self.ctx, self.fi, ex);
+            }
+            if ex == null {
+                self.fail("codegen: missing interface call argument", e.line);
+                return;
+            }
+            let off: i64 = self.alloc_temp(8);
+            if pt != null && cg_is_agg(pt) {
+                self.compile_expr_in_fi(ex, use_fi);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                ov.push(off);
+                iv.push(0);
+                sv.push(8);
+            } else if pt != null && cg_is_float(pt) {
+                self.compile_expr_in_fi(ex, use_fi);
+                if pt.bits == 32 {
+                    self.body.append("    movss %xmm0, ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp)\n");
+                    ov.push(off);
+                    iv.push(1);
+                    sv.push(4);
+                } else {
+                    self.body.append("    movsd %xmm0, ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp)\n");
+                    ov.push(off);
+                    iv.push(1);
+                    sv.push(8);
+                }
+            } else {
+                self.compile_expr_in_fi(ex, use_fi);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                ov.push(off);
+                iv.push(0);
+                sv.push(8);
+            }
+            j += 1;
+        }
+        let stk: i64 = self.load_call_args(&ov, &iv, &sv);
+        self.body.append("    movq ");
+        self.body.append_i64(target_off);
+        self.body.append("(%rbp), %r11\n    call *%r11\n");
+        if stk > 0 {
+            self.body.append("    addq $");
+            self.body.append_i64(stk);
+            self.body.append(", %rsp\n");
+        }
+        if cg_is_agg(t) {
+            self.body.append("    leaq ");
+            self.body.append_i64(ret_agg_off);
+            self.body.append("(%rbp), %rax\n");
+        } else if !cg_is_float(t) {
+            self.emit_normalize(t);
+        }
+    }
+
+    fn compile_virtual_call(self, e: *Expr, t: *Type, ci: *CallInfo) -> void {
+        let mut fi2: *FuncInfo = null;
+        if ci.func_info_id >= 0 {
+            fi2 = sema_ctx_func_info(self.ctx, ci.func_info_id);
+        }
+        if fi2 == null && ci.callee_sym >= 0 {
+            let sym: *Symbol = sema_ctx_symbol(self.ctx, ci.callee_sym);
+            if sym != null && sym.func_info >= 0 {
+                fi2 = sema_ctx_func_info(self.ctx, sym.func_info);
+            }
+        }
+        if fi2 == null {
+            self.fail("codegen: virtual call has no signature", e.line);
+            return;
+        }
+        let offs: Vector<i64> = Vector<i64>.new();
+        let isfl: Vector<i64> = Vector<i64>.new();
+        let fszs: Vector<i64> = Vector<i64>.new();
+        let mut ov: Vector<i64> = offs;
+        let mut iv: Vector<i64> = isfl;
+        let mut sv: Vector<i64> = fszs;
+        let mut ret_agg_off: i64 = -1;
+        if cg_is_agg(t) {
+            ret_agg_off = self.alloc_slot(type_size(self.ctx, t), type_align(self.ctx, t));
+            let hoff: i64 = self.alloc_temp(8);
+            self.body.append("    leaq ");
+            self.body.append_i64(ret_agg_off);
+            self.body.append("(%rbp), %rax\n    movq %rax, ");
+            self.body.append_i64(hoff);
+            self.body.append("(%rbp)\n");
+            ov.push(hoff);
+            iv.push(0);
+            sv.push(8);
+        }
+        let mut mbase: *Expr = null;
+        if e.lhs != null && e.lhs.kind == ExprKind.Member {
+            mbase = e.lhs.lhs;
+        }
+        if mbase == null {
+            self.fail("codegen: virtual call missing receiver", e.line);
+            return;
+        }
+        if ci.recv_mode == 1 {
+            self.compile_expr(mbase);
+        } else {
+            self.eval_agg_addr(mbase);
+        }
+        let recv_off: i64 = self.alloc_temp(8);
+        let target_off: i64 = self.alloc_temp(8);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(recv_off);
+        self.body.append("(%rbp)\n    movq (%rax), %rax\n    movq ");
+        self.body.append_i64(ci.virtual_slot * 8);
+        self.body.append("(%rax), %rax\n    movq %rax, ");
+        self.body.append_i64(target_off);
+        self.body.append("(%rbp)\n");
+        ov.push(recv_off);
+        iv.push(0);
+        sv.push(8);
+        let mut ao: Vector<i64> = ci.arg_order;
+        let mut j: i64 = 0;
+        while j < ao.size() {
+            let ai: i64 = ao.get(j);
+            let mut pt: *Type = null;
+            let mut ex: *Expr = null;
+            let mut use_fi: *FuncInfo = self.fi;
+            if j < ci.num_params {
+                if 1 + j < fi2.param_types.size() {
+                    pt = fi2.param_types.get(1 + j);
+                }
+                if ai < 0 {
+                    if 1 + j < fi2.func.params.size() {
+                        ex = fi2.func.params.get(1 + j).default_expr;
+                        use_fi = fi2;
+                    }
+                } else if ai < e.args.size() {
+                    ex = e.args.get(ai);
+                }
+            } else if ai >= 0 && ai < e.args.size() {
+                ex = e.args.get(ai);
+                pt = sema_type_of_expr(self.ctx, self.fi, ex);
+            }
+            if ex == null {
+                self.fail("codegen: missing virtual call argument", e.line);
+                return;
+            }
+            let off: i64 = self.alloc_temp(8);
+            if pt != null && cg_is_agg(pt) {
+                self.compile_expr_in_fi(ex, use_fi);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                ov.push(off);
+                iv.push(0);
+                sv.push(8);
+            } else if pt != null && cg_is_float(pt) {
+                self.compile_expr_in_fi(ex, use_fi);
+                if pt.bits == 32 {
+                    self.body.append("    movss %xmm0, ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp)\n");
+                    ov.push(off);
+                    iv.push(1);
+                    sv.push(4);
+                } else {
+                    self.body.append("    movsd %xmm0, ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp)\n");
+                    ov.push(off);
+                    iv.push(1);
+                    sv.push(8);
+                }
+            } else {
+                self.compile_expr_in_fi(ex, use_fi);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                ov.push(off);
+                iv.push(0);
+                sv.push(8);
+            }
+            j += 1;
+        }
+        let stk: i64 = self.load_call_args(&ov, &iv, &sv);
+        self.body.append("    movq ");
+        self.body.append_i64(target_off);
+        self.body.append("(%rbp), %r11\n    call *%r11\n");
+        if stk > 0 {
+            self.body.append("    addq $");
+            self.body.append_i64(stk);
+            self.body.append(", %rsp\n");
+        }
+        if cg_is_agg(t) {
+            self.body.append("    leaq ");
+            self.body.append_i64(ret_agg_off);
+            self.body.append("(%rbp), %rax\n");
+        } else if !cg_is_float(t) {
+            self.emit_normalize(t);
+        }
+    }
+
+    fn compile_variant_construct(self, e: *Expr, t: *Type, ci: *CallInfo) -> void {
+        let si: *StructInfo = sema_type_struct_info(self.ctx, t);
+        if si == null || ci.variant_index < 0 || ci.variant_index >= si.variants.size() {
+            self.fail("codegen: invalid tagged enum variant", e.line);
+            return;
+        }
+        let var: *VariantInfo = si.variants.get(ci.variant_index);
+        let sz: i64 = type_size(self.ctx, t);
+        let al: i64 = type_align(self.ctx, t);
+        let off: i64 = self.alloc_slot(sz, al);
+        self.zero_slot(off, sz);
+        self.body.append("    movq $");
+        self.body.append_i64(ci.variant_index);
+        self.body.append(", ");
+        self.body.append_i64(off);
+        self.body.append("(%rbp)\n");
+        let mut k: i64 = 0;
+        while k < e.args.size() && k < var.fields.size() {
+            let ft: *Type = var.fields.get(k);
+            self.compile_expr(e.args.get(k));
+            self.store_value_to_slot_off(off + 8 + var.offsets.get(k), ft);
+            k += 1;
+        }
+        self.body.append("    leaq ");
+        self.body.append_i64(off);
+        self.body.append("(%rbp), %rax\n");
+    }
+
+    fn compile_call(self, e: *Expr, t: *Type) -> void {
+        let ci: *CallInfo = sema_call_of_expr(self.ctx, self.fi, e);
+        if ci == null {
+            self.fail("codegen: call has no CallInfo", e.line);
+            return;
+        }
+        if ci.is_syscall {
+            self.compile_syscall(e, ci);
+            return;
+        }
+        if ci.is_variant {
+            self.compile_variant_construct(e, t, ci);
+            return;
+        }
+        if ci.is_interface {
+            self.compile_interface_call(e, t, ci);
+            return;
+        }
+        if ci.is_virtual {
+            self.compile_virtual_call(e, t, ci);
+            return;
+        }
+        if ci.is_indirect {
+            let ft: *Type = ci.callee_type;
+            if ft == null {
+                self.fail("codegen: indirect call has no type", e.line);
+                return;
+            }
+            let target_off: i64 = self.alloc_temp(8);
+            let env_off: i64 = self.alloc_temp(8);
+            self.compile_expr(e.lhs);
+            if ci.is_closure {
+                self.body.append("    movq (%rax), %rcx\n    movq %rcx, ");
+                self.body.append_i64(target_off);
+                self.body.append("(%rbp)\n    movq 8(%rax), %rcx\n    movq %rcx, ");
+                self.body.append_i64(env_off);
+                self.body.append("(%rbp)\n");
+            } else {
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(target_off);
+                self.body.append("(%rbp)\n");
+            }
+            let offs: Vector<i64> = Vector<i64>.new();
+            let isfl: Vector<i64> = Vector<i64>.new();
+            let fszs: Vector<i64> = Vector<i64>.new();
+            let mut ov: Vector<i64> = offs;
+            let mut iv: Vector<i64> = isfl;
+            let mut sv: Vector<i64> = fszs;
+            let mut ret_agg_off2: i64 = -1;
+            if cg_is_agg(t) {
+                ret_agg_off2 = self.alloc_slot(type_size(self.ctx, t), type_align(self.ctx, t));
+                let hoff2: i64 = self.alloc_temp(8);
+                self.body.append("    leaq ");
+                self.body.append_i64(ret_agg_off2);
+                self.body.append("(%rbp), %rax\n    movq %rax, ");
+                self.body.append_i64(hoff2);
+                self.body.append("(%rbp)\n");
+                ov.push(hoff2);
+                iv.push(0);
+                sv.push(8);
+            }
+            let mut j: i64 = 0;
+            let mut ao: Vector<i64> = ci.arg_order;
+            while j < ao.size() {
+                let ai: i64 = ao.get(j);
+                let ex: *Expr = e.args.get(ai);
+                let mut pt: *Type = null;
+                if j < ft.params.size() {
+                    pt = ft.params.get(j);
+                }
+                if pt == null {
+                    pt = sema_type_of_expr(self.ctx, self.fi, ex);
+                }
+                let off: i64 = self.alloc_temp(8);
+                self.compile_expr(ex);
+                if cg_is_float(pt) {
+                    if pt.bits == 32 {
+                        self.body.append("    movss %xmm0, ");
+                        self.body.append_i64(off);
+                        self.body.append("(%rbp)\n");
+                        ov.push(off);
+                        iv.push(1);
+                        sv.push(4);
+                    } else {
+                        self.body.append("    movsd %xmm0, ");
+                        self.body.append_i64(off);
+                        self.body.append("(%rbp)\n");
+                        ov.push(off);
+                        iv.push(1);
+                        sv.push(8);
+                    }
+                } else {
+                    self.body.append("    movq %rax, ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp)\n");
+                    ov.push(off);
+                    iv.push(0);
+                    sv.push(8);
+                }
+                j += 1;
+            }
+            let stk: i64 = self.load_call_args(&ov, &iv, &sv);
+            if ci.is_closure {
+                self.body.append("    movq ");
+                self.body.append_i64(env_off);
+                self.body.append("(%rbp), %r10\n");
+            }
+            self.body.append("    movq ");
+            self.body.append_i64(target_off);
+            self.body.append("(%rbp), %r11\n    call *%r11\n");
+            if stk > 0 {
+                self.body.append("    addq $");
+                self.body.append_i64(stk);
+                self.body.append(", %rsp\n");
+            }
+            if cg_is_agg(t) {
+                self.body.append("    leaq ");
+                self.body.append_i64(ret_agg_off2);
+                self.body.append("(%rbp), %rax\n");
+            } else if !cg_is_float(t) {
+                self.emit_normalize(t);
+            }
+            return;
+        }
+        let mut fi2: *FuncInfo = null;
+        if ci.func_info_id >= 0 {
+            fi2 = sema_ctx_func_info(self.ctx, ci.func_info_id);
+        }
+        if fi2 == null && ci.callee_sym >= 0 {
+            let sym: *Symbol = sema_ctx_symbol(self.ctx, ci.callee_sym);
+            if sym != null && sym.func_info >= 0 {
+                fi2 = sema_ctx_func_info(self.ctx, sym.func_info);
+            }
+        }
+        if fi2 == null && e.lhs != null && e.lhs.kind == ExprKind.Ident {
+            fi2 = sema_func_info_by_name(self.ctx, e.lhs.name.cstr());
+        }
+        if fi2 == null {
+            self.fail("codegen: cannot resolve direct call target", e.line);
+            return;
+        }
+        let mut first: i64 = 0;
+        if ci.is_method {
+            first = 1;
+        }
+        let nparams: i64 = ci.num_params;
+        let offs: Vector<i64> = Vector<i64>.new();
+        let isfl: Vector<i64> = Vector<i64>.new();
+        let fszs: Vector<i64> = Vector<i64>.new();
+        let mut ov: Vector<i64> = offs;
+        let mut iv: Vector<i64> = isfl;
+        let mut sv: Vector<i64> = fszs;
+        let mut ret_agg_off: i64 = -1;
+        if cg_is_agg(t) {
+            ret_agg_off = self.alloc_slot(type_size(self.ctx, t), type_align(self.ctx, t));
+            let hoff: i64 = self.alloc_temp(8);
+            self.body.append("    leaq ");
+            self.body.append_i64(ret_agg_off);
+            self.body.append("(%rbp), %rax\n    movq %rax, ");
+            self.body.append_i64(hoff);
+            self.body.append("(%rbp)\n");
+            ov.push(hoff);
+            iv.push(0);
+            sv.push(8);
+        }
+        if ci.is_method {
+            let mut mbase: *Expr = null;
+            if e.lhs != null && e.lhs.kind == ExprKind.Member {
+                mbase = e.lhs.lhs;
+            }
+            if mbase == null {
+                self.fail("codegen: method call missing receiver", e.line);
+                return;
+            }
+            if ci.recv_mode == 1 {
+                self.compile_expr(mbase);
+            } else {
+                self.eval_agg_addr(mbase);
+            }
+            let roff: i64 = self.alloc_temp(8);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(roff);
+            self.body.append("(%rbp)\n");
+            ov.push(roff);
+            iv.push(0);
+            sv.push(8);
+        }
+        let mut ao: Vector<i64> = ci.arg_order;
+        let mut j: i64 = 0;
+        while j < ao.size() {
+            let ai: i64 = ao.get(j);
+            let mut pt: *Type = null;
+            let mut ex: *Expr = null;
+            let mut use_fi: *FuncInfo = self.fi;
+            if j < nparams {
+                if first + j < fi2.param_types.size() {
+                    pt = fi2.param_types.get(first + j);
+                }
+                if ai < 0 {
+                    if first + j < fi2.func.params.size() {
+                        ex = fi2.func.params.get(first + j).default_expr;
+                        use_fi = fi2;
+                    }
+                } else if ai < e.args.size() {
+                    ex = e.args.get(ai);
+                }
+            } else {
+                if ai >= 0 && ai < e.args.size() {
+                    ex = e.args.get(ai);
+                    pt = sema_type_of_expr(self.ctx, self.fi, ex);
+                }
+            }
+            if ex == null {
+                self.fail("codegen: missing call argument", e.line);
+                return;
+            }
+            let off: i64 = self.alloc_temp(8);
+            if pt != null && cg_is_agg(pt) {
+                self.compile_expr_in_fi(ex, use_fi);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                ov.push(off);
+                iv.push(0);
+                sv.push(8);
+            } else if pt != null && cg_is_float(pt) {
+                self.compile_expr_in_fi(ex, use_fi);
+                if pt.bits == 32 {
+                    self.body.append("    movss %xmm0, ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp)\n");
+                    ov.push(off);
+                    iv.push(1);
+                    sv.push(4);
+                } else {
+                    self.body.append("    movsd %xmm0, ");
+                    self.body.append_i64(off);
+                    self.body.append("(%rbp)\n");
+                    ov.push(off);
+                    iv.push(1);
+                    sv.push(8);
+                }
+            } else {
+                self.compile_expr_in_fi(ex, use_fi);
+                if pt != null && !cg_is_agg(pt) && !cg_is_float(pt) && !cg_is_ptrish(pt) && pt.kind != SemTypeKind.Null {
+                    self.emit_normalize(pt);
+                }
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp)\n");
+                ov.push(off);
+                iv.push(0);
+                sv.push(8);
+            }
+            j += 1;
+        }
+        let stk2: i64 = self.load_call_args(&ov, &iv, &sv);
+        self.body.append("    call ");
+        self.body.append(fi2.name.cstr());
+        self.body.push(10);
+        if stk2 > 0 {
+            self.body.append("    addq $");
+            self.body.append_i64(stk2);
+            self.body.append(", %rsp\n");
+        }
+        if cg_is_agg(t) {
+            self.body.append("    leaq ");
+            self.body.append_i64(ret_agg_off);
+            self.body.append("(%rbp), %rax\n");
+        } else if !cg_is_float(t) {
+            self.emit_normalize(t);
+        }
+    }
+
+    fn load_call_args(self, offs: *Vector<i64>, isfl: *Vector<i64>, fszs: *Vector<i64>) -> i64 {
+        let mut ov: Vector<i64> = *offs;
+        let mut iv: Vector<i64> = *isfl;
+        let mut sv: Vector<i64> = *fszs;
+        let mut stack_pos: Vector<i64> = Vector<i64>.new();
+        let mut i: i64 = 0;
+        while i < ov.size() {
+            stack_pos.push(-1);
+            i += 1;
+        }
+        let mut int_idx: i64 = 0;
+        let mut xmm_idx: i64 = 0;
+        let mut nstack: i64 = 0;
+        i = 0;
+        while i < ov.size() {
+            if iv.get(i) == 1 {
+                if xmm_idx < 8 {
+                    xmm_idx += 1;
+                } else {
+                    stack_pos.set(i, nstack);
+                    nstack += 1;
+                }
+            } else {
+                if int_idx < 6 {
+                    int_idx += 1;
+                } else {
+                    stack_pos.set(i, nstack);
+                    nstack += 1;
+                }
+            }
+            i += 1;
+        }
+        let mut total: i64 = nstack * 8;
+        if (total % 16) != 0 {
+            total += 8;
+        }
+        if total > 0 {
+            self.body.append("    subq $");
+            self.body.append_i64(total);
+            self.body.append(", %rsp\n");
+        }
+        int_idx = 0;
+        xmm_idx = 0;
+        i = 0;
+        while i < ov.size() {
+            let off: i64 = ov.get(i);
+            let sp: i64 = stack_pos.get(i);
+            if sp >= 0 {
+                self.body.append("    movq ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %rax\n    movq %rax, ");
+                self.body.append_i64(sp * 8);
+                self.body.append("(%rsp)\n");
+            } else if iv.get(i) == 1 {
+                self.body.append("    ");
+                if sv.get(i) == 4 {
+                    self.body.append("movss ");
+                } else {
+                    self.body.append("movsd ");
+                }
+                self.body.append_i64(off);
+                self.body.append("(%rbp), %xmm");
+                self.body.append_i64(xmm_idx);
+                self.body.push(10);
+                xmm_idx += 1;
+            } else {
+                self.body.append("    movq ");
+                self.body.append_i64(off);
+                self.body.append("(%rbp), ");
+                self.body.append(self.int_reg_name(int_idx));
+                self.body.push(10);
+                int_idx += 1;
+            }
+            i += 1;
+        }
+        self.body.append("    movl $");
+        self.body.append_i64(xmm_idx);
+        self.body.append(", %eax\n");
+        return total;
+    }
+
+    fn emit_defers(self) -> void {
+        let mut i: i64 = self.defers.size() - 1;
+        while i >= 0 {
+            let ex: *Expr = self.defers.get(i);
+            self.compile_expr(ex);
+            i -= 1;
+        }
+    }
+
+    fn compile_stmt(self, s: *Stmt) -> void {
+        if self.failed || s == null {
+            return;
+        }
+        if s.kind == StmtKind.Block {
+            let mark: i64 = self.defers.size();
+            let mut i: i64 = 0;
+            let mut stmts: Vector<*Stmt> = s.stmts;
+            while i < stmts.size() {
+                self.compile_stmt(stmts.get(i));
+                i += 1;
+            }
+            let mut di: i64 = self.defers.size() - 1;
+            while di >= mark {
+                let dex: *Expr = self.defers.get(di);
+                self.compile_expr(dex);
+                di -= 1;
+            }
+            while self.defers.size() > mark {
+                self.defers.pop();
+            }
+            return;
+        }
+        if s.kind == StmtKind.Let || s.kind == StmtKind.Const {
+            let sym: *Symbol = sema_symbol_of_stmt(self.ctx, self.fi, s);
+            if sym == null {
+                self.fail("codegen: declaration has no symbol", s.line);
+                return;
+            }
+            if s.kind == StmtKind.Const && sym.has_value {
+                return;
+            }
+            let idx: i64 = self.slot_of(sym.id);
+            if idx < 0 {
+                if s.kind == StmtKind.Const && sym.has_value {
+                    return;
+                }
+                self.fail("codegen: no slot for declaration", s.line);
+                return;
+            }
+            let sl: CgSlot = self.get_slot(idx);
+            self.compile_expr(s.expr);
+            self.store_value_to_slot_off(sl.offset, sl.typ);
+            return;
+        }
+        if s.kind == StmtKind.ExprStmt {
+            self.compile_expr(s.expr);
+            return;
+        }
+        if s.kind == StmtKind.Asm {
+            if s.asm_bits != 0 {
+                self.fail("codegen: asm16/asm32 are not supported", s.line);
+                return;
+            }
+            self.body.append(s.name.cstr());
+            self.body.push(10);
+            return;
+        }
+        if s.kind == StmtKind.StaticAssert {
+            return;
+        }
+        if s.kind == StmtKind.Defer {
+            self.defers.push(s.expr);
+            return;
+        }
+        if s.kind == StmtKind.If {
+            let else_lbl: i64 = self.new_label();
+            let end_lbl: i64 = self.new_label();
+            self.compile_expr(s.expr);
+            self.line("    testq %rax, %rax");
+            if s.else_s != null {
+                self.body.append("    je .Lcg");
+            } else {
+                self.body.append("    je .Lcg");
+            }
+            self.body.append_i64(else_lbl);
+            self.body.push(10);
+            self.compile_stmt(s.then_s);
+            if s.else_s != null {
+                self.body.append("    jmp .Lcg");
+                self.body.append_i64(end_lbl);
+                self.body.push(10);
+                self.emit_lbl(else_lbl);
+                self.compile_stmt(s.else_s);
+                self.emit_lbl(end_lbl);
+            } else {
+                self.emit_lbl(else_lbl);
+            }
+            return;
+        }
+        if s.kind == StmtKind.While {
+            let start_lbl: i64 = self.new_label();
+            let end_lbl: i64 = self.new_label();
+            self.emit_lbl(start_lbl);
+            self.compile_expr(s.expr);
+            self.line("    testq %rax, %rax");
+            self.body.append("    je .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+            self.break_labels.push(end_lbl);
+            self.cont_labels.push(start_lbl);
+            self.compile_stmt(s.body);
+            self.break_labels.pop();
+            self.cont_labels.pop();
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(start_lbl);
+            self.body.push(10);
+            self.emit_lbl(end_lbl);
+            return;
+        }
+        if s.kind == StmtKind.Loop {
+            let start_lbl: i64 = self.new_label();
+            let end_lbl: i64 = self.new_label();
+            self.emit_lbl(start_lbl);
+            self.break_labels.push(end_lbl);
+            self.cont_labels.push(start_lbl);
+            self.compile_stmt(s.body);
+            self.break_labels.pop();
+            self.cont_labels.pop();
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(start_lbl);
+            self.body.push(10);
+            self.emit_lbl(end_lbl);
+            return;
+        }
+        if s.kind == StmtKind.For {
+            self.compile_for(s);
+            return;
+        }
+        if s.kind == StmtKind.Break {
+            if self.break_labels.size() == 0 {
+                self.fail("codegen: break outside loop", s.line);
+                return;
+            }
+            let mut bl: Vector<i64> = self.break_labels;
+            let lbl: i64 = bl.get(bl.size() - 1);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(lbl);
+            self.body.push(10);
+            return;
+        }
+        if s.kind == StmtKind.Continue {
+            if self.cont_labels.size() == 0 {
+                self.fail("codegen: continue outside loop", s.line);
+                return;
+            }
+            let mut cl: Vector<i64> = self.cont_labels;
+            let lbl2: i64 = cl.get(cl.size() - 1);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(lbl2);
+            self.body.push(10);
+            return;
+        }
+        if s.kind == StmtKind.Return {
+            let mut rt: *Type = null;
+            if self.fi != null {
+                rt = self.fi.ret_type;
+            }
+            if s.expr != null {
+                self.compile_expr(s.expr);
+                if rt != null && rt.kind != SemTypeKind.Void {
+                    if cg_is_agg(rt) {
+                        self.body.append("    movq %rax, %rsi\n    movq ");
+                        self.body.append_i64(self.sret_slot);
+                        self.body.append("(%rbp), %rdi\n    movq $");
+                        self.body.append_i64(type_size(self.ctx, rt));
+                        self.body.append(", %rcx\n    rep movsb\n    movq ");
+                        self.body.append_i64(self.sret_slot);
+                        self.body.append("(%rbp), %rax\n    movq %rax, ");
+                        self.body.append_i64(self.ret_tmp);
+                        self.body.append("(%rbp)\n");
+                    } else if cg_is_float(rt) {
+                        if rt.bits == 32 {
+                            self.body.append("    movss %xmm0, ");
+                        } else {
+                            self.body.append("    movsd %xmm0, ");
+                        }
+                        self.body.append_i64(self.ret_tmp);
+                        self.body.append("(%rbp)\n");
+                    } else {
+                        self.emit_normalize(rt);
+                        self.body.append("    movq %rax, ");
+                        self.body.append_i64(self.ret_tmp);
+                        self.body.append("(%rbp)\n");
+                    }
+                }
+            }
+            if self.defers.size() > 0 {
+                self.emit_defers();
+                if s.expr != null && rt != null && rt.kind != SemTypeKind.Void {
+                    if cg_is_float(rt) {
+                        if rt.bits == 32 {
+                            self.body.append("    movss ");
+                        } else {
+                            self.body.append("    movsd ");
+                        }
+                        self.body.append_i64(self.ret_tmp);
+                        self.body.append("(%rbp), %xmm0\n");
+                    } else {
+                        self.body.append("    movq ");
+                        self.body.append_i64(self.ret_tmp);
+                        self.body.append("(%rbp), %rax\n");
+                    }
+                }
+            }
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(self.ret_label);
+            self.body.push(10);
+            return;
+        }
+        if s.kind == StmtKind.Match {
+            self.compile_match(s);
+            return;
+        }
+        self.fail("codegen: unsupported statement kind", s.line);
+    }
+
+    fn compile_for(self, s: *Stmt) -> void {
+        let sym: *Symbol = sema_symbol_of_stmt(self.ctx, self.fi, s);
+        if sym == null {
+            self.fail("codegen: loop variable has no symbol", s.line);
+            return;
+        }
+        let idx: i64 = self.slot_of(sym.id);
+        if idx < 0 {
+            self.fail("codegen: no slot for loop variable", s.line);
+            return;
+        }
+        let sl: CgSlot = self.get_slot(idx);
+        if !s.foreach {
+            let end_off: i64 = self.alloc_temp(8);
+            self.compile_expr(s.expr);
+            self.store_value_to_slot_off(sl.offset, sl.typ);
+            self.compile_expr(s.expr2);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(end_off);
+            self.body.append("(%rbp)\n");
+            let start_lbl: i64 = self.new_label();
+            let cont_lbl: i64 = self.new_label();
+            let end_lbl: i64 = self.new_label();
+            self.emit_lbl(start_lbl);
+            self.emit_load_slot(sl.offset, sl.typ);
+            self.body.append("    movq ");
+            self.body.append_i64(end_off);
+            self.body.append("(%rbp), %rcx\n    cmpq %rcx, %rax\n    jge .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+            self.break_labels.push(end_lbl);
+            self.cont_labels.push(cont_lbl);
+            self.compile_stmt(s.body);
+            self.break_labels.pop();
+            self.cont_labels.pop();
+            self.emit_lbl(cont_lbl);
+            self.emit_load_slot(sl.offset, sl.typ);
+            self.line("    addq $1, %rax");
+            self.emit_normalize(sl.typ);
+            self.store_value_to_slot_off(sl.offset, sl.typ);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(start_lbl);
+            self.body.push(10);
+            self.emit_lbl(end_lbl);
+            return;
+        }
+        let it_t: *Type = sema_type_of_expr(self.ctx, self.fi, s.expr);
+        let elem_t: *Type = sl.typ;
+        let esz: i64 = type_size(self.ctx, elem_t);
+        let ptr_off: i64 = self.alloc_temp(8);
+        let len_off: i64 = self.alloc_temp(8);
+        let cnt_off: i64 = self.alloc_temp(8);
+        if it_t != null && it_t.kind == SemTypeKind.Array {
+            self.eval_agg_addr(s.expr);
+            self.body.append("    movq %rax, ");
+            self.body.append_i64(ptr_off);
+            self.body.append("(%rbp)\n    movq $");
+            self.body.append_i64(it_t.array_len);
+            self.body.append(", %rax\n    movq %rax, ");
+            self.body.append_i64(len_off);
+            self.body.append("(%rbp)\n");
+        } else if it_t != null && it_t.kind == SemTypeKind.Slice {
+            self.eval_agg_addr(s.expr);
+            self.body.append("    movq (%rax), %rcx\n    movq 8(%rax), %rdx\n    movq %rcx, ");
+            self.body.append_i64(ptr_off);
+            self.body.append("(%rbp)\n    movq %rdx, ");
+            self.body.append_i64(len_off);
+            self.body.append("(%rbp)\n");
+        } else {
+            self.fail("codegen: unsupported for-in iterable", s.line);
+            return;
+        }
+        self.body.append("    movq $0, ");
+        self.body.append_i64(cnt_off);
+        self.body.append("(%rbp)\n");
+        let start_lbl2: i64 = self.new_label();
+        let cont_lbl2: i64 = self.new_label();
+        let end_lbl2: i64 = self.new_label();
+        self.emit_lbl(start_lbl2);
+        self.body.append("    movq ");
+        self.body.append_i64(cnt_off);
+        self.body.append("(%rbp), %rax\n    movq ");
+        self.body.append_i64(len_off);
+        self.body.append("(%rbp), %rcx\n    cmpq %rcx, %rax\n    jge .Lcg");
+        self.body.append_i64(end_lbl2);
+        self.body.push(10);
+        if esz > 1 {
+            self.body.append("    imulq $");
+            self.body.append_i64(esz);
+            self.body.append(", %rax, %rax\n");
+        }
+        self.body.append("    movq ");
+        self.body.append_i64(ptr_off);
+        self.body.append("(%rbp), %rcx\n    addq %rcx, %rax\n");
+        self.emit_load_addr(elem_t);
+        self.store_value_to_slot_off(sl.offset, elem_t);
+        self.break_labels.push(end_lbl2);
+        self.cont_labels.push(cont_lbl2);
+        self.compile_stmt(s.body);
+        self.break_labels.pop();
+        self.cont_labels.pop();
+        self.emit_lbl(cont_lbl2);
+        self.body.append("    movq ");
+        self.body.append_i64(cnt_off);
+        self.body.append("(%rbp), %rax\n    addq $1, %rax\n    movq %rax, ");
+        self.body.append_i64(cnt_off);
+        self.body.append("(%rbp)\n    jmp .Lcg");
+        self.body.append_i64(start_lbl2);
+        self.body.push(10);
+        self.emit_lbl(end_lbl2);
+    }
+
+    fn compile_tagged_match(self, s: *Stmt, st: *Type) -> void {
+        let si: *StructInfo = sema_type_struct_info(self.ctx, st);
+        if si == null {
+            self.fail("codegen: tagged enum has no struct info", s.line);
+            return;
+        }
+        self.eval_agg_addr(s.expr);
+        let ptr_off: i64 = self.alloc_temp(8);
+        let tag_off: i64 = self.alloc_temp(8);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(ptr_off);
+        self.body.append("(%rbp)\n    movq (%rax), %rax\n    movq %rax, ");
+        self.body.append_i64(tag_off);
+        self.body.append("(%rbp)\n");
+        let end_lbl: i64 = self.new_label();
+        let mut arm_labels: Vector<i64> = Vector<i64>.new();
+        let mut default_arm: i64 = -1;
+        let mut arms: Vector<*MatchArm> = s.arms;
+        let mut ai: i64 = 0;
+        while ai < arms.size() {
+            let arm: *MatchArm = arms.get(ai);
+            let lbl: i64 = self.new_label();
+            arm_labels.push(lbl);
+            if arm.pats.size() == 1 {
+                let pat: *Expr = arm.pats.get(0);
+                if pat.kind == ExprKind.Ident && pat.name.eq_cstr("_") {
+                    default_arm = ai;
+                } else {
+                    let ci: *CallInfo = sema_call_of_expr(self.ctx, self.fi, pat);
+                    if ci != null && ci.is_variant {
+                        self.body.append("    movq ");
+                        self.body.append_i64(tag_off);
+                        self.body.append("(%rbp), %rax\n    cmpq $");
+                        self.body.append_i64(ci.variant_index);
+                        self.body.append(", %rax\n    je .Lcg");
+                        self.body.append_i64(lbl);
+                        self.body.push(10);
+                    }
+                }
+            }
+            ai += 1;
+        }
+        if s.else_body != null {
+            self.compile_stmt(s.else_body);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+        } else if default_arm >= 0 {
+            let darm: *MatchArm = arms.get(default_arm);
+            self.compile_stmt(darm.body);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+        } else {
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+        }
+        ai = 0;
+        while ai < arms.size() {
+            let arm2: *MatchArm = arms.get(ai);
+            self.emit_lbl(arm_labels.get(ai));
+            if arm2.pats.size() == 1 {
+                let pat2: *Expr = arm2.pats.get(0);
+                if pat2.kind == ExprKind.Call {
+                    let ci2: *CallInfo = sema_call_of_expr(self.ctx, self.fi, pat2);
+                    if ci2 != null && ci2.is_variant && ci2.variant_index >= 0 && ci2.variant_index < si.variants.size() {
+                        let var: *VariantInfo = si.variants.get(ci2.variant_index);
+                        let mut bi: i64 = 0;
+                        while bi < pat2.args.size() && bi < var.fields.size() {
+                            let be: *Expr = pat2.args.get(bi);
+                            if be.kind == ExprKind.Ident && !be.name.eq_cstr("_") {
+                                let bsym: *Symbol = sema_sym_of_expr(self.ctx, self.fi, be);
+                                if bsym != null {
+                                    let bidx: i64 = self.slot_of(bsym.id);
+                                    if bidx >= 0 && !cg_is_agg(var.fields.get(bi)) {
+                                        let bsl: CgSlot = self.get_slot(bidx);
+                                        self.body.append("    movq ");
+                                        self.body.append_i64(ptr_off);
+                                        self.body.append("(%rbp), %rax\n");
+                                        let off2: i64 = 8 + var.offsets.get(bi);
+                                        if off2 != 0 {
+                                            self.body.append("    addq $");
+                                            self.body.append_i64(off2);
+                                            self.body.append(", %rax\n");
+                                        }
+                                        self.emit_load_addr(var.fields.get(bi));
+                                        self.store_value_to_slot_off(bsl.offset, var.fields.get(bi));
+                                    }
+                                }
+                            }
+                            bi += 1;
+                        }
+                    }
+                }
+            }
+            self.compile_stmt(arm2.body);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+            ai += 1;
+        }
+        self.emit_lbl(end_lbl);
+    }
+
+    fn compile_match(self, s: *Stmt) -> void {
+        let st: *Type = sema_type_of_expr(self.ctx, self.fi, s.expr);
+        if st != null && cg_is_tagged_enum(st) {
+            self.compile_tagged_match(s, st);
+            return;
+        }
+        let val_off: i64 = self.alloc_temp(8);
+        self.compile_expr(s.expr);
+        self.body.append("    movq %rax, ");
+        self.body.append_i64(val_off);
+        self.body.append("(%rbp)\n");
+        let end_lbl: i64 = self.new_label();
+        let mut arm_labels: Vector<i64> = Vector<i64>.new();
+        let mut arms: Vector<*MatchArm> = s.arms;
+        let mut ai: i64 = 0;
+        while ai < arms.size() {
+            let arm: *MatchArm = arms.get(ai);
+            let lbl: i64 = self.new_label();
+            arm_labels.push(lbl);
+            let mut pats: Vector<*Expr> = arm.pats;
+            let mut pi: i64 = 0;
+            while pi < pats.size() {
+                self.compile_expr(pats.get(pi));
+                self.body.append("    movq ");
+                self.body.append_i64(val_off);
+                self.body.append("(%rbp), %rcx\n    cmpq %rax, %rcx\n    je .Lcg");
+                self.body.append_i64(lbl);
+                self.body.push(10);
+                pi += 1;
+            }
+            let mut ranges: Vector<RangePat> = arm.ranges;
+            let mut ri: i64 = 0;
+            while ri < ranges.size() {
+                let rp: RangePat = ranges.get(ri);
+                self.compile_expr(rp.hi);
+                let hi_off: i64 = self.alloc_temp(8);
+                self.body.append("    movq %rax, ");
+                self.body.append_i64(hi_off);
+                self.body.append("(%rbp)\n");
+                self.compile_expr(rp.lo);
+                self.body.append("    movq ");
+                self.body.append_i64(val_off);
+                self.body.append("(%rbp), %rcx\n    cmpq %rax, %rcx\n    jl .Lcg");
+                let skip_lbl: i64 = self.new_label();
+                self.body.append_i64(skip_lbl);
+                self.body.push(10);
+                self.body.append("    movq ");
+                self.body.append_i64(hi_off);
+                self.body.append("(%rbp), %rax\n    cmpq %rax, %rcx\n    jle .Lcg");
+                self.body.append_i64(lbl);
+                self.body.push(10);
+                self.emit_lbl(skip_lbl);
+                ri += 1;
+            }
+            ai += 1;
+        }
+        if s.else_body != null {
+            self.compile_stmt(s.else_body);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+        } else {
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+        }
+        ai = 0;
+        while ai < arms.size() {
+            let arm2: *MatchArm = arms.get(ai);
+            self.emit_lbl(arm_labels.get(ai));
+            self.compile_stmt(arm2.body);
+            self.body.append("    jmp .Lcg");
+            self.body.append_i64(end_lbl);
+            self.body.push(10);
+            ai += 1;
+        }
+        self.emit_lbl(end_lbl);
+    }
+
+    fn prescan_stmt(self, s: *Stmt) -> void {
+        if s == null {
+            return;
+        }
+        if s.kind == StmtKind.Block {
+            let mut i: i64 = 0;
+            let mut stmts: Vector<*Stmt> = s.stmts;
+            while i < stmts.size() {
+                self.prescan_stmt(stmts.get(i));
+                i += 1;
+            }
+            return;
+        }
+        if s.kind == StmtKind.Let || s.kind == StmtKind.Const {
+            let sym: *Symbol = sema_symbol_of_stmt(self.ctx, self.fi, s);
+            if sym != null && !(s.kind == StmtKind.Const && sym.has_value) {
+                if self.slot_of(sym.id) < 0 {
+                    let t: *Type = sym.type;
+                    let sz: i64 = type_size(self.ctx, t);
+                    let al: i64 = type_align(self.ctx, t);
+                    let off: i64 = self.alloc_slot(sz, al);
+                    let idx: i64 = self.slots.size();
+                    self.slots.push(CgSlot { sym_id: sym.id, offset: off, ptr_off: -1, size: sz, typ: t });
+                    self.locals.put(sym.id, idx);
+                }
+            }
+            return;
+        }
+        if s.kind == StmtKind.If {
+            self.prescan_stmt(s.then_s);
+            if s.else_s != null {
+                self.prescan_stmt(s.else_s);
+            }
+            return;
+        }
+        if s.kind == StmtKind.While || s.kind == StmtKind.Loop {
+            self.prescan_stmt(s.body);
+            return;
+        }
+        if s.kind == StmtKind.For {
+            let sym2: *Symbol = sema_symbol_of_stmt(self.ctx, self.fi, s);
+            if sym2 != null && self.slot_of(sym2.id) < 0 {
+                let t2: *Type = sym2.type;
+                let sz2: i64 = type_size(self.ctx, t2);
+                let al2: i64 = type_align(self.ctx, t2);
+                let off2: i64 = self.alloc_slot(sz2, al2);
+                let idx2: i64 = self.slots.size();
+                self.slots.push(CgSlot { sym_id: sym2.id, offset: off2, ptr_off: -1, size: sz2, typ: t2 });
+                self.locals.put(sym2.id, idx2);
+            }
+            self.prescan_stmt(s.body);
+            return;
+        }
+        if s.kind == StmtKind.Match {
+            let mut ai: i64 = 0;
+            let mut arms: Vector<*MatchArm> = s.arms;
+            while ai < arms.size() {
+                let arm: *MatchArm = arms.get(ai);
+                if arm.pats.size() == 1 && arm.pats.get(0).kind == ExprKind.Call {
+                    let pat: *Expr = arm.pats.get(0);
+                    let mut bi: i64 = 0;
+                    while bi < pat.args.size() {
+                        let be: *Expr = pat.args.get(bi);
+                        if be.kind == ExprKind.Ident && !be.name.eq_cstr("_") {
+                            let bsym: *Symbol = sema_sym_of_expr(self.ctx, self.fi, be);
+                            if bsym != null && self.slot_of(bsym.id) < 0 {
+                                let bt: *Type = bsym.type;
+                                let bsz: i64 = type_size(self.ctx, bt);
+                                let bal: i64 = type_align(self.ctx, bt);
+                                let boff: i64 = self.alloc_slot(bsz, bal);
+                                let bidx: i64 = self.slots.size();
+                                self.slots.push(CgSlot { sym_id: bsym.id, offset: boff, ptr_off: -1, size: bsz, typ: bt });
+                                self.locals.put(bsym.id, bidx);
+                            }
+                        }
+                        bi += 1;
+                    }
+                }
+                self.prescan_stmt(arm.body);
+                ai += 1;
+            }
+            if s.else_body != null {
+                self.prescan_stmt(s.else_body);
+            }
+            return;
+        }
+    }
+
+    fn begin_function(self, fi: *FuncInfo) -> void {
+        self.fi = fi;
+        self.body.clear();
+        self.slots.clear();
+        self.locals = HashMap.new();
+        self.param_offsets.clear();
+        self.param_ptr_offsets.clear();
+        self.break_labels.clear();
+        self.cont_labels.clear();
+        self.defers.clear();
+        self.frame_size = 0;
+        self.ret_label = self.new_label();
+        self.sret_slot = -1;
+        if fi.ret_type != null && cg_is_agg(fi.ret_type) {
+            self.sret_slot = self.alloc_temp(8);
+        }
+        let mut i: i64 = 0;
+        while i < fi.param_syms.size() && i < fi.param_types.size() {
+            let sid: i64 = fi.param_syms.get(i);
+            let pt: *Type = fi.param_types.get(i);
+            let sz: i64 = type_size(self.ctx, pt);
+            let al: i64 = type_align(self.ctx, pt);
+            let off: i64 = self.alloc_slot(sz, al);
+            let mut ptr_off: i64 = -1;
+            if cg_is_agg(pt) {
+                ptr_off = self.alloc_temp(8);
+            }
+            let idx: i64 = self.slots.size();
+            self.slots.push(CgSlot { sym_id: sid, offset: off, ptr_off: ptr_off, size: sz, typ: pt });
+            self.locals.put(sid, idx);
+            self.param_offsets.push(off);
+            self.param_ptr_offsets.push(ptr_off);
+            i += 1;
+        }
+        self.env_slot = -1;
+        self.cap_offsets.clear();
+        if fi.captures.size() > 0 {
+            self.env_slot = self.alloc_temp(8);
+            let mut csize: i64 = 0;
+            let mut ci: i64 = 0;
+            while ci < fi.captures.size() {
+                let cap: *CaptureInfo = fi.captures.get(ci);
+                let mut al: i64 = type_align(self.ctx, cap.type);
+                if al < 1 { al = 1; }
+                csize = ((csize + al - 1) / al) * al;
+                self.cap_offsets.push(csize);
+                let csz: i64 = type_size(self.ctx, cap.type);
+                csize += csz;
+                if self.slot_of(cap.inner_sym) < 0 {
+                    let coff: i64 = self.alloc_slot(csz, al);
+                    let cidx: i64 = self.slots.size();
+                    self.slots.push(CgSlot { sym_id: cap.inner_sym, offset: coff, ptr_off: -1, size: csz, typ: cap.type });
+                    self.locals.put(cap.inner_sym, cidx);
+                }
+                ci += 1;
+            }
+        }
+        self.ret_tmp = self.alloc_temp(8);
+        if fi.func != null && fi.func.body != null {
+            self.prescan_stmt(fi.func.body);
+        }
+    }
+
+    fn emit_prologue(self, name: String, call_init: bool) -> void {
+        let mut fsz: i64 = self.frame_size;
+        fsz = ((fsz + 15) / 16) * 16;
+        self.out.append(".globl ");
+        self.out.append(name.cstr());
+        self.out.push(10);
+        self.out.append(".type ");
+        self.out.append(name.cstr());
+        self.out.append(",@function\n");
+        self.out.append(name.cstr());
+        self.out.append(":\n");
+        self.out.append("    pushq %rbp\n    movq %rsp, %rbp\n");
+        if fsz > 0 {
+            self.out.append("    subq $");
+            self.out.append_i64(fsz);
+            self.out.append(", %rsp\n");
+        }
+        if self.env_slot != -1 {
+            self.out.append("    movq %r10, ");
+            self.out.append_i64(self.env_slot);
+            self.out.append("(%rbp)\n");
+        }
+        let mut int_idx: i64 = 0;
+        let mut xmm_idx: i64 = 0;
+        if self.sret_slot != -1 {
+            self.out.append("    movq %rdi, ");
+            self.out.append_i64(self.sret_slot);
+            self.out.append("(%rbp)\n");
+            int_idx = 1;
+        }
+        let mut stack_idx: i64 = 0;
+        let mut i: i64 = 0;
+        while i < self.fi.param_types.size() && i < self.param_offsets.size() {
+            let pt: *Type = self.fi.param_types.get(i);
+            let off: i64 = self.param_offsets.get(i);
+            if cg_is_float(pt) {
+                if xmm_idx < 8 {
+                    if pt.bits == 32 {
+                        self.out.append("    movss %xmm");
+                    } else {
+                        self.out.append("    movsd %xmm");
+                    }
+                    self.out.append_i64(xmm_idx);
+                    self.out.append(", ");
+                    self.out.append_i64(off);
+                    self.out.append("(%rbp)\n");
+                    xmm_idx += 1;
+                } else {
+                    let so: i64 = 16 + stack_idx * 8;
+                    if pt.bits == 32 {
+                        self.out.append("    movss ");
+                        self.out.append_i64(so);
+                        self.out.append("(%rbp), %xmm0\n    movss %xmm0, ");
+                    } else {
+                        self.out.append("    movsd ");
+                        self.out.append_i64(so);
+                        self.out.append("(%rbp), %xmm0\n    movsd %xmm0, ");
+                    }
+                    self.out.append_i64(off);
+                    self.out.append("(%rbp)\n");
+                    stack_idx += 1;
+                }
+            } else {
+                if int_idx < 6 {
+                    let reg: *u8 = self.int_reg_name(int_idx);
+                    if cg_is_agg(pt) {
+                        let poff: i64 = self.param_ptr_offsets.get(i);
+                        self.out.append("    movq ");
+                        self.out.append(reg);
+                        self.out.append(", ");
+                        self.out.append_i64(poff);
+                        self.out.append("(%rbp)\n");
+                    } else {
+                        self.out.append("    movq ");
+                        self.out.append(reg);
+                        self.out.append(", ");
+                        self.out.append_i64(off);
+                        self.out.append("(%rbp)\n");
+                    }
+                    int_idx += 1;
+                } else {
+                    let so2: i64 = 16 + stack_idx * 8;
+                    if cg_is_agg(pt) {
+                        let poff2: i64 = self.param_ptr_offsets.get(i);
+                        self.out.append("    movq ");
+                        self.out.append_i64(so2);
+                        self.out.append("(%rbp), %rax\n    movq %rax, ");
+                        self.out.append_i64(poff2);
+                        self.out.append("(%rbp)\n");
+                    } else {
+                        self.out.append("    movq ");
+                        self.out.append_i64(so2);
+                        self.out.append("(%rbp), %rax\n    movq %rax, ");
+                        self.out.append_i64(off);
+                        self.out.append("(%rbp)\n");
+                    }
+                    stack_idx += 1;
+                }
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < self.fi.param_types.size() && i < self.param_ptr_offsets.size() {
+            let pt2: *Type = self.fi.param_types.get(i);
+            if cg_is_agg(pt2) {
+                let poff2: i64 = self.param_ptr_offsets.get(i);
+                let off2: i64 = self.param_offsets.get(i);
+                self.out.append("    movq ");
+                self.out.append_i64(poff2);
+                self.out.append("(%rbp), %rsi\n    leaq ");
+                self.out.append_i64(off2);
+                self.out.append("(%rbp), %rdi\n    movq $");
+                self.out.append_i64(type_size(self.ctx, pt2));
+                self.out.append(", %rcx\n    rep movsb\n");
+            }
+            i += 1;
+        }
+        if self.fi.captures.size() > 0 && self.env_slot != -1 {
+            self.out.append("    movq ");
+            self.out.append_i64(self.env_slot);
+            self.out.append("(%rbp), %r11\n");
+            let mut ci2: i64 = 0;
+            while ci2 < self.fi.captures.size() && ci2 < self.cap_offsets.size() {
+                let cap2: *CaptureInfo = self.fi.captures.get(ci2);
+                let coff2: i64 = self.cap_offsets.get(ci2);
+                let cidx2: i64 = self.slot_of(cap2.inner_sym);
+                if cidx2 >= 0 {
+                    let csl: CgSlot = self.get_slot(cidx2);
+                    if cg_is_agg(cap2.type) {
+                        self.out.append("    leaq ");
+                        self.out.append_i64(coff2);
+                        self.out.append("(%r11), %rsi\n    leaq ");
+                        self.out.append_i64(csl.offset);
+                        self.out.append("(%rbp), %rdi\n    movq $");
+                        self.out.append_i64(type_size(self.ctx, cap2.type));
+                        self.out.append(", %rcx\n    rep movsb\n");
+                    } else if cg_is_float(cap2.type) {
+                        if cap2.type.bits == 32 {
+                            self.out.append("    movss ");
+                        } else {
+                            self.out.append("    movsd ");
+                        }
+                        self.out.append_i64(coff2);
+                        self.out.append("(%r11), %xmm0\n    ");
+                        if cap2.type.bits == 32 {
+                            self.out.append("movss %xmm0, ");
+                        } else {
+                            self.out.append("movsd %xmm0, ");
+                        }
+                        self.out.append_i64(csl.offset);
+                        self.out.append("(%rbp)\n");
+                    } else {
+                        let csz2: i64 = type_size(self.ctx, cap2.type);
+                        if csz2 == 1 {
+                            if cg_is_signed(cap2.type) { self.out.append("    movsbq "); } else { self.out.append("    movzbq "); }
+                        } else if csz2 == 2 {
+                            if cg_is_signed(cap2.type) { self.out.append("    movswq "); } else { self.out.append("    movzwq "); }
+                        } else if csz2 == 4 {
+                            if cg_is_signed(cap2.type) { self.out.append("    movslq "); } else { self.out.append("    movl "); }
+                        } else {
+                            self.out.append("    movq ");
+                        }
+                        self.out.append_i64(coff2);
+                        if csz2 == 4 && !cg_is_signed(cap2.type) {
+                            self.out.append("(%r11), %eax\n    movl %eax, ");
+                        } else {
+                            self.out.append("(%r11), %rax\n    movq %rax, ");
+                        }
+                        self.out.append_i64(csl.offset);
+                        self.out.append("(%rbp)\n");
+                    }
+                }
+                ci2 += 1;
+            }
+        }
+        if call_init && self.init_exists {
+            self.out.append("    call __cg_init\n");
+        }
+        self.out.append(self.body.cstr());
+        if self.body.len() == 0 || self.body.cstr()[self.body.len() - 1] != 10 {
+            self.out.push(10);
+        }
+    }
+
+    fn generate_function(self, fi: *FuncInfo) -> void {
+        if fi == null || fi.func == null || fi.func.body == null {
+            return;
+        }
+        if fi.name.eq_cstr("$global") || fi.is_generic_template || fi.is_extern || fi.is_abstract {
+            return;
+        }
+        if !fi.checked || !fi.is_defined {
+            return;
+        }
+        if fi.is_naked {
+            self.fi = fi;
+            self.body.clear();
+            self.compile_stmt(fi.func.body);
+            self.out.append(".globl ");
+            self.out.append(fi.name.cstr());
+            self.out.push(10);
+            self.out.append(".type ");
+            self.out.append(fi.name.cstr());
+            self.out.append(",@function\n");
+            self.out.append(fi.name.cstr());
+            self.out.append(":\n");
+            self.out.append(self.body.cstr());
+            if self.body.len() == 0 || self.body.cstr()[self.body.len() - 1] != 10 {
+                self.out.push(10);
+            }
+            return;
+        }
+        self.begin_function(fi);
+        self.compile_stmt(fi.func.body);
+        self.emit_defers();
+        self.emit_lbl(self.ret_label);
+        self.body.append("    leave\n    ret\n");
+        self.emit_prologue(fi.name, true);
+    }
+
+    fn collect_globals(self) -> void {
+        if self.prog == null {
+            return;
+        }
+        let mut items: Vector<*Item> = self.prog.items;
+        let mut i: i64 = 0;
+        while i < items.size() {
+            let it: *Item = items.get(i);
+            if it.kind == ItemKind.Global && it.var != null {
+                let v: *Var = it.var;
+                if !v.is_extern {
+                    let sym: *Symbol = sema_symbol_by_name(self.ctx, v.name.cstr());
+                    if sym != null && sym.type != null {
+                        self.global_defs.push(v);
+                        if v.init != null {
+                            self.global_inits.push(v);
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+        if self.global_inits.size() > 0 {
+            self.init_exists = true;
+        }
+    }
+
+    fn emit_bss_defs(self) -> void {
+        let mut i: i64 = 0;
+        while i < self.global_defs.size() {
+            let v: *Var = self.global_defs.get(i);
+            let sym: *Symbol = sema_symbol_by_name(self.ctx, v.name.cstr());
+            if sym != null && sym.type != null {
+                let sz: i64 = type_size(self.ctx, sym.type);
+                let mut al: i64 = type_align(self.ctx, sym.type);
+                if al < 1 {
+                    al = 1;
+                }
+                if v.align_expr != null {
+                    let cv: ConstVal = eval_const_expr(self.ctx, self.ctx.global_fi, v.align_expr);
+                    if cv.kind == 1 && cv.i > 0 {
+                        al = cv.i;
+                    }
+                }
+                self.bss_defs.append(".globl ");
+                self.bss_defs.append(v.name.cstr());
+                self.bss_defs.append("\n.type ");
+                self.bss_defs.append(v.name.cstr());
+                self.bss_defs.append(",@object\n");
+                self.bss_defs.append(".align ");
+                self.bss_defs.append_i64(al);
+                self.bss_defs.push(10);
+                self.bss_defs.append(v.name.cstr());
+                self.bss_defs.append(":\n    .zero ");
+                self.bss_defs.append_i64(sz);
+                self.bss_defs.push(10);
+            }
+            i += 1;
+        }
+        if self.init_exists {
+            self.bss_defs.append("__cg_inited:\n    .zero 1\n");
+        }
+    }
+
+    fn generate_init_function(self) -> void {
+        self.fi = self.ctx.global_fi;
+        self.body.clear();
+        self.slots.clear();
+        self.locals = HashMap.new();
+        self.break_labels.clear();
+        self.cont_labels.clear();
+        self.defers.clear();
+        self.frame_size = 0;
+        self.ret_label = self.new_label();
+        self.ret_tmp = self.alloc_temp(8);
+        let done_lbl: i64 = self.new_label();
+        self.line("    movzbq __cg_inited(%rip), %rax");
+        self.line("    testq %rax, %rax");
+        self.body.append("    jne .Lcg");
+        self.body.append_i64(done_lbl);
+        self.body.push(10);
+        self.line("    movb $1, __cg_inited(%rip)");
+        let mut i: i64 = 0;
+        while i < self.global_inits.size() {
+            let v: *Var = self.global_inits.get(i);
+            let sym: *Symbol = sema_symbol_by_name(self.ctx, v.name.cstr());
+            if sym != null && sym.type != null && v.init != null {
+                let t: *Type = sym.type;
+                self.compile_expr(v.init);
+                if cg_is_agg(t) {
+                    self.body.append("    movq %rax, %rsi\n    leaq ");
+                    self.body.append(v.name.cstr());
+                    self.body.append("(%rip), %rdi\n    movq $");
+                    self.body.append_i64(type_size(self.ctx, t));
+                    self.body.append(", %rcx\n    rep movsb\n");
+                } else if cg_is_float(t) {
+                    self.body.append("    leaq ");
+                    self.body.append(v.name.cstr());
+                    self.body.append("(%rip), %rcx\n");
+                    if t.bits == 32 {
+                        self.line("    movss %xmm0, (%rcx)");
+                    } else {
+                        self.line("    movsd %xmm0, (%rcx)");
+                    }
+                } else {
+                    self.body.append("    leaq ");
+                    self.body.append(v.name.cstr());
+                    self.body.append("(%rip), %rcx\n");
+                    let sz: i64 = type_size(self.ctx, t);
+                    if sz == 1 { self.line("    movb %al, (%rcx)"); }
+                    else if sz == 2 { self.line("    movw %ax, (%rcx)"); }
+                    else if sz == 4 { self.line("    movl %eax, (%rcx)"); }
+                    else { self.line("    movq %rax, (%rcx)"); }
+                }
+            }
+            i += 1;
+        }
+        self.emit_lbl(done_lbl);
+        self.body.append("    leave\n    ret\n");
+        let mut fsz: i64 = self.frame_size;
+        fsz = ((fsz + 15) / 16) * 16;
+        self.out.append(".type __cg_init,@function\n__cg_init:\n");
+        self.out.append("    pushq %rbp\n    movq %rsp, %rbp\n");
+        if fsz > 0 {
+            self.out.append("    subq $");
+            self.out.append_i64(fsz);
+            self.out.append(", %rsp\n");
+        }
+        self.out.append(self.body.cstr());
+        if self.body.len() == 0 || self.body.cstr()[self.body.len() - 1] != 10 {
+            self.out.push(10);
+        }
+    }
+
+    fn emit_vtables(self) -> void {
+        let mut i: i64 = 0;
+        let mut sis: Vector<*StructInfo> = self.ctx.struct_infos;
+        while i < sis.size() {
+            let si: *StructInfo = sis.get(i);
+            if si != null && si.has_vtable && si.vtable_names.size() > 0 {
+                self.rodata.append(".Lcgvt");
+                self.rodata.append_i64(si.id);
+                self.rodata.append(":\n");
+                let mut k: i64 = 0;
+                let mut vn: Vector<String> = si.vtable_names;
+                while k < vn.size() {
+                    let mfi: *FuncInfo = sema_resolve_method_info(self.ctx, si.type, vn.get(k).cstr());
+                    if mfi != null {
+                        self.rodata.append("    .quad ");
+                        self.rodata.append(mfi.name.cstr());
+                        self.rodata.push(10);
+                    } else {
+                        self.rodata.append("    .quad 0\n");
+                    }
+                    k += 1;
+                }
+            }
+            i += 1;
+        }
+        i = 0;
+        while i < sis.size() {
+            let cls: *StructInfo = sis.get(i);
+            if cls != null && !cls.is_interface && cls.ifaces.size() > 0 {
+                let mut k: i64 = 0;
+                let mut ifs: Vector<*Type> = cls.ifaces;
+                while k < ifs.size() {
+                    let isi: *StructInfo = sema_type_struct_info(self.ctx, ifs.get(k));
+                    if isi != null {
+                        self.rodata.append(".Lcgit");
+                        self.rodata.append_i64(cls.id);
+                        self.rodata.append("_");
+                        self.rodata.append_i64(isi.id);
+                        self.rodata.append(":\n");
+                        let mut mi: i64 = 0;
+                        let mut ims: Vector<*MethodEntry> = isi.interface_methods;
+                        while mi < ims.size() {
+                            let im: *MethodEntry = ims.get(mi);
+                            let mfi: *FuncInfo = sema_resolve_method_info(self.ctx, cls.type, im.short_name.cstr());
+                            if mfi != null {
+                                self.rodata.append("    .quad ");
+                                self.rodata.append(mfi.name.cstr());
+                                self.rodata.push(10);
+                            } else {
+                                self.rodata.append("    .quad 0\n");
+                            }
+                            mi += 1;
+                        }
+                    }
+                    k += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+
+    fn generate(self) -> CodegenResult {
+        let mut res: CodegenResult = CodegenResult.new();
+        self.collect_globals();
+        self.emit_bss_defs();
+        self.out.append(".text\n");
+        let mut fis: Vector<*FuncInfo> = self.ctx.func_infos;
+        let mut i: i64 = 0;
+        while i < fis.size() {
+            self.generate_function(fis.get(i));
+            if self.failed {
+                res.ok = false;
+                res.message = self.err_msg;
+                res.line = self.err_line;
+                return res;
+            }
+            i += 1;
+        }
+        if self.init_exists {
+            self.generate_init_function();
+            if self.failed {
+                res.ok = false;
+                res.message = self.err_msg;
+                res.line = self.err_line;
+                return res;
+            }
+        }
+        self.emit_vtables();
+        self.out.append(".section .rodata\n");
+        self.out.append(self.rodata.cstr());
+        self.out.append(".bss\n");
+        self.out.append(self.bss_defs.cstr());
+        let mut listing: String = String.from_cstr(self.out.cstr());
+        let mut x: X64 = X64.new();
+        let ok: bool = x.assemble(listing.cstr());
+        if !ok {
+            res.ok = false;
+            res.message = String.from_cstr(x.error());
+            res.line = x.error_line();
+            return res;
+        }
+        let mut obj: ElfObject = x.to_elf_object();
+        let mut ob: Vector<u8> = obj.to_bytes();
+        let mut tb: Vector<u8> = Vector<u8>.new();
+        let ts: []u8 = x.text_slice();
+        let mut k: i64 = 0;
+        while k < ts.len {
+            tb.push(ts[k]);
+            k += 1;
+        }
+        res.ok = true;
+        res.message = String.new();
+        res.line = 0;
+        res.listing = listing;
+        res.object_bytes = ob;
+        res.text_bytes = tb;
+        res.x64 = x;
+        return res;
+    }
+}
+
+fn codegen(prog: *Program, sema: *SemaResult) -> CodegenResult {
+    let mut res: CodegenResult = CodegenResult.new();
+    if prog == null || sema == null {
+        res.ok = false;
+        res.message = String.from_cstr("codegen: null input");
+        return res;
+    }
+    if !sema.ok {
+        res.ok = false;
+        res.message = String.from_cstr(sema.message.cstr());
+        res.line = sema.line;
+        return res;
+    }
+    let mut g: Gen = Gen.new(prog, sema.ctx);
+    return g.generate();
+}
+
+fn generate_source(src: *u8) -> CodegenResult {
+    let mut res: CodegenResult = CodegenResult.new();
+    let pr: ParseResult = parse(src);
+    if !pr.ok {
+        res.ok = false;
+        res.message = String.from_cstr(pr.message.cstr());
+        res.line = pr.err_line;
+        return res;
+    }
+    let sr: SemaResult = analyze(pr.prog);
+    if !sr.ok {
+        res.ok = false;
+        res.message = String.from_cstr(sr.message.cstr());
+        res.line = sr.line;
+        return res;
+    }
+    return codegen(pr.prog, &sr);
+}
+
+fn generate(src: *u8) -> CodegenResult {
+    return generate_source(src);
+}
+
+fn generate_program(prog: *Program) -> CodegenResult {
+    let mut res: CodegenResult = CodegenResult.new();
+    let sr: SemaResult = analyze(prog);
+    if !sr.ok {
+        res.ok = false;
+        res.message = String.from_cstr(sr.message.cstr());
+        res.line = sr.line;
+        return res;
+    }
+    return codegen(prog, &sr);
+}
+
+fn generate_file(path: *u8) -> CodegenResult {
+    let mut src: String = file_read_string(path);
+    let r: CodegenResult = generate_source(src.cstr());
+    src.free();
+    return r;
+}

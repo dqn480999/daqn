@@ -1,4 +1,5 @@
 import "std/io.dqn";
+import "std/fileio.dqn";
 import "../../selfhost/parser.dqn";
 
 fn run_case(name: *u8, src: *u8) -> void {
@@ -16,6 +17,36 @@ fn run_case(name: *u8, src: *u8) -> void {
     }
     let d: String = dump_program(r.prog);
     print(d.cstr());
+}
+
+fn check_real_file(label: *u8, p1: *u8, p2: *u8) -> void {
+    let mut src: String = String.new();
+    let mut got: bool = file_read_string_checked(p1, &src);
+    if !got {
+        got = file_read_string_checked(p2, &src);
+    }
+    if !got {
+        print("READ_FAIL ");
+        println(label);
+        return;
+    }
+    let r: ParseResult = parse(src.cstr());
+    if !r.ok {
+        print("PARSE_FAIL ");
+        print(label);
+        print(" ");
+        print_i64(r.err_line);
+        print(":");
+        print_i64(r.err_col);
+        print(" ");
+        println(r.message.cstr());
+    } else {
+        print("PARSE_OK ");
+        print(label);
+        print(" items=");
+        println_i64(r.prog.items.size());
+    }
+    src.free();
 }
 
 fn main() -> i32 {
@@ -174,6 +205,9 @@ fn main() -> i32 {
         "fn f() -> void { let x = @; }\n");
     run_case("err_top_level",
         "let x: i64 = 1;\n}\n");
+    check_real_file("ast", "selfhost/ast.dqn", "../../selfhost/ast.dqn");
+    check_real_file("parser", "selfhost/parser.dqn", "../../selfhost/parser.dqn");
+    check_real_file("sema", "selfhost/sema.dqn", "../../selfhost/sema.dqn");
     let d: String = ast_dump("fn tiny() -> i32 { return 0; }");
     print(d.cstr());
     return 0;

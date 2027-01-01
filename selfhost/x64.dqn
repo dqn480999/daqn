@@ -1,7 +1,705 @@
 import "std/str.dqn";
 import "std/string.dqn";
 import "std/vec.dqn";
-import "selfhost/elf.dqn";
+import "std/fileio.dqn";
+
+const ELF_STB_LOCAL: u8 = 0;
+const ELF_STB_GLOBAL: u8 = 1;
+const ELF_STB_WEAK: u8 = 2;
+
+const ELF_STT_NOTYPE: u8 = 0;
+const ELF_STT_OBJECT: u8 = 1;
+const ELF_STT_FUNC: u8 = 2;
+const ELF_STT_SECTION: u8 = 3;
+
+const SHT_NULL: u32 = 0;
+const SHT_PROGBITS: u32 = 1;
+const SHT_SYMTAB: u32 = 2;
+const SHT_STRTAB: u32 = 3;
+const SHT_RELA: u32 = 4;
+const SHT_NOTE: u32 = 7;
+const SHT_NOBITS: u32 = 8;
+
+const SHF_WRITE: u64 = 1;
+const SHF_ALLOC: u64 = 2;
+const SHF_EXECINSTR: u64 = 4;
+const SHF_INFO_LINK: u64 = 64;
+
+const R_X86_64_64: u32 = 1;
+const R_X86_64_PC32: u32 = 2;
+const R_X86_64_PLT32: u32 = 4;
+const R_X86_64_32: u32 = 10;
+const R_X86_64_16: u32 = 12;
+
+type Section = struct {
+    name: String,
+    sh_type: u32,
+    flags: u64,
+    align: u64,
+    data: Vector<u8>,
+    size: u64,
+    link: u32,
+    info: u32,
+    entsize: u64,
+};
+
+type X64ElfSymbol = struct {
+    name: String,
+    section: i32,
+    value: u64,
+    size: u64,
+    binding: u8,
+    sym_type: u8,
+    hidden: bool,
+};
+
+type Relocation = struct {
+    section: i32,
+    offset: u64,
+    reloc_type: u32,
+    symbol: i32,
+    addend: i64,
+};
+
+fn x64_elf_align_up(x: u64, a: u64) -> u64 {
+    if a <= 1 {
+        return x;
+    }
+    return ((x + a - 1) / a) * a;
+}
+
+fn bytes_pad(out: *Vector<u8>, target: u64) -> void {
+    while (out.size() as u64) < target {
+        out.push(0);
+    }
+}
+
+fn bytes_write_u16(out: *Vector<u8>, v: u64) -> void {
+    out.push((v & 255) as u8);
+    out.push(((v >> 8) & 255) as u8);
+}
+
+fn bytes_write_u32(out: *Vector<u8>, v: u64) -> void {
+    out.push((v & 255) as u8);
+    out.push(((v >> 8) & 255) as u8);
+    out.push(((v >> 16) & 255) as u8);
+    out.push(((v >> 24) & 255) as u8);
+}
+
+fn bytes_write_u64(out: *Vector<u8>, v: u64) -> void {
+    out.push((v & 255) as u8);
+    out.push(((v >> 8) & 255) as u8);
+    out.push(((v >> 16) & 255) as u8);
+    out.push(((v >> 24) & 255) as u8);
+    out.push(((v >> 32) & 255) as u8);
+    out.push(((v >> 40) & 255) as u8);
+    out.push(((v >> 48) & 255) as u8);
+    out.push(((v >> 56) & 255) as u8);
+}
+
+fn bytes_write_i64(out: *Vector<u8>, v: i64) -> void {
+    bytes_write_u64(out, v as u64);
+}
+
+fn bytes_write_zeros(out: *Vector<u8>, count: i64) -> void {
+    let mut i: i64 = 0;
+    while i < count {
+        out.push(0);
+        i += 1;
+    }
+}
+
+fn bytes_patch_u16(out: *Vector<u8>, off: i64, v: u64) -> void {
+    out.set(off, (v & 255) as u8);
+    out.set(off + 1, ((v >> 8) & 255) as u8);
+}
+
+fn bytes_patch_u32(out: *Vector<u8>, off: i64, v: u64) -> void {
+    out.set(off, (v & 255) as u8);
+    out.set(off + 1, ((v >> 8) & 255) as u8);
+    out.set(off + 2, ((v >> 16) & 255) as u8);
+    out.set(off + 3, ((v >> 24) & 255) as u8);
+}
+
+fn bytes_patch_u64(out: *Vector<u8>, off: i64, v: u64) -> void {
+    bytes_patch_u32(out, off, v & 4294967295);
+    bytes_patch_u32(out, off + 4, (v >> 32) & 4294967295);
+}
+
+fn bytes_push_string(out: *Vector<u8>, s: *String) -> void {
+    let sl: []u8 = s.slice(0, s.len());
+    let mut i: i64 = 0;
+    while i < sl.len {
+        out.push(sl[i]);
+        i += 1;
+    }
+}
+
+class ElfObject {
+    sections: Vector<Section>,
+    symbols: Vector<X64ElfSymbol>,
+    relocations: Vector<Relocation>,
+
+    fn new() -> ElfObject {
+        return ElfObject {
+            sections: Vector<Section>.new(),
+            symbols: Vector<X64ElfSymbol>.new(),
+            relocations: Vector<Relocation>.new(),
+        };
+    }
+
+    fn section_count(self) const -> i64 {
+        return self.sections.size();
+    }
+
+    fn symbol_count(self) const -> i64 {
+        return self.symbols.size();
+    }
+
+    fn relocation_count(self) const -> i64 {
+        return self.relocations.size();
+    }
+
+    fn section_name(self, index: i32) const -> *u8 {
+        let s: Section = self.sections.get(index as i64);
+        return s.name.cstr();
+    }
+
+    fn add_section(self, name: *u8, sh_type: u32, flags: u64, align: u64, size: u64) -> i32 {
+        let idx: i32 = self.sections.size() as i32;
+        let mut d: Vector<u8> = Vector<u8>.new();
+        let mut a: u64 = align;
+        if a == 0 {
+            a = 1;
+        }
+        self.sections.push(Section {
+            name: String.from_cstr(name),
+            sh_type: sh_type,
+            flags: flags,
+            align: a,
+            data: d,
+            size: size,
+            link: 0,
+            info: 0,
+            entsize: 0,
+        });
+        return idx;
+    }
+
+    fn add_section_data(self, name: *u8, sh_type: u32, flags: u64, align: u64, bytes: []u8) -> i32 {
+        let mut d: Vector<u8> = Vector<u8>.new();
+        let mut i: i64 = 0;
+        while i < bytes.len {
+            d.push(bytes[i]);
+            i += 1;
+        }
+        let idx: i32 = self.sections.size() as i32;
+        let mut a: u64 = align;
+        if a == 0 {
+            a = 1;
+        }
+        self.sections.push(Section {
+            name: String.from_cstr(name),
+            sh_type: sh_type,
+            flags: flags,
+            align: a,
+            data: d,
+            size: bytes.len as u64,
+            link: 0,
+            info: 0,
+            entsize: 0,
+        });
+        return idx;
+    }
+
+    fn add_text(self, bytes: []u8) -> i32 {
+        return self.add_section_data(".text", SHT_PROGBITS, SHF_ALLOC | SHF_EXECINSTR, 16, bytes);
+    }
+
+    fn add_rodata(self, bytes: []u8) -> i32 {
+        return self.add_section_data(".rodata", SHT_PROGBITS, SHF_ALLOC, 8, bytes);
+    }
+
+    fn add_data(self, bytes: []u8) -> i32 {
+        return self.add_section_data(".data", SHT_PROGBITS, SHF_ALLOC | SHF_WRITE, 8, bytes);
+    }
+
+    fn add_bss(self, name: *u8, size: u64, align: u64) -> i32 {
+        let fl: u64 = SHF_ALLOC | SHF_WRITE;
+        let s0: u64 = size;
+        let a0: u64 = align;
+        return self.add_section(name, SHT_NOBITS, fl, a0, s0);
+    }
+
+    fn add_gnu_stack_note(self) -> i32 {
+        let mut found: i32 = -1;
+        let mut i: i64 = 0;
+        while i < self.sections.size() {
+            let s: Section = self.sections.get(i);
+            if s.name.eq_cstr(".note.GNU-stack") {
+                found = i as i32;
+            }
+            i += 1;
+        }
+        if found >= 0 {
+            return found;
+        }
+        return self.add_section(".note.GNU-stack", SHT_PROGBITS, 0, 1, 0);
+    }
+
+    fn section_push(self, sec: i32, b: u8) -> void {
+        let mut s: Section = self.sections.get(sec as i64);
+        s.data.push(b);
+        s.size = s.data.size() as u64;
+        self.sections.set(sec as i64, s);
+    }
+
+    fn section_append(self, sec: i32, bytes: []u8) -> void {
+        let mut s: Section = self.sections.get(sec as i64);
+        let mut i: i64 = 0;
+        while i < bytes.len {
+            s.data.push(bytes[i]);
+            i += 1;
+        }
+        s.size = s.data.size() as u64;
+        self.sections.set(sec as i64, s);
+    }
+
+    fn section_set_bytes(self, sec: i32, off: i64, bytes: []u8) -> void {
+        let mut s: Section = self.sections.get(sec as i64);
+        let mut i: i64 = 0;
+        while i < bytes.len && off + i < s.data.size() {
+            s.data.set(off + i, bytes[i]);
+            i += 1;
+        }
+        self.sections.set(sec as i64, s);
+    }
+
+    fn add_symbol(self, name: *u8, section: i32, value: u64, size: u64, binding: u8, sym_type: u8, hidden: bool) -> i32 {
+        let idx: i32 = self.symbols.size() as i32;
+        self.symbols.push(X64ElfSymbol {
+            name: String.from_cstr(name),
+            section: section,
+            value: value,
+            size: size,
+            binding: binding,
+            sym_type: sym_type,
+            hidden: hidden,
+        });
+        return idx;
+    }
+
+    fn add_local(self, name: *u8, section: i32, value: u64, size: u64, sym_type: u8) -> i32 {
+        return self.add_symbol(name, section, value, size, ELF_STB_LOCAL, sym_type, false);
+    }
+
+    fn add_local_hidden(self, name: *u8, section: i32, value: u64, size: u64, sym_type: u8) -> i32 {
+        return self.add_symbol(name, section, value, size, ELF_STB_LOCAL, sym_type, true);
+    }
+
+    fn add_global(self, name: *u8, section: i32, value: u64, size: u64, sym_type: u8) -> i32 {
+        return self.add_symbol(name, section, value, size, ELF_STB_GLOBAL, sym_type, false);
+    }
+
+    fn add_global_hidden(self, name: *u8, section: i32, value: u64, size: u64, sym_type: u8) -> i32 {
+        return self.add_symbol(name, section, value, size, ELF_STB_GLOBAL, sym_type, true);
+    }
+
+    fn add_weak(self, name: *u8, section: i32, value: u64, size: u64, sym_type: u8) -> i32 {
+        return self.add_symbol(name, section, value, size, ELF_STB_WEAK, sym_type, false);
+    }
+
+    fn add_weak_hidden(self, name: *u8, section: i32, value: u64, size: u64, sym_type: u8) -> i32 {
+        return self.add_symbol(name, section, value, size, ELF_STB_WEAK, sym_type, true);
+    }
+
+    fn add_undefined(self, name: *u8, sym_type: u8, weak: bool, hidden: bool) -> i32 {
+        let mut bind: u8 = ELF_STB_GLOBAL;
+        if weak {
+            bind = ELF_STB_WEAK;
+        }
+        return self.add_symbol(name, -1, 0, 0, bind, sym_type, hidden);
+    }
+
+    fn add_reloc(self, section: i32, offset: u64, reloc_type: u32, symbol: i32, addend: i64) -> void {
+        self.relocations.push(Relocation {
+            section: section,
+            offset: offset,
+            reloc_type: reloc_type,
+            symbol: symbol,
+            addend: addend,
+        });
+    }
+
+    fn add_reloc64(self, section: i32, offset: u64, symbol: i32, addend: i64) -> void {
+        self.add_reloc(section, offset, R_X86_64_64, symbol, addend);
+    }
+
+    fn add_reloc_pc32(self, section: i32, offset: u64, symbol: i32, addend: i64) -> void {
+        self.add_reloc(section, offset, R_X86_64_PC32, symbol, addend);
+    }
+
+    fn add_reloc_plt32(self, section: i32, offset: u64, symbol: i32, addend: i64) -> void {
+        self.add_reloc(section, offset, R_X86_64_PLT32, symbol, addend);
+    }
+
+    fn add_reloc32(self, section: i32, offset: u64, symbol: i32, addend: i64) -> void {
+        self.add_reloc(section, offset, R_X86_64_32, symbol, addend);
+    }
+
+    fn add_reloc16(self, section: i32, offset: u64, symbol: i32, addend: i64) -> void {
+        self.add_reloc(section, offset, R_X86_64_16, symbol, addend);
+    }
+
+    fn resolve_local_pc32(self, sec: i32, offset: u64, target_offset: u64) -> void {
+        let disp: i64 = (target_offset as i64) - ((offset as i64) + 4);
+        let u: u64 = disp as u64;
+        let mut s: Section = self.sections.get(sec as i64);
+        s.data.set(offset as i64, (u & 255) as u8);
+        s.data.set(offset as i64 + 1, ((u >> 8) & 255) as u8);
+        s.data.set(offset as i64 + 2, ((u >> 16) & 255) as u8);
+        s.data.set(offset as i64 + 3, ((u >> 24) & 255) as u8);
+        self.sections.set(sec as i64, s);
+    }
+
+    fn to_bytes(self) -> Vector<u8> {
+        let n: i64 = self.sections.size();
+        let nsym: i64 = self.symbols.size();
+        let mut order: Vector<i32> = Vector<i32>.new();
+        let mut new_index: Vector<i32> = Vector<i32>.new();
+        let mut i: i64 = 0;
+        while i < nsym {
+            new_index.push(0);
+            i += 1;
+        }
+        let mut local_count: i64 = 0;
+        let mut pass: i64 = 0;
+        while pass < 2 {
+            i = 0;
+            while i < nsym {
+                let sym: X64ElfSymbol = self.symbols.get(i);
+                let is_local: bool = sym.binding == ELF_STB_LOCAL;
+                if (pass == 0 && is_local) || (pass == 1 && !is_local) {
+                    order.push(i as i32);
+                    new_index.set(i, order.size() as i32);
+                    if is_local {
+                        local_count += 1;
+                    }
+                }
+                i += 1;
+            }
+            pass += 1;
+        }
+        let first_global: i64 = local_count + 1;
+
+        let mut strtab: String = String.new();
+        strtab.push_byte(0);
+        let mut sym_name_off: Vector<u64> = Vector<u64>.new();
+        let mut j: i64 = 0;
+        while j < order.size() {
+            let old: i32 = order.get(j);
+            let sym: X64ElfSymbol = self.symbols.get(old as i64);
+            sym_name_off.push(strtab.len());
+            strtab.push_str(sym.name.cstr());
+            strtab.push_byte(0);
+            j += 1;
+        }
+
+        let mut rela_targets: Vector<i32> = Vector<i32>.new();
+        i = 0;
+        while i < n {
+            let mut cnt: i64 = 0;
+            j = 0;
+            while j < self.relocations.size() {
+                let r: Relocation = self.relocations.get(j);
+                if r.section == (i as i32) {
+                    cnt += 1;
+                }
+                j += 1;
+            }
+            if cnt > 0 {
+                rela_targets.push(i as i32);
+            }
+            i += 1;
+        }
+        let nrela: i64 = rela_targets.size();
+        let total: i64 = n + nrela + 4;
+        let symtab_idx: i64 = n + nrela + 1;
+        let strtab_idx: i64 = n + nrela + 2;
+        let shstrtab_idx: i64 = n + nrela + 3;
+
+        let mut shstrtab: String = String.new();
+        shstrtab.push_byte(0);
+        let mut name_off: Vector<u64> = Vector<u64>.new();
+        i = 0;
+        while i < total {
+            name_off.push(0);
+            i += 1;
+        }
+        i = 0;
+        while i < n {
+            let s: Section = self.sections.get(i);
+            name_off.set(i + 1, shstrtab.len());
+            shstrtab.push_str(s.name.cstr());
+            shstrtab.push_byte(0);
+            i += 1;
+        }
+        let mut k: i64 = 0;
+        while k < nrela {
+            let target: i64 = rela_targets.get(k) as i64;
+            let ts: Section = self.sections.get(target);
+            let mut rn: String = String.from_cstr(".rela");
+            rn.push_str(ts.name.cstr());
+            name_off.set(n + 1 + k, shstrtab.len());
+            shstrtab.push_str(rn.cstr());
+            shstrtab.push_byte(0);
+            rn.free();
+            k += 1;
+        }
+        name_off.set(symtab_idx, shstrtab.len());
+        shstrtab.push_str(".symtab");
+        shstrtab.push_byte(0);
+        name_off.set(strtab_idx, shstrtab.len());
+        shstrtab.push_str(".strtab");
+        shstrtab.push_byte(0);
+        name_off.set(shstrtab_idx, shstrtab.len());
+        shstrtab.push_str(".shstrtab");
+        shstrtab.push_byte(0);
+
+        let mut out: Vector<u8> = Vector<u8>.new();
+        bytes_write_zeros(&out, 64);
+
+        let mut sec_off: Vector<u64> = Vector<u64>.new();
+        let mut sec_size: Vector<u64> = Vector<u64>.new();
+        i = 0;
+        while i < total {
+            sec_off.push(0);
+            sec_size.push(0);
+            i += 1;
+        }
+
+        i = 0;
+        while i < n {
+            let mut s: Section = self.sections.get(i);
+            let mut a: u64 = s.align;
+            if a < 1 {
+                a = 1;
+            }
+            let aligned: u64 = x64_elf_align_up(out.size() as u64, a);
+            bytes_pad(&out, aligned);
+            sec_off.set(i + 1, out.size() as u64);
+            if s.sh_type == SHT_NOBITS {
+                sec_size.set(i + 1, s.size);
+            } else {
+                let sz: i64 = s.data.size();
+                j = 0;
+                while j < sz {
+                    out.push(s.data.get(j));
+                    j += 1;
+                }
+                sec_size.set(i + 1, sz as u64);
+            }
+            i += 1;
+        }
+
+        k = 0;
+        while k < nrela {
+            let target: i32 = rela_targets.get(k);
+            bytes_pad(&out, x64_elf_align_up(out.size() as u64, 8));
+            let roff: u64 = out.size() as u64;
+            let ridx: i64 = n + 1 + k;
+            sec_off.set(ridx, roff);
+            let mut cnt: i64 = 0;
+            j = 0;
+            while j < self.relocations.size() {
+                let r: Relocation = self.relocations.get(j);
+                if r.section == target {
+                    bytes_write_u64(&out, r.offset);
+                    let ni: u64 = new_index.get(r.symbol as i64) as u64;
+                    let info: u64 = (ni << 32) | (r.reloc_type as u64);
+                    bytes_write_u64(&out, info);
+                    bytes_write_i64(&out, r.addend);
+                    cnt += 1;
+                }
+                j += 1;
+            }
+            sec_size.set(ridx, (cnt * 24) as u64);
+            k += 1;
+        }
+
+        bytes_pad(&out, x64_elf_align_up(out.size() as u64, 8));
+        let sym_off: u64 = out.size() as u64;
+        sec_off.set(symtab_idx, sym_off);
+        bytes_write_zeros(&out, 24);
+        j = 0;
+        while j < order.size() {
+            let old: i32 = order.get(j);
+            let sym: X64ElfSymbol = self.symbols.get(old as i64);
+            bytes_write_u32(&out, sym_name_off.get(j));
+            let info: u8 = (((sym.binding & 15) << 4) | (sym.sym_type & 15)) as u8;
+            out.push(info);
+            let mut other: u8 = 0;
+            if sym.hidden {
+                other = 2;
+            }
+            out.push(other);
+            let mut shndx: u64 = 0;
+            if sym.section >= 0 {
+                shndx = (sym.section + 1) as u64;
+            }
+            bytes_write_u16(&out, shndx);
+            bytes_write_u64(&out, sym.value);
+            bytes_write_u64(&out, sym.size);
+            j += 1;
+        }
+        sec_size.set(symtab_idx, (out.size() as u64) - sym_off);
+
+        let str_off: u64 = out.size() as u64;
+        sec_off.set(strtab_idx, str_off);
+        bytes_push_string(&out, &strtab);
+        sec_size.set(strtab_idx, (out.size() as u64) - str_off);
+
+        let shstr_off: u64 = out.size() as u64;
+        sec_off.set(shstrtab_idx, shstr_off);
+        bytes_push_string(&out, &shstrtab);
+        sec_size.set(shstrtab_idx, (out.size() as u64) - shstr_off);
+
+        bytes_pad(&out, x64_elf_align_up(out.size() as u64, 8));
+        let shoff: u64 = out.size() as u64;
+
+        bytes_write_zeros(&out, 64);
+
+        i = 0;
+        while i < n {
+            let s: Section = self.sections.get(i);
+            let idx: i64 = i + 1;
+            let mut a: u64 = s.align;
+            if a < 1 {
+                a = 1;
+            }
+            bytes_write_u32(&out, name_off.get(idx));
+            bytes_write_u32(&out, s.sh_type as u64);
+            bytes_write_u64(&out, s.flags);
+            bytes_write_u64(&out, 0);
+            bytes_write_u64(&out, sec_off.get(idx));
+            bytes_write_u64(&out, sec_size.get(idx));
+            bytes_write_u32(&out, s.link as u64);
+            bytes_write_u32(&out, s.info as u64);
+            bytes_write_u64(&out, a);
+            bytes_write_u64(&out, s.entsize);
+            i += 1;
+        }
+
+        k = 0;
+        while k < nrela {
+            let idx: i64 = n + 1 + k;
+            let target: i64 = rela_targets.get(k) as i64;
+            bytes_write_u32(&out, name_off.get(idx));
+            bytes_write_u32(&out, SHT_RELA as u64);
+            bytes_write_u64(&out, SHF_INFO_LINK);
+            bytes_write_u64(&out, 0);
+            bytes_write_u64(&out, sec_off.get(idx));
+            bytes_write_u64(&out, sec_size.get(idx));
+            bytes_write_u32(&out, symtab_idx as u64);
+            bytes_write_u32(&out, (target + 1) as u64);
+            bytes_write_u64(&out, 8);
+            bytes_write_u64(&out, 24);
+            k += 1;
+        }
+
+        bytes_write_u32(&out, name_off.get(symtab_idx));
+        bytes_write_u32(&out, SHT_SYMTAB as u64);
+        bytes_write_u64(&out, 0);
+        bytes_write_u64(&out, 0);
+        bytes_write_u64(&out, sec_off.get(symtab_idx));
+        bytes_write_u64(&out, sec_size.get(symtab_idx));
+        bytes_write_u32(&out, strtab_idx as u64);
+        bytes_write_u32(&out, first_global as u64);
+        bytes_write_u64(&out, 8);
+        bytes_write_u64(&out, 24);
+
+        bytes_write_u32(&out, name_off.get(strtab_idx));
+        bytes_write_u32(&out, SHT_STRTAB as u64);
+        bytes_write_u64(&out, 0);
+        bytes_write_u64(&out, 0);
+        bytes_write_u64(&out, sec_off.get(strtab_idx));
+        bytes_write_u64(&out, sec_size.get(strtab_idx));
+        bytes_write_u32(&out, 0);
+        bytes_write_u32(&out, 0);
+        bytes_write_u64(&out, 1);
+        bytes_write_u64(&out, 0);
+
+        bytes_write_u32(&out, name_off.get(shstrtab_idx));
+        bytes_write_u32(&out, SHT_STRTAB as u64);
+        bytes_write_u64(&out, 0);
+        bytes_write_u64(&out, 0);
+        bytes_write_u64(&out, sec_off.get(shstrtab_idx));
+        bytes_write_u64(&out, sec_size.get(shstrtab_idx));
+        bytes_write_u32(&out, 0);
+        bytes_write_u32(&out, 0);
+        bytes_write_u64(&out, 1);
+        bytes_write_u64(&out, 0);
+
+        out.set(0, 127);
+        out.set(1, 69);
+        out.set(2, 76);
+        out.set(3, 70);
+        out.set(4, 2);
+        out.set(5, 1);
+        out.set(6, 1);
+        out.set(7, 0);
+        bytes_patch_u16(&out, 16, 1);
+        bytes_patch_u16(&out, 18, 62);
+        bytes_patch_u32(&out, 20, 1);
+        bytes_patch_u64(&out, 24, 0);
+        bytes_patch_u64(&out, 32, 0);
+        bytes_patch_u64(&out, 40, shoff);
+        bytes_patch_u32(&out, 48, 0);
+        bytes_patch_u16(&out, 52, 64);
+        bytes_patch_u16(&out, 54, 0);
+        bytes_patch_u16(&out, 56, 0);
+        bytes_patch_u16(&out, 58, 64);
+        bytes_patch_u16(&out, 60, total as u64);
+        bytes_patch_u16(&out, 62, shstrtab_idx as u64);
+
+        strtab.free();
+        shstrtab.free();
+        return out;
+    }
+
+    fn save(self, path: *u8) -> bool {
+        let mut bytes: Vector<u8> = self.to_bytes();
+        let mut s: String = String.new();
+        let mut i: i64 = 0;
+        while i < bytes.size() {
+            s.push_byte(bytes.get(i));
+            i += 1;
+        }
+        let ok: bool = file_write_string(path, &s);
+        s.free();
+        bytes.free();
+        return ok;
+    }
+
+    fn minimal() -> ElfObject {
+        let mut obj: ElfObject = ElfObject.new();
+        let mut code: [u8; 10] = [0xb8, 0x3c, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05, 0xc3];
+        let mut c: []u8 = code[0..10];
+        obj.add_text(c);
+        obj.add_global("_start", 0, 0, 10, ELF_STT_FUNC);
+        obj.add_gnu_stack_note();
+        return obj;
+    }
+}
+
+fn make_minimal_object() -> ElfObject {
+    return ElfObject.minimal();
+}
+
+fn minimal_object_bytes() -> Vector<u8> {
+    let mut obj: ElfObject = ElfObject.minimal();
+    return obj.to_bytes();
+}
 
 const X64_SEC_TEXT: i64 = 0;
 const X64_SEC_RODATA: i64 = 1;

@@ -1,0 +1,758 @@
+import "std/io.dqn";
+import "std/mem.dqn";
+import "std/str.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+import "std/vec.dqn";
+import "std/path.dqn";
+import "std/fileio.dqn";
+import "std/process.dqn";
+import "selfhost/parser.dqn";
+import "selfhost/sema.dqn";
+
+extern fn readlink(path: *u8, buf: *u8, bufsiz: u64) -> i64;
+
+class DriverError {
+    file: String,
+    line: i64,
+    col: i64,
+    message: String
+}
+
+class FileSpan {
+    path: String,
+    start_line: i64,
+    end_line: i64,
+    shift: i64
+}
+
+class DriverResult {
+    ok: bool,
+    message: String,
+    file: String,
+    line: i64,
+    col: i64,
+    errors: Vector<*DriverError>,
+    prog: *Program,
+    sema: SemaResult,
+    files: Vector<String>,
+    spans: Vector<*FileSpan>,
+    include_dirs: Vector<String>
+}
+
+class MaxLine {
+    v: i64
+}
+
+class DriverCtx {
+    prog: *Program,
+    spans: Vector<*FileSpan>,
+    files: Vector<String>,
+    errors: Vector<*DriverError>,
+    include_dirs: Vector<String>,
+    visited: StrMap,
+    next_line: i64,
+    failed: bool,
+    exe_dir: String
+}
+
+fn ml_upd(m: *MaxLine, line: i64) -> void {
+    if line > m.v {
+        m.v = line;
+    }
+}
+
+fn shift_type_node(tn: *TypeNode, delta: i64, ml: *MaxLine) -> void {
+    if tn == null {
+        return;
+    }
+    if tn.line > 0 {
+        tn.line += delta;
+        ml_upd(ml, tn.line);
+    }
+    if tn.base != null {
+        shift_type_node(tn.base, delta, ml);
+    }
+    if tn.size_expr != null {
+        shift_expr(tn.size_expr, delta, ml);
+    }
+    let mut i: i64 = 0;
+    let mut ps: Vector<*TypeNode> = tn.params;
+    while i < ps.size() {
+        shift_type_node(ps.get(i), delta, ml);
+        i += 1;
+    }
+    if tn.ret != null {
+        shift_type_node(tn.ret, delta, ml);
+    }
+    let mut j: i64 = 0;
+    let mut ta: Vector<*TypeNode> = tn.type_args;
+    while j < ta.size() {
+        shift_type_node(ta.get(j), delta, ml);
+        j += 1;
+    }
+}
+
+fn shift_expr(e: *Expr, delta: i64, ml: *MaxLine) -> void {
+    if e == null {
+        return;
+    }
+    if e.line > 0 {
+        e.line += delta;
+        ml_upd(ml, e.line);
+    }
+    if e.lhs != null {
+        shift_expr(e.lhs, delta, ml);
+    }
+    if e.rhs != null {
+        shift_expr(e.rhs, delta, ml);
+    }
+    if e.rhs2 != null {
+        shift_expr(e.rhs2, delta, ml);
+    }
+    let mut i: i64 = 0;
+    let mut args: Vector<*Expr> = e.args;
+    while i < args.size() {
+        shift_expr(args.get(i), delta, ml);
+        i += 1;
+    }
+    if e.type_node != null {
+        shift_type_node(e.type_node, delta, ml);
+    }
+    let mut j: i64 = 0;
+    let mut tas: Vector<*TypeNode> = e.type_args;
+    while j < tas.size() {
+        shift_type_node(tas.get(j), delta, ml);
+        j += 1;
+    }
+    if e.func != null {
+        shift_func(e.func, delta, ml);
+    }
+}
+
+fn shift_stmt(s: *Stmt, delta: i64, ml: *MaxLine) -> void {
+    if s == null {
+        return;
+    }
+    if s.line > 0 {
+        s.line += delta;
+        ml_upd(ml, s.line);
+    }
+    if s.type_node != null {
+        shift_type_node(s.type_node, delta, ml);
+    }
+    if s.expr != null {
+        shift_expr(s.expr, delta, ml);
+    }
+    if s.expr2 != null {
+        shift_expr(s.expr2, delta, ml);
+    }
+    if s.then_s != null {
+        shift_stmt(s.then_s, delta, ml);
+    }
+    if s.else_s != null {
+        shift_stmt(s.else_s, delta, ml);
+    }
+    if s.body != null {
+        shift_stmt(s.body, delta, ml);
+    }
+    let mut i: i64 = 0;
+    let mut st: Vector<*Stmt> = s.stmts;
+    while i < st.size() {
+        shift_stmt(st.get(i), delta, ml);
+        i += 1;
+    }
+    let mut a: i64 = 0;
+    let mut arms: Vector<*MatchArm> = s.arms;
+    while a < arms.size() {
+        let arm: *MatchArm = arms.get(a);
+        let mut p: i64 = 0;
+        let mut pats: Vector<*Expr> = arm.pats;
+        while p < pats.size() {
+            shift_expr(pats.get(p), delta, ml);
+            p += 1;
+        }
+        let mut r: i64 = 0;
+        let mut ranges: Vector<RangePat> = arm.ranges;
+        while r < ranges.size() {
+            let rp: RangePat = ranges.get(r);
+            shift_expr(rp.lo, delta, ml);
+            shift_expr(rp.hi, delta, ml);
+            r += 1;
+        }
+        if arm.body != null {
+            shift_stmt(arm.body, delta, ml);
+        }
+        a += 1;
+    }
+    if s.else_body != null {
+        shift_stmt(s.else_body, delta, ml);
+    }
+}
+
+fn shift_func(f: *Func, delta: i64, ml: *MaxLine) -> void {
+    if f == null {
+        return;
+    }
+    if f.line > 0 {
+        f.line += delta;
+        ml_upd(ml, f.line);
+    }
+    let mut i: i64 = 0;
+    let mut ps: Vector<Param> = f.params;
+    while i < ps.size() {
+        let p: Param = ps.get(i);
+        let mut p2: Param = p;
+        if p2.line > 0 {
+            p2.line += delta;
+            ml_upd(ml, p2.line);
+            ps.set(i, p2);
+        }
+        shift_type_node(p2.type_node, delta, ml);
+        if p2.default_expr != null {
+            shift_expr(p2.default_expr, delta, ml);
+        }
+        i += 1;
+    }
+    f.params = ps;
+    if f.ret_tn != null {
+        shift_type_node(f.ret_tn, delta, ml);
+    }
+    if f.body != null {
+        shift_stmt(f.body, delta, ml);
+    }
+}
+
+fn shift_var(v: *Var, delta: i64, ml: *MaxLine) -> void {
+    if v == null {
+        return;
+    }
+    if v.line > 0 {
+        v.line += delta;
+        ml_upd(ml, v.line);
+    }
+    if v.type_node != null {
+        shift_type_node(v.type_node, delta, ml);
+    }
+    if v.init != null {
+        shift_expr(v.init, delta, ml);
+    }
+    if v.align_expr != null {
+        shift_expr(v.align_expr, delta, ml);
+    }
+}
+
+fn shift_field(f: Field, delta: i64, ml: *MaxLine) -> Field {
+    let mut nf: Field = f;
+    if nf.line > 0 {
+        nf.line += delta;
+        ml_upd(ml, nf.line);
+    }
+    if nf.type_node != null {
+        shift_type_node(nf.type_node, delta, ml);
+    }
+    if nf.default_expr != null {
+        shift_expr(nf.default_expr, delta, ml);
+    }
+    return nf;
+}
+
+fn shift_struct(sd: *StructDef, delta: i64, ml: *MaxLine) -> void {
+    if sd == null {
+        return;
+    }
+    if sd.line > 0 {
+        sd.line += delta;
+        ml_upd(ml, sd.line);
+    }
+    if sd.base_tn != null {
+        shift_type_node(sd.base_tn, delta, ml);
+    }
+    let mut i: i64 = 0;
+    let mut ifs: Vector<*TypeNode> = sd.iface_tns;
+    while i < ifs.size() {
+        shift_type_node(ifs.get(i), delta, ml);
+        i += 1;
+    }
+    let mut fl: Vector<Field> = sd.fields;
+    let mut j: i64 = 0;
+    while j < fl.size() {
+        let nf: Field = shift_field(fl.get(j), delta, ml);
+        fl.set(j, nf);
+        j += 1;
+    }
+    sd.fields = fl;
+}
+
+fn shift_enum(ed: *EnumDef, delta: i64, ml: *MaxLine) -> void {
+    if ed == null {
+        return;
+    }
+    if ed.line > 0 {
+        ed.line += delta;
+        ml_upd(ml, ed.line);
+    }
+    if ed.type_node != null {
+        shift_type_node(ed.type_node, delta, ml);
+    }
+    let mut i: i64 = 0;
+    let mut items: Vector<EnumItem> = ed.items;
+    while i < items.size() {
+        let mut it: EnumItem = items.get(i);
+        if it.line > 0 {
+            it.line += delta;
+            ml_upd(ml, it.line);
+        }
+        let mut j: i64 = 0;
+        let mut ftns: Vector<*TypeNode> = it.field_tns;
+        while j < ftns.size() {
+            shift_type_node(ftns.get(j), delta, ml);
+            j += 1;
+        }
+        if it.expr != null {
+            shift_expr(it.expr, delta, ml);
+        }
+        items.set(i, it);
+        i += 1;
+    }
+    ed.items = items;
+}
+
+fn shift_item(it: *Item, delta: i64, ml: *MaxLine) -> void {
+    if it == null {
+        return;
+    }
+    if it.line > 0 {
+        it.line += delta;
+        ml_upd(ml, it.line);
+    }
+    if it.kind == ItemKind.Func {
+        shift_func(it.func, delta, ml);
+    } else if it.kind == ItemKind.Global || it.kind == ItemKind.Const {
+        shift_var(it.var, delta, ml);
+    } else if it.kind == ItemKind.Struct {
+        shift_struct(it.sdef, delta, ml);
+    } else if it.kind == ItemKind.Enum {
+        shift_enum(it.edef, delta, ml);
+    } else if it.kind == ItemKind.Alias {
+        shift_type_node(it.alias_tn, delta, ml);
+    } else if it.kind == ItemKind.StaticAssert {
+        shift_stmt(it.stmt, delta, ml);
+    }
+}
+
+fn driver_add_error(ctx: *DriverCtx, file: *u8, line: i64, col: i64, msg: *u8) -> void {
+    let mut e: *DriverError = malloc(sizeof(DriverError)) as *DriverError;
+    *e = DriverError {
+        file: String.from_cstr(file),
+        line: line,
+        col: col,
+        message: String.from_cstr(msg)
+    };
+    ctx.errors.push(e);
+    ctx.failed = true;
+}
+
+fn driver_add_error_s(ctx: *DriverCtx, file: *u8, line: i64, col: i64, msg: String) -> void {
+    let mut e: *DriverError = malloc(sizeof(DriverError)) as *DriverError;
+    *e = DriverError {
+        file: String.from_cstr(file),
+        line: line,
+        col: col,
+        message: msg
+    };
+    ctx.errors.push(e);
+    ctx.failed = true;
+}
+
+fn driver_format_error(e: *DriverError) -> String {
+    let mut sb: StrBuf = StrBuf.new();
+    sb.append(e.file.cstr());
+    sb.append(":");
+    sb.append_i64(e.line);
+    sb.append(":");
+    sb.append_i64(e.col);
+    sb.append(": error: ");
+    sb.append(e.message.cstr());
+    return String.from_cstr(sb.cstr());
+}
+
+fn driver_error_count(r: DriverResult) -> i64 {
+    return r.errors.size();
+}
+
+fn driver_error_at(r: DriverResult, i: i64) -> *DriverError {
+    if i < 0 || i >= r.errors.size() {
+        return null;
+    }
+    let mut errs: Vector<*DriverError> = r.errors;
+    return errs.get(i);
+}
+
+fn driver_diagnostics(r: DriverResult) -> String {
+    let mut sb: StrBuf = StrBuf.new();
+    let mut i: i64 = 0;
+    let mut errs: Vector<*DriverError> = r.errors;
+    while i < errs.size() {
+        let mut line: String = driver_format_error(errs.get(i));
+        sb.append(line.cstr());
+        sb.append("\n");
+        line.free();
+        i += 1;
+    }
+    return String.from_cstr(sb.cstr());
+}
+
+fn driver_print_diagnostics(r: DriverResult) -> void {
+    let mut d: String = driver_diagnostics(r);
+    print(d.cstr());
+    d.free();
+}
+
+fn driver_empty_sema() -> SemaResult {
+    return SemaResult {
+        ok: false,
+        message: String.new(),
+        line: 0,
+        col: 0,
+        errors: Vector<*SemaError>.new(),
+        ctx: null
+    };
+}
+
+fn driver_ctx_new(include_dirs: Vector<*u8>) -> *DriverCtx {
+    let mut incs: Vector<String> = Vector<String>.new();
+    let mut src: Vector<*u8> = include_dirs;
+    let mut i: i64 = 0;
+    while i < src.size() {
+        let p: *u8 = src.get(i);
+        if p != null {
+            let mut ps: String = path_normalize(p);
+            incs.push(ps);
+        }
+        i += 1;
+    }
+    let mut ctx: *DriverCtx = malloc(sizeof(DriverCtx)) as *DriverCtx;
+    *ctx = DriverCtx {
+        prog: new_program(),
+        spans: Vector<*FileSpan>.new(),
+        files: Vector<String>.new(),
+        errors: Vector<*DriverError>.new(),
+        include_dirs: incs,
+        visited: strmap_new(64),
+        next_line: 1,
+        failed: false,
+        exe_dir: String.new()
+    };
+    let mut buf: [u8; 4096] = [0; 4096];
+    let n: i64 = readlink("/proc/self/exe", &buf[0], 4095);
+    if n > 0 {
+        buf[n as u64] = 0;
+        let mut exe: String = String.from_cstr(&buf[0]);
+        let mut d: String = path_dirname(exe.cstr());
+        ctx.exe_dir = d;
+        exe.free();
+    } else {
+        ctx.exe_dir = String.from_cstr(".");
+    }
+    return ctx;
+}
+
+fn driver_try_candidate(base: *u8, imp: *u8, out: *String) -> bool {
+    let mut cand: String = path_join(base, imp);
+    if path_exists(cand.cstr()) {
+        let mut norm: String = path_normalize(cand.cstr());
+        *out = norm;
+        cand.free();
+        return true;
+    }
+    cand.free();
+    return false;
+}
+
+fn driver_resolve_import(ctx: *DriverCtx, from_file: *u8, imp: *u8, out: *String) -> bool {
+    if imp == null || imp[0] == 0 {
+        return false;
+    }
+    if path_is_absolute(imp) {
+        if path_exists(imp) {
+            let mut norm: String = path_normalize(imp);
+            *out = norm;
+            return true;
+        }
+        return false;
+    }
+    let mut from_dir: String = path_dirname(from_file);
+    if driver_try_candidate(from_dir.cstr(), imp, out) {
+        from_dir.free();
+        return true;
+    }
+    from_dir.free();
+    let envp: *u8 = env_get("DAQN_PATH");
+    if envp != null {
+        let mut i: i64 = 0;
+        let mut start: i64 = 0;
+        loop {
+            let mut end: i64 = i;
+            while envp[i] != 0 && envp[i] != 58 {
+                i += 1;
+            }
+            end = i;
+            if end > start {
+                let mut seg: String = String.with_capacity((end - start) as u64 + 1);
+                let mut k: i64 = start;
+                while k < end {
+                    seg.push_byte(envp[k]);
+                    k += 1;
+                }
+                if driver_try_candidate(seg.cstr(), imp, out) {
+                    seg.free();
+                    return true;
+                }
+                seg.free();
+            }
+            if envp[i] == 0 {
+                break;
+            }
+            i += 1;
+            start = i;
+        }
+    }
+    if ctx.exe_dir.len() > 0 {
+        let mut share: String = path_join(ctx.exe_dir.cstr(), "../share/daqn");
+        if driver_try_candidate(share.cstr(), imp, out) {
+            share.free();
+            return true;
+        }
+        share.free();
+        let mut updir: String = path_join(ctx.exe_dir.cstr(), "..");
+        if driver_try_candidate(updir.cstr(), imp, out) {
+            updir.free();
+            return true;
+        }
+        updir.free();
+    }
+    let mut incs: Vector<String> = ctx.include_dirs;
+    let mut j: i64 = 0;
+    while j < incs.size() {
+        let mut dir: String = incs.get(j);
+        if driver_try_candidate(dir.cstr(), imp, out) {
+            return true;
+        }
+        j += 1;
+    }
+    if path_exists(imp) {
+        let mut norm2: String = path_normalize(imp);
+        *out = norm2;
+        return true;
+    }
+    return false;
+}
+
+fn driver_norm_path(path: *u8) -> String {
+    return path_normalize(path);
+}
+
+fn driver_append_item(ctx: *DriverCtx, file: *u8, it: *Item) -> void {
+    let mut ml: MaxLine = MaxLine { v: 0 };
+    let delta: i64 = ctx.next_line - it.line;
+    shift_item(it, delta, &ml);
+    let start: i64 = ctx.next_line;
+    let mut end: i64 = ml.v;
+    if end < start {
+        end = start;
+    }
+    let mut sp: *FileSpan = malloc(sizeof(FileSpan)) as *FileSpan;
+    *sp = FileSpan {
+        path: String.from_cstr(file),
+        start_line: start,
+        end_line: end,
+        shift: delta
+    };
+    ctx.spans.push(sp);
+    ctx.next_line = end + 1;
+    ctx.prog.items.push(it);
+}
+
+fn driver_process_source(ctx: *DriverCtx, filename: *u8, src: *u8, depth: i64) -> bool {
+    if depth > 64 {
+        driver_add_error(ctx, filename, 1, 1, "import nesting is too deep");
+        return false;
+    }
+    let pr: ParseResult = parse(src);
+    if !pr.ok {
+        driver_add_error_s(ctx, filename, pr.err_line, pr.err_col, String.from_cstr(pr.message.cstr()));
+        return false;
+    }
+    let mut items: Vector<*Item> = pr.prog.items;
+    let mut i: i64 = 0;
+    while i < items.size() {
+        let it: *Item = items.get(i);
+        if it.kind == ItemKind.Import {
+            let mut resolved: String = String.new();
+            if !driver_resolve_import(ctx, filename, it.import_path.cstr(), &resolved) {
+                let mut sb: StrBuf = StrBuf.new();
+                sb.append("cannot find import '");
+                sb.append(it.import_path.cstr());
+                sb.append("'");
+                driver_add_error_s(ctx, filename, it.line, it.col, String.from_cstr(sb.cstr()));
+                resolved.free();
+                return false;
+            }
+            let ok: bool = driver_process_file(ctx, resolved.cstr(), depth + 1);
+            resolved.free();
+            if !ok {
+                return false;
+            }
+        } else {
+            driver_append_item(ctx, filename, it);
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn driver_process_file(ctx: *DriverCtx, path: *u8, depth: i64) -> bool {
+    if path == null || path[0] == 0 {
+        driver_add_error(ctx, "<input>", 1, 1, "empty source path");
+        return false;
+    }
+    let mut key: String = driver_norm_path(path);
+    if strmap_has(&ctx.visited, key.cstr()) {
+        key.free();
+        return true;
+    }
+    strmap_put(&ctx.visited, key.cstr(), 1);
+    ctx.files.push(String.from_cstr(key.cstr()));
+    let mut src: String = String.new();
+    if !file_read_string_checked(key.cstr(), &src) {
+        let mut sb: StrBuf = StrBuf.new();
+        sb.append("cannot read file '");
+        sb.append(key.cstr());
+        sb.append("'");
+        driver_add_error_s(ctx, key.cstr(), 1, 1, String.from_cstr(sb.cstr()));
+        src.free();
+        key.free();
+        return false;
+    }
+    let ok: bool = driver_process_source(ctx, key.cstr(), src.cstr(), depth);
+    src.free();
+    key.free();
+    return ok;
+}
+
+fn driver_find_span(ctx: *DriverCtx, line: i64) -> *FileSpan {
+    let mut spans: Vector<*FileSpan> = ctx.spans;
+    let mut i: i64 = 0;
+    while i < spans.size() {
+        let sp: *FileSpan = spans.get(i);
+        if line >= sp.start_line && line <= sp.end_line {
+            return sp;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn driver_result_empty(ctx: *DriverCtx) -> DriverResult {
+    let mut msg: String = String.new();
+    let mut file: String = String.new();
+    let mut line: i64 = 0;
+    let mut col: i64 = 0;
+    if ctx.errors.size() > 0 {
+        let e: *DriverError = ctx.errors.get(0);
+        msg = String.from_cstr(e.message.cstr());
+        file = String.from_cstr(e.file.cstr());
+        line = e.line;
+        col = e.col;
+    }
+    return DriverResult {
+        ok: false,
+        message: msg,
+        file: file,
+        line: line,
+        col: col,
+        errors: ctx.errors,
+        prog: ctx.prog,
+        sema: driver_empty_sema(),
+        files: ctx.files,
+        spans: ctx.spans,
+        include_dirs: ctx.include_dirs
+    };
+}
+
+fn driver_finish(ctx: *DriverCtx) -> DriverResult {
+    if ctx.errors.size() > 0 || ctx.failed {
+        return driver_result_empty(ctx);
+    }
+    let sema: SemaResult = analyze(ctx.prog);
+    if sema.ok {
+        return DriverResult {
+            ok: true,
+            message: String.new(),
+            file: String.new(),
+            line: 0,
+            col: 0,
+            errors: ctx.errors,
+            prog: ctx.prog,
+            sema: sema,
+            files: ctx.files,
+            spans: ctx.spans,
+            include_dirs: ctx.include_dirs
+        };
+    }
+    let mut n: i64 = 0;
+    while n < sema_error_count(sema) {
+        let se: *SemaError = sema_error_at(sema, n);
+        let sp: *FileSpan = driver_find_span(ctx, se.line);
+        let mut efile: *u8 = "<input>";
+        let mut eline: i64 = se.line;
+        let mut path_buf: String = String.new();
+        if sp != null {
+            path_buf = String.from_cstr(sp.path.cstr());
+            efile = path_buf.cstr();
+            eline = se.line - sp.shift;
+        } else {
+            path_buf = String.from_cstr("<unknown>");
+            efile = path_buf.cstr();
+        }
+        driver_add_error_s(ctx, efile, eline, se.col, String.from_cstr(se.message.cstr()));
+        path_buf.free();
+        n += 1;
+    }
+    if ctx.errors.size() == 0 {
+        driver_add_error_s(ctx, "<unknown>", sema.line, sema.col, String.from_cstr(sema.message.cstr()));
+    }
+    let mut res: DriverResult = driver_result_empty(ctx);
+    res.sema = sema;
+    return res;
+}
+
+fn compile_project(files: Vector<*u8>, include_dirs: Vector<*u8>) -> DriverResult {
+    let ctx: *DriverCtx = driver_ctx_new(include_dirs);
+    let mut fs: Vector<*u8> = files;
+    let mut i: i64 = 0;
+    while i < fs.size() {
+        if !driver_process_file(ctx, fs.get(i), 0) {
+            return driver_result_empty(ctx);
+        }
+        i += 1;
+    }
+    return driver_finish(ctx);
+}
+
+fn compile_file(path: *u8) -> DriverResult {
+    let mut files: Vector<*u8> = Vector<*u8>.new();
+    files.push(path);
+    let mut incs: Vector<*u8> = Vector<*u8>.new();
+    return compile_project(files, incs);
+}
+
+fn compile_source(src: *u8) -> DriverResult {
+    let ctx: *DriverCtx = driver_ctx_new(Vector<*u8>.new());
+    ctx.files.push(String.from_cstr("<input>"));
+    if !driver_process_source(ctx, "<input>", src, 0) {
+        return driver_result_empty(ctx);
+    }
+    return driver_finish(ctx);
+}

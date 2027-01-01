@@ -1,0 +1,67 @@
+== check_ok
+ok: 1 file(s), 0 error(s)
+rc=0
+== check_multi
+ok: 2 file(s), 0 error(s)
+rc=0
+== check_sema_error
+/tmp/daqn_cli_fixture_bad.dqn:1:24: error: undefined identifier 'nope'
+ok: 1 file(s), 1 error(s)
+rc=1
+== check_parse_error
+/tmp/daqn_cli_fixture_parse.dqn:1:7: error: expected parameter name
+ok: 1 file(s), 1 error(s)
+rc=1
+== check_missing_file
+/tmp/daqn_cli_fixture_missing_12345.dqn:1:1: error: cannot read file '/tmp/daqn_cli_fixture_missing_12345.dqn'
+ok: 1 file(s), 1 error(s)
+rc=1
+== check_include_short
+ok: 2 file(s), 0 error(s)
+rc=0
+== check_include_long
+ok: 2 file(s), 0 error(s)
+rc=0
+== check_unknown_option
+error: unknown option '--badopt'
+rc=1
+== help
+daqn selfhosted compiler
+
+usage:
+  daqn check <file.dqn> [more.dqn] [-I dir]...
+  daqn build <file.dqn> [more.dqn] [-I dir]...
+  daqn --help
+  daqn --version
+
+options:
+  -I, --include <dir>   add import search directory
+  -h, --help            show this help
+  -V, --version         show version
+rc=0
+== version
+daqn-selfhost 0.1.0
+rc=0
+== unknown_command
+error: unknown command 'frobnicate'
+rc=1
+== build_stub
+error: 'build' is not implemented yet
+rc=1
+== no_args
+daqn selfhosted compiler
+
+usage:
+  daqn check <file.dqn> [more.dqn] [-I dir]...
+  daqn build <file.dqn> [more.dqn] [-I dir]...
+  daqn --help
+  daqn --version
+
+options:
+  -I, --include <dir>   add import search directory
+  -h, --help            show this help
+  -V, --version         show version
+rc=1
+== run_cli_args_check
+ok: 1 file(s), 0 error(s)
+rc=0

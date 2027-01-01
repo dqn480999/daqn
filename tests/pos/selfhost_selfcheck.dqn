@@ -1,0 +1,6 @@
+import "../../selfhost/selfcheck.dqn";
+
+fn main() -> i32 {
+    selfcheck();
+    return 0;
+}

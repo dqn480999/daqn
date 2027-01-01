@@ -1,7 +1,6 @@
 import "std/io.dqn";
 import "std/fs.dqn";
 import "std/string.dqn";
-import "../../selfhost/elf.dqn";
 import "../../selfhost/x64.dqn";
 
 let mut checks_failed: i64 = 0;

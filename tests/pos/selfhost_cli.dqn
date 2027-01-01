@@ -1,0 +1,65 @@
+import "std/io.dqn";
+import "std/args.dqn";
+import "std/fileio.dqn";
+import "../../selfhost/driver_cli.dqn";
+
+fn run_case(tag: *u8, argc: i32, argv: **u8) -> void {
+    print("== ");
+    println(tag);
+    let rc: i32 = run_cli(argc, argv);
+    print("rc=");
+    print_i64(rc as i64);
+    print("\n");
+}
+
+fn main() -> i32 {
+    let mut a1: [*u8; 3] = ["prog", "check", "selfhost/e2e_test.dqn"];
+    run_case("check_ok", 3, &a1[0]);
+
+    let badp: *u8 = "/tmp/daqn_cli_fixture_bad.dqn";
+    file_write_cstr(badp, "fn f() -> i64 { return nope; }\n");
+    file_write_cstr("/tmp/daqn_cli_fixture_extra.dqn", "fn extra() -> i64 { return 7; }\n");
+    let mut am: [*u8; 4] = ["prog", "check", "selfhost/e2e_test.dqn", "/tmp/daqn_cli_fixture_extra.dqn"];
+    run_case("check_multi", 4, &am[0]);
+
+    let mut a2: [*u8; 3] = ["prog", "check", "/tmp/daqn_cli_fixture_bad.dqn"];
+    run_case("check_sema_error", 3, &a2[0]);
+
+    let parsep: *u8 = "/tmp/daqn_cli_fixture_parse.dqn";
+    file_write_cstr(parsep, "fn f( -> void { }\n");
+    let mut a3: [*u8; 3] = ["prog", "check", "/tmp/daqn_cli_fixture_parse.dqn"];
+    run_case("check_parse_error", 3, &a3[0]);
+
+    let mut a4: [*u8; 3] = ["prog", "check", "/tmp/daqn_cli_fixture_missing_12345.dqn"];
+    run_case("check_missing_file", 3, &a4[0]);
+
+    file_write_cstr("/tmp/daqn_cli_fixture_incmain.dqn",
+        "import \"e2e_test.dqn\";\n"
+        "fn helper(x: i64) -> i64 { return add(x, 1); }\n");
+    let mut a5: [*u8; 5] = ["prog", "check", "/tmp/daqn_cli_fixture_incmain.dqn", "-I", "selfhost"];
+    run_case("check_include_short", 5, &a5[0]);
+    let mut a6: [*u8; 5] = ["prog", "check", "/tmp/daqn_cli_fixture_incmain.dqn", "--include", "selfhost"];
+    run_case("check_include_long", 5, &a6[0]);
+
+    let mut a7: [*u8; 4] = ["prog", "check", "--badopt", "selfhost/e2e_test.dqn"];
+    run_case("check_unknown_option", 4, &a7[0]);
+
+    let mut a8: [*u8; 2] = ["prog", "--help"];
+    run_case("help", 2, &a8[0]);
+    let mut a9: [*u8; 2] = ["prog", "--version"];
+    run_case("version", 2, &a9[0]);
+    let mut a10: [*u8; 2] = ["prog", "frobnicate"];
+    run_case("unknown_command", 2, &a10[0]);
+    let mut a11: [*u8; 2] = ["prog", "build"];
+    run_case("build_stub", 2, &a11[0]);
+    let mut a12: [*u8; 1] = ["prog"];
+    run_case("no_args", 1, &a12[0]);
+
+    let mut aa: Args = Args.new(3, &a1[0]);
+    print("== run_cli_args_check\n");
+    let rc2: i32 = run_cli_args(&aa);
+    print("rc=");
+    print_i64(rc2 as i64);
+    print("\n");
+    return 0;
+}

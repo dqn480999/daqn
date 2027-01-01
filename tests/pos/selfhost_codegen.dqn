@@ -1,0 +1,313 @@
+import "std/io.dqn";
+import "std/fs.dqn";
+import "std/string.dqn";
+import "std/fileio.dqn";
+import "std/process.dqn";
+import "../../selfhost/codegen.dqn";
+
+let mut checks_failed: i64 = 0;
+
+fn check(label: *u8, ok: bool) -> void {
+    if ok {
+        print("[ok] ");
+        println(label);
+    } else {
+        print("[FAIL] ");
+        println(label);
+        checks_failed += 1;
+    }
+}
+
+fn get_u8(b: []u8, off: i64) -> u64 {
+    return b[off] as u64;
+}
+
+fn get_u16(b: []u8, off: i64) -> u64 {
+    return (b[off] as u64) | ((b[off + 1] as u64) << 8);
+}
+
+fn get_u32(b: []u8, off: i64) -> u64 {
+    return (b[off] as u64) | ((b[off + 1] as u64) << 8) | ((b[off + 2] as u64) << 16) | ((b[off + 3] as u64) << 24);
+}
+
+fn get_u64(b: []u8, off: i64) -> u64 {
+    return get_u32(b, off) | (get_u32(b, off + 4) << 32);
+}
+
+fn sh_off(b: []u8, idx: i64) -> i64 {
+    return (get_u64(b, 40) as i64) + idx * 64;
+}
+
+fn sh_name(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx));
+}
+
+fn sh_type(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 4);
+}
+
+fn sh_flags(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 8);
+}
+
+fn sh_offset(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 24);
+}
+
+fn sh_size(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 32);
+}
+
+fn sh_link(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 40);
+}
+
+fn sh_info(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 44);
+}
+
+fn sh_entsize(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 56);
+}
+
+fn cstr_eq_at(b: []u8, off: i64, lit: *u8) -> bool {
+    let mut i: i64 = 0;
+    while lit[i] != 0 {
+        if off + i >= b.len {
+            return false;
+        }
+        if b[off + i] != lit[i] {
+            return false;
+        }
+        i += 1;
+    }
+    if off + i >= b.len {
+        return false;
+    }
+    return b[off + i] == 0;
+}
+
+fn find_section(b: []u8, name: *u8) -> i64 {
+    let shnum: i64 = get_u16(b, 60) as i64;
+    let shstrndx: i64 = get_u16(b, 62) as i64;
+    let str_off: i64 = sh_offset(b, shstrndx) as i64;
+    let mut i: i64 = 1;
+    while i < shnum {
+        let no: i64 = sh_name(b, i) as i64;
+        if cstr_eq_at(b, str_off + no, name) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sym_entry_off(b: []u8, symtab: i64, strtab: i64, name: *u8) -> i64 {
+    let base: i64 = sh_offset(b, symtab) as i64;
+    let count: i64 = (sh_size(b, symtab) as i64) / 24;
+    let st: i64 = sh_offset(b, strtab) as i64;
+    let mut i: i64 = 1;
+    while i < count {
+        let e: i64 = base + i * 24;
+        let no: i64 = get_u32(b, e) as i64;
+        if cstr_eq_at(b, st + no, name) {
+            return e;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn check_compile(name: *u8, src: *u8, needle: *u8) -> void {
+    let mut r: CodegenResult = generate_source(src);
+    if !r.ok {
+        print("compile error for ");
+        print(name);
+        print(": ");
+        println(r.message.cstr());
+        check(name, false);
+        return;
+    }
+    let lst: String = String.from_cstr(r.listing_text());
+    let found: bool = lst.find(needle) >= 0;
+    if !found {
+        print("missing needle '");
+        print(needle);
+        print("' in ");
+        println(name);
+    }
+    check(name, found && r.text_len() > 0);
+}
+
+fn parse_rc_file(path: *u8) -> i64 {
+    let mut s: String = file_read_string(path);
+    let b: []u8 = s.slice(0, s.len());
+    let mut i: i64 = 0;
+    while i < b.len && (b[i] == 32 || b[i] == 10 || b[i] == 13 || b[i] == 9) {
+        i += 1;
+    }
+    let mut neg: bool = false;
+    if i < b.len && b[i] == 45 {
+        neg = true;
+        i += 1;
+    }
+    let mut val: i64 = 0;
+    while i < b.len && b[i] >= 48 && b[i] <= 57 {
+        val = val * 10 + ((b[i] - 48) as i64);
+        i += 1;
+    }
+    if neg {
+        val = 0 - val;
+    }
+    s.free();
+    return val;
+}
+
+fn main() -> i32 {
+    let mut src: String = String.new();
+    let mut path: *u8 = "selfhost/e2e_test.dqn";
+    let mut got: bool = file_read_string_checked(path, &src);
+    if !got {
+        path = "../../selfhost/e2e_test.dqn";
+        got = file_read_string_checked(path, &src);
+    }
+    check("read e2e_test.dqn", got);
+    if !got {
+        println("ALL FAILED");
+        return 1;
+    }
+    println("== e2e_test.dqn ==");
+    let mut r: CodegenResult = generate_source(src.cstr());
+    let mut ok: bool = r.ok;
+    if !ok {
+        print("codegen error: ");
+        print_i64(r.line);
+        print(" ");
+        println(r.message.cstr());
+    }
+    check("codegen e2e ok", ok);
+    let lst: String = String.from_cstr(r.listing_text());
+    print("listing bytes: ");
+    println_i64(lst.len() as i64);
+    print("text bytes: ");
+    println_i64(r.text_len());
+    print("object bytes: ");
+    println_i64(r.object_len());
+    check("listing has add label", lst.find("add:") >= 0);
+    check("listing has main label", lst.find("main:") >= 0);
+    check("listing calls add", lst.find("call add") >= 0);
+    check("listing has rodata section", lst.find(".section .rodata") >= 0);
+
+    let saved: bool = r.save_object("/tmp/daqn_selfhost_e2e.o");
+    check("save e2e object", saved);
+    let saved_s: bool = r.save_listing("/tmp/daqn_selfhost_e2e.s");
+    check("save e2e listing", saved_s);
+
+    let mut f: File = File.open_read("/tmp/daqn_selfhost_e2e.o");
+    check("open e2e object", f.ok());
+    let mut buf: [u8; 4096] = [0; 4096];
+    let n: i64 = f.read(&buf[0], 4096);
+    f.close();
+    check("e2e object size", n == r.object_len() && n > 64);
+    let rslice: []u8 = r.object_slice();
+    let mut same: bool = n == rslice.len;
+    let mut i: i64 = 0;
+    while i < n && same {
+        if buf[i] != rslice[i] {
+            same = false;
+        }
+        i += 1;
+    }
+    check("e2e object bytes roundtrip", same);
+    let b: []u8 = buf[0..n];
+    check("e2e ELF magic/class/endian", get_u8(b, 0) == 127 && get_u8(b, 1) == 69 && get_u8(b, 2) == 76 && get_u8(b, 3) == 70 && get_u8(b, 4) == 2 && get_u8(b, 5) == 1 && get_u8(b, 6) == 1);
+    check("e2e ELF ET_REL x86-64", get_u16(b, 16) == 1 && get_u16(b, 18) == 62 && get_u32(b, 20) == 1);
+    let s_text: i64 = find_section(b, ".text");
+    let s_rodata: i64 = find_section(b, ".rodata");
+    let s_data: i64 = find_section(b, ".data");
+    let s_bss: i64 = find_section(b, ".bss");
+    let s_note: i64 = find_section(b, ".note.GNU-stack");
+    let s_symtab: i64 = find_section(b, ".symtab");
+    let s_strtab: i64 = find_section(b, ".strtab");
+    let s_shstr: i64 = find_section(b, ".shstrtab");
+    check("e2e sections present", s_text > 0 && s_rodata > 0 && s_data > 0 && s_bss > 0 && s_note > 0 && s_symtab > 0 && s_strtab > 0 && s_shstr > 0);
+    check("e2e .text flags/type", sh_type(b, s_text) == 1 && sh_flags(b, s_text) == 6);
+    check("e2e .text size matches", sh_size(b, s_text) == (r.text_len() as u64));
+    check("e2e symtab shape", sh_type(b, s_symtab) == 2 && sh_link(b, s_symtab) == (s_strtab as u64) && sh_entsize(b, s_symtab) == 24);
+    let e_add: i64 = sym_entry_off(b, s_symtab, s_strtab, "add");
+    let e_main: i64 = sym_entry_off(b, s_symtab, s_strtab, "main");
+    check("e2e symbols add/main", e_add > 0 && e_main > 0);
+    check("e2e add symbol", get_u8(b, e_add + 4) == 0x12 && get_u16(b, e_add + 6) == (s_text as u64 + 0) && get_u64(b, e_add + 8) == 0);
+    check("e2e main symbol", get_u8(b, e_main + 4) == 0x12 && get_u16(b, e_main + 6) == (s_text as u64) && get_u64(b, e_main + 8) > 0);
+    check("e2e no unexpected rela", find_section(b, ".rela.text") == -1);
+
+    let mut r2: CodegenResult = generate_file(path);
+    let same2: bool = r2.ok && r2.text_len() == r.text_len() && r2.object_len() == r.object_len();
+    let mut bl: bool = same2;
+    if same2 {
+        let s1: []u8 = r.object_slice();
+        let s2: []u8 = r2.object_slice();
+        let mut k: i64 = 0;
+        while k < s1.len && bl {
+            if s1[k] != s2[k] {
+                bl = false;
+            }
+            k += 1;
+        }
+    }
+    check("e2e deterministic codegen", bl);
+    check("e2e text bytes accessor", r.text_len() == r.text_slice().len);
+
+    let st: i32 = run_command("cc -o /tmp/daqn_selfhost_e2e /tmp/daqn_selfhost_e2e.o && /tmp/daqn_selfhost_e2e; echo $? > /tmp/daqn_selfhost_e2e.rc");
+    let rc: i64 = parse_rc_file("/tmp/daqn_selfhost_e2e.rc");
+    print("linked e2e exit code: ");
+    println_i64(rc);
+    check("e2e link and run returns 42", rc == 42);
+
+    println("== feature compile checks ==");
+    check_compile("recursion and loops",
+        "fn fib(n: i64) -> i64 { if n < 2 { return n; } return fib(n - 1) + fib(n - 2); }\nfn main() -> i32 { let mut s: i64 = 0; for i in 0..5 { s += fib(i); } while s > 10 { s -= 2; } return s as i32; }\n",
+        "call fib");
+    check_compile("pointers arrays slices",
+        "fn main() -> i32 { let mut a: [i64; 4] = [1, 2, 3, 4]; let p: *i64 = &a[1]; *p = 9; let s: []i64 = a[1..3]; return (a[1] + s.len) as i32; }\n",
+        "rep movsb");
+    check_compile("structs and methods",
+        "type P = struct { x: i64, y: i64 = 2 };\nclass C { v: i64, fn new(v: i64) -> C { return C { v: v }; } fn get(self) const -> i64 { return self.v; } }\nfn main() -> i32 { let p: P = P { x: 1 }; let c: C = C.new(p.x + p.y); return c.get() as i32; }\n",
+        "C.get");
+    check_compile("tagged enum and match",
+        "enum E { A(i64), B(i64, i64), U }\nfn f(e: E) -> i64 { match e { E.A(x) => { return x; } E.B(a, b) => { return a + b; } E.U => { return 0; } } }\nfn main() -> i32 { let e: E = E.B(20, 22); return f(e) as i32; }\n",
+        "call f");
+    check_compile("virtual and interface",
+        "interface I { fn area(self) const -> i64; }\nclass B { x: i64, virtual fn area(self) const -> i64 { return self.x; } }\nclass D : B, I { y: i64, override fn area(self) const -> i64 { return self.x + self.y; } }\nfn total(i: I) -> i64 { return i.area(); }\nfn main() -> i32 { let d: D = D { x: 1, y: 2 }; let i: I = &d; return total(i) as i32; }\n",
+        ".Lcgit");
+    check_compile("closures and lambdas",
+        "fn apply(f: closure(i64) -> i64, x: i64) -> i64 { return f(x); }\nfn main() -> i32 { let a: i64 = 5; let f: closure(i64) -> i64 = fn(x: i64) -> i64 { return x + a; }; let g: fn(i64) -> i64 = fn(x: i64) -> i64 { return x * 2; }; return (apply(f, 1) + g(2)) as i32; }\n",
+        "__lambda");
+    check_compile("globals floats externs",
+        "extern fn printf(fmt: *u8, x: i64) -> i32;\nlet mut g: i64 = 3;\nlet mut msg: *u8 = \"ok\";\nfn main() -> i32 { let x: f64 = 2.5; printf(\"%ld\\n\", (x as i64) + g); return 0; }\n",
+        "call __cg_init");
+    check_compile("defer and syscall",
+        "fn main() -> i32 { let mut x: i64 = 1; { defer x += 2; x += 3; } let p: i64 = syscall(39); return (x + (p > 0) as i64) as i32; }\n",
+        "syscall");
+    check_compile("switch match ranges",
+        "fn main() -> i32 { let x: i64 = 5; match x { 1 => { return 1; } 4..6 => { return 42; } else => { return 0; } } }\n",
+        "cmpq");
+
+    let mut bad: CodegenResult = generate_source("fn main() -> i32 { return missing; }\n");
+    let mut badn: i64 = 0;
+    let bm: *u8 = bad.message.cstr();
+    while bm[badn] != 0 {
+        badn += 1;
+    }
+    check("sema error propagated", !bad.ok && badn > 0);
+    let mut bad2: CodegenResult = generate_source("fn main() -> i32 { asm16(\"nop\"); return 0; }\n");
+    check("unsupported asm16 reported", !bad2.ok && bad2.line > 0);
+
+    if checks_failed == 0 {
+        println("ALL OK");
+        return 0;
+    }
+    print("FAILURES ");
+    println_i64(checks_failed);
+    return 1;
+}

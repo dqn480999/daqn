@@ -1,0 +1,42 @@
+[ok] read e2e_test.dqn
+== e2e_test.dqn ==
+[ok] codegen e2e ok
+listing bytes: 769
+text bytes: 123
+object bytes: 984
+[ok] listing has add label
+[ok] listing has main label
+[ok] listing calls add
+[ok] listing has rodata section
+[ok] save e2e object
+[ok] save e2e listing
+[ok] open e2e object
+[ok] e2e object size
+[ok] e2e object bytes roundtrip
+[ok] e2e ELF magic/class/endian
+[ok] e2e ELF ET_REL x86-64
+[ok] e2e sections present
+[ok] e2e .text flags/type
+[ok] e2e .text size matches
+[ok] e2e symtab shape
+[ok] e2e symbols add/main
+[ok] e2e add symbol
+[ok] e2e main symbol
+[ok] e2e no unexpected rela
+[ok] e2e deterministic codegen
+[ok] e2e text bytes accessor
+linked e2e exit code: 42
+[ok] e2e link and run returns 42
+== feature compile checks ==
+[ok] recursion and loops
+[ok] pointers arrays slices
+[ok] structs and methods
+[ok] tagged enum and match
+[ok] virtual and interface
+[ok] closures and lambdas
+[ok] globals floats externs
+[ok] defer and syscall
+[ok] switch match ranges
+[ok] sema error propagated
+[ok] unsupported asm16 reported
+ALL OK

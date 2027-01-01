@@ -1,0 +1,150 @@
+import "std/io.dqn";
+import "std/args.dqn";
+import "selfhost/driver.dqn";
+
+fn driver_cli_version() -> *u8 {
+    return "daqn-selfhost 0.1.0";
+}
+
+fn driver_cli_print_help() -> void {
+    print("daqn selfhosted compiler\n");
+    print("\n");
+    print("usage:\n");
+    print("  daqn check <file.dqn> [more.dqn] [-I dir]...\n");
+    print("  daqn build <file.dqn> [more.dqn] [-I dir]...\n");
+    print("  daqn --help\n");
+    print("  daqn --version\n");
+    print("\n");
+    print("options:\n");
+    print("  -I, --include <dir>   add import search directory\n");
+    print("  -h, --help            show this help\n");
+    print("  -V, --version         show version\n");
+}
+
+fn driver_cli_print_error(msg: *u8, arg: *u8) -> void {
+    print("error: ");
+    print(msg);
+    if arg != null {
+        print(" '");
+        print(arg);
+        print("'");
+    }
+    print("\n");
+}
+
+fn driver_cli_print_summary(r: DriverResult, errors: i64) -> void {
+    print("ok: ");
+    print_i64(r.files.size());
+    print(" file(s), ");
+    print_i64(errors);
+    print(" error(s)\n");
+}
+
+fn driver_cli_handle_check(files: Vector<*u8>, includes: Vector<*u8>) -> i32 {
+    let r: DriverResult = compile_project(files, includes);
+    if r.ok {
+        driver_cli_print_summary(r, 0);
+        return 0;
+    }
+    let mut d: String = driver_diagnostics(r);
+    print(d.cstr());
+    d.free();
+    let mut n: i64 = driver_error_count(r);
+    if n <= 0 {
+        driver_cli_print_error("compilation failed", null);
+        n = 1;
+    }
+    driver_cli_print_summary(r, n);
+    return 1;
+}
+
+fn driver_cli_handle_build(args: *Args) -> i32 {
+    driver_cli_print_error("'build' is not implemented yet", null);
+    return 1;
+}
+
+fn driver_cli_handle_check_args(args: *Args) -> i32 {
+    let mut files: Vector<*u8> = Vector<*u8>.new();
+    let mut includes: Vector<*u8> = Vector<*u8>.new();
+    let count: i64 = args.count();
+    let mut i: i64 = 1;
+    let mut end_opts: bool = false;
+    while i < count {
+        let tok: *u8 = args.get(i);
+        if !end_opts && str_eq(tok, "--") {
+            end_opts = true;
+            i += 1;
+            continue;
+        }
+        if !end_opts && (str_eq(tok, "-h") || str_eq(tok, "--help")) {
+            driver_cli_print_help();
+            return 0;
+        }
+        if !end_opts && (str_eq(tok, "-I") || str_eq(tok, "--include")) {
+            if i + 1 >= count {
+                driver_cli_print_error("option requires an argument", tok);
+                return 1;
+            }
+            let dir: *u8 = args.get(i + 1);
+            includes.push(dir);
+            i += 2;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "--include=") {
+            let dir: *u8 = tok + 10;
+            if dir[0] == 0 {
+                driver_cli_print_error("option requires an argument", "--include");
+                return 1;
+            }
+            includes.push(dir);
+            i += 1;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "-I") && tok[2] != 0 {
+            includes.push(tok + 2);
+            i += 1;
+            continue;
+        }
+        if !end_opts && tok[0] == 45 && tok[1] != 0 {
+            driver_cli_print_error("unknown option", tok);
+            return 1;
+        }
+        files.push(tok);
+        i += 1;
+    }
+    if files.size() == 0 {
+        driver_cli_print_error("no input files", null);
+        return 1;
+    }
+    return driver_cli_handle_check(files, includes);
+}
+
+fn run_cli_args(args: *Args) -> i32 {
+    if args == null || args.count() == 0 {
+        driver_cli_print_help();
+        return 1;
+    }
+    let cmd: *u8 = args.get(0);
+    if str_eq(cmd, "-h") || str_eq(cmd, "--help") || str_eq(cmd, "help") {
+        driver_cli_print_help();
+        return 0;
+    }
+    if str_eq(cmd, "-V") || str_eq(cmd, "--version") || str_eq(cmd, "version") {
+        print(driver_cli_version());
+        print("\n");
+        return 0;
+    }
+    if str_eq(cmd, "check") {
+        return driver_cli_handle_check_args(args);
+    }
+    if str_eq(cmd, "build") {
+        return driver_cli_handle_build(args);
+    }
+    driver_cli_print_error("unknown command", cmd);
+    return 1;
+}
+
+fn run_cli(argc: i32, argv: **u8) -> i32 {
+    let mut args: Args = Args.new(argc, argv);
+    return run_cli_args(&args);
+}

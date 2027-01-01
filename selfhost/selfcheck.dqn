@@ -1,0 +1,223 @@
+import "std/io.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+import "std/fileio.dqn";
+import "selfhost/parser.dqn";
+import "selfhost/sema.dqn";
+import "selfhost/driver.dqn";
+
+fn sc_display_path(p: *u8) -> String {
+    let mut i: i64 = 0;
+    loop {
+        if p[i] == '.' && p[i + 1] == '.' && p[i + 2] == '/' {
+            i += 3;
+        } else if p[i] == '.' && p[i + 1] == '/' {
+            i += 2;
+        } else {
+            break;
+        }
+    }
+    if i > 0 {
+        let mut sb: StrBuf = StrBuf.new();
+        let mut k: i64 = i;
+        while p[k] != 0 {
+            sb.push(p[k]);
+            k += 1;
+        }
+        return String.from_cstr(sb.cstr());
+    }
+    return String.from_cstr(p);
+}
+
+fn sc_resolve(rel: *u8, out: *String) -> bool {
+    let mut s: String = String.new();
+    if file_read_string_checked(rel, &s) {
+        *out = String.from_cstr(rel);
+        s.free();
+        return true;
+    }
+    s.free();
+    let mut sb: StrBuf = StrBuf.new();
+    sb.append("../../");
+    sb.append(rel);
+    let mut alt: String = String.from_cstr(sb.cstr());
+    let mut s2: String = String.new();
+    if file_read_string_checked(alt.cstr(), &s2) {
+        *out = String.from_cstr(alt.cstr());
+        s2.free();
+        alt.free();
+        return true;
+    }
+    s2.free();
+    alt.free();
+    return false;
+}
+
+fn sc_count_decls(prog: *Program) -> i64 {
+    let mut n: i64 = 0;
+    let mut items: Vector<*Item> = prog.items;
+    let mut i: i64 = 0;
+    while i < items.size() {
+        let it: *Item = items.get(i);
+        if it.kind != ItemKind.Import {
+            n += 1;
+        }
+        i += 1;
+    }
+    return n;
+}
+
+fn sc_check_file(rel: *u8) -> bool {
+    let mut actual: String = String.new();
+    if !sc_resolve(rel, &actual) {
+        print("SKIP ");
+        print(rel);
+        print(" (not found)\n");
+        actual.free();
+        return true;
+    }
+    print("== ");
+    println(rel);
+
+    let mut src: String = String.new();
+    let mut read_ok: bool = file_read_string_checked(actual.cstr(), &src);
+    if !read_ok {
+        print("read: FAIL\n");
+        print("parse: FAIL (unreadable)\n");
+        print("sema: FAIL (unreadable)\n");
+        src.free();
+        actual.free();
+        return false;
+    }
+    print("size: ");
+    print_i64(src.len() as i64);
+    print(" bytes\n");
+
+    let lexr: LexResult = lex(src.cstr());
+    let mut tok_count: i64 = lexr.tokens.size();
+    if tok_count > 0 {
+        tok_count -= 1;
+    }
+    print("tokens: ");
+    print_i64(tok_count);
+    print("\n");
+    if !lexr.ok {
+        print("lex: FAIL ");
+        print_i64(lexr.err_line);
+        print(":");
+        print_i64(lexr.err_col);
+        print(" ");
+        println(lexr.message.cstr());
+    }
+
+    let pr: ParseResult = parse(src.cstr());
+    let mut parse_ok: bool = pr.ok;
+    if pr.ok {
+        print("parse: ok\n");
+        print("decls: ");
+        print_i64(sc_count_decls(pr.prog));
+        print("\n");
+    } else {
+        print("parse: FAIL ");
+        print_i64(pr.err_line);
+        print(":");
+        print_i64(pr.err_col);
+        print(" ");
+        println(pr.message.cstr());
+        print("decls: 0\n");
+    }
+
+    let mut sema_ok: bool = false;
+    if parse_ok {
+        let dr: DriverResult = compile_file(actual.cstr());
+        sema_ok = dr.ok;
+        if dr.ok {
+            let ctx: *SemaCtx = dr.sema.ctx;
+            print("sema: ok");
+            if ctx != null {
+                print(" funcs=");
+                print_i64(ctx.func_infos.size());
+                print(" types=");
+                print_i64(ctx.types.size());
+                print(" structs=");
+                print_i64(ctx.struct_infos.size());
+            }
+            print("\n");
+        } else {
+            let nerr: i64 = driver_error_count(dr);
+            print("sema: FAIL errors=");
+            print_i64(nerr);
+            print("\n");
+            let mut shown: i64 = 0;
+            let mut i: i64 = 0;
+            while i < nerr && shown < 5 {
+                let e: *DriverError = driver_error_at(dr, i);
+                if e != null {
+                    let mut fp: String = sc_display_path(e.file.cstr());
+                    print("  ");
+                    print(fp.cstr());
+                    print(":");
+                    print_i64(e.line);
+                    print(":");
+                    print_i64(e.col);
+                    print(": ");
+                    println(e.message.cstr());
+                    fp.free();
+                    shown += 1;
+                }
+                i += 1;
+            }
+            if nerr > shown {
+                print("  ... ");
+                print_i64(nerr - shown);
+                print(" more error(s)\n");
+            }
+        }
+    } else {
+        print("sema: SKIPPED (parse failed)\n");
+    }
+
+    src.free();
+    actual.free();
+    return parse_ok && sema_ok && lexr.ok;
+}
+
+fn selfcheck() -> i64 {
+    let mut files: [*u8; 8] = [
+        "selfhost/lexer.dqn",
+        "selfhost/ast.dqn",
+        "selfhost/parser.dqn",
+        "selfhost/sema.dqn",
+        "selfhost/x64.dqn",
+        "selfhost/elf.dqn",
+        "selfhost/driver.dqn",
+        "selfhost/codegen.dqn"
+    ];
+    println("selfhost selfcheck");
+    let mut passed: i64 = 0;
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while i < 8 {
+        let rel: *u8 = files[i];
+        let mut tmp: String = String.new();
+        let exists: bool = sc_resolve(rel, &tmp);
+        tmp.free();
+        if exists {
+            total += 1;
+            if sc_check_file(rel) {
+                passed += 1;
+            }
+        } else {
+            print("SKIP ");
+            print(rel);
+            print(" (not found)\n");
+        }
+        i += 1;
+    }
+    print("selfhost selfcheck: ");
+    print_i64(passed);
+    print("/");
+    print_i64(total);
+    print(" files passed\n");
+    return passed;
+}

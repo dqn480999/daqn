@@ -1,0 +1,196 @@
+import "std/io.dqn";
+import "std/string.dqn";
+import "std/fileio.dqn";
+import "selfhost/parser.dqn";
+import "selfhost/sema.dqn";
+import "../../selfhost/driver.dqn";
+
+fn print_files(r: DriverResult) -> void {
+    let mut fl: Vector<String> = r.files;
+    print("files=");
+    print_i64(fl.size());
+    print("\n");
+    let mut i: i64 = 0;
+    while i < fl.size() {
+        print("  ");
+        println(fl.get(i).cstr());
+        i += 1;
+    }
+}
+
+fn print_result(tag: *u8, r: DriverResult) -> void {
+    print("== ");
+    println(tag);
+    print("ok=");
+    print_bool(r.ok);
+    print("\n");
+    print_files(r);
+    if r.ok {
+        print("diagnostics=");
+        let mut d: String = driver_diagnostics(r);
+        print_i64(d.len() as i64);
+        print("\n");
+        d.free();
+    } else {
+        print("first=");
+        print(r.file.cstr());
+        print(":");
+        print_i64(r.line);
+        print(":");
+        print_i64(r.col);
+        print(" ");
+        println(r.message.cstr());
+        driver_print_diagnostics(r);
+    }
+}
+
+fn print_func_sig(ctx: *SemaCtx, f: *Func) -> void {
+    let fi: *FuncInfo = sema_func_info_by_name(ctx, f.name.cstr());
+    print("func ");
+    print(f.name.cstr());
+    print("(");
+    let mut i: i64 = 0;
+    let mut ps: Vector<Param> = f.params;
+    while i < ps.size() {
+        if i > 0 { print(", "); }
+        let p: Param = ps.get(i);
+        print(p.name.cstr());
+        print(": ");
+        if fi != null && i < fi.param_types.size() {
+            print(fi.param_types.get(i).name.cstr());
+        } else {
+            print("?");
+        }
+        i += 1;
+    }
+    print(") -> ");
+    if fi != null && fi.ret_type != null {
+        print(fi.ret_type.name.cstr());
+    } else {
+        print("?");
+    }
+    print(" symbol=");
+    if fi != null {
+        print_i64(fi.sym_id);
+    } else {
+        print("-1");
+    }
+    print("\n");
+}
+
+fn list_free_funcs(prog: *Program, ctx: *SemaCtx) -> void {
+    let mut items: Vector<*Item> = prog.items;
+    let mut i: i64 = 0;
+    while i < items.size() {
+        let it: *Item = items.get(i);
+        if it.kind == ItemKind.Func && it.func != null && !it.func.is_method {
+            print_func_sig(ctx, it.func);
+        }
+        i += 1;
+    }
+}
+
+fn list_types(ctx: *SemaCtx, names: *u8) -> void {
+    let mut i: i64 = 0;
+    while names[i] != 0 {
+        let mut sb: StrBuf = StrBuf.new();
+        while names[i] != 0 && names[i] != 32 {
+            sb.push(names[i]);
+            i += 1;
+        }
+        if names[i] == 32 { i += 1; }
+        if sb.len() > 0 {
+            let mut t: *Type = sema_type_by_name(ctx, sb.cstr());
+            if t == null {
+                t = sema_type_by_key(ctx, sb.cstr());
+            }
+            print("type ");
+            print(sb.cstr());
+            print(" -> ");
+            if t != null {
+                print(t.name.cstr());
+                print(" size=");
+                print_i64(type_size(ctx, t));
+                print(" align=");
+                print_i64(type_align(ctx, t));
+            } else {
+                print("<missing>");
+            }
+            print("\n");
+        }
+    }
+}
+
+fn write_text(path: *u8, text: *u8) -> bool {
+    return file_write_cstr(path, text);
+}
+
+fn main() -> i32 {
+    print("== e2e\n");
+    let r: DriverResult = compile_file("selfhost/e2e_test.dqn");
+    print("ok=");
+    print_bool(r.ok);
+    print("\n");
+    print_files(r);
+    if r.ok {
+        list_free_funcs(r.prog, r.sema.ctx);
+        list_types(r.sema.ctx, "i64 i32 void");
+    } else {
+        driver_print_diagnostics(r);
+    }
+    let bad: DriverResult = compile_source("fn f() -> i64 { return nope; }\n");
+    print_result("bad_sema", bad);
+    let bad_parse: DriverResult = compile_source("fn f( -> void { }\n");
+    print_result("bad_parse", bad_parse);
+    let lib: *u8 = "/tmp/daqn_driver_fixture_lib.dqn";
+    let mainp: *u8 = "/tmp/daqn_driver_fixture_main.dqn";
+    write_text(lib,
+        "type Point = struct { x: i64, y: i64 };\n"
+        "fn dbl(x: i64) -> i64 { return x * 2; }\n");
+    write_text(mainp,
+        "import \"daqn_driver_fixture_lib.dqn\";\n"
+        "import \"daqn_driver_fixture_lib.dqn\";\n"
+        "fn main() -> i32 { let p: Point = Point { x: 1, y: 2 }; return dbl(p.x) as i32; }\n");
+    let imp_ok: DriverResult = compile_file(mainp);
+    print_result("import_ok", imp_ok);
+    if imp_ok.ok {
+        list_free_funcs(imp_ok.prog, imp_ok.sema.ctx);
+        list_types(imp_ok.sema.ctx, "Point i64");
+    }
+    let badlib: *u8 = "/tmp/daqn_driver_fixture_badlib.dqn";
+    let badmain: *u8 = "/tmp/daqn_driver_fixture_badmain.dqn";
+    write_text(badlib,
+        "type P = struct { a: i64, b: i64 };\n"
+        "\n"
+        "class C {\n"
+        "    x: i64,\n"
+        "    fn f(self, y: i64) -> i64 {\n"
+        "        return self.x + missing;\n"
+        "    }\n"
+        "}\n");
+    write_text(badmain,
+        "import \"daqn_driver_fixture_badlib.dqn\";\n"
+        "fn main() -> i32 { return 0; }\n");
+    let imp_bad: DriverResult = compile_file(badmain);
+    print_result("import_sema_error", imp_bad);
+    let root: *u8 = "/tmp/daqn_driver_fixture_root.dqn";
+    write_text(root, "import \"e2e_test.dqn\";\n");
+    let mut files: Vector<*u8> = Vector<*u8>.new();
+    files.push(root);
+    let mut incs: Vector<*u8> = Vector<*u8>.new();
+    incs.push("selfhost");
+    let inc_res: DriverResult = compile_project(files, incs);
+    print_result("include_dir", inc_res);
+    if inc_res.ok {
+        list_free_funcs(inc_res.prog, inc_res.sema.ctx);
+    }
+    let missing: DriverResult = compile_source("import \"definitely_no_such_file_12345.dqn\";\nfn main() -> i32 { return 0; }\n");
+    print_result("missing_import", missing);
+    let badparse_import_main: *u8 = "/tmp/daqn_driver_fixture_badparse_main.dqn";
+    let badparse_import_lib: *u8 = "/tmp/daqn_driver_fixture_badparse_lib.dqn";
+    write_text(badparse_import_lib, "fn broken( -> i64 { return 1; }\n");
+    write_text(badparse_import_main, "import \"daqn_driver_fixture_badparse_lib.dqn\";\n");
+    let imp_parse: DriverResult = compile_file(badparse_import_main);
+    print_result("import_parse_error", imp_parse);
+    return 0;
+}

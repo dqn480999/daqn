@@ -1,0 +1,50 @@
+selfhost selfcheck
+== selfhost/lexer.dqn
+size: 30693 bytes
+tokens: 6514
+parse: ok
+decls: 27
+sema: ok funcs=111 types=117 structs=7
+== selfhost/ast.dqn
+size: 33233 bytes
+tokens: 8309
+parse: ok
+decls: 65
+sema: ok funcs=159 types=210 structs=29
+== selfhost/parser.dqn
+size: 84713 bytes
+tokens: 16014
+parse: ok
+decls: 63
+sema: ok funcs=269 types=297 structs=36
+== selfhost/sema.dqn
+size: 312376 bytes
+tokens: 72418
+parse: ok
+decls: 235
+sema: ok funcs=607 types=624 structs=70
+== selfhost/x64.dqn
+size: 137576 bytes
+tokens: 32185
+parse: ok
+decls: 190
+sema: ok funcs=305 types=281 structs=26
+== selfhost/elf.dqn
+size: 22310 bytes
+tokens: 5636
+parse: ok
+decls: 73
+sema: ok funcs=188 types=184 structs=14
+== selfhost/driver.dqn
+size: 20536 bytes
+tokens: 5196
+parse: ok
+decls: 37
+sema: ok funcs=708 types=705 structs=78
+== selfhost/codegen.dqn
+size: 136040 bytes
+tokens: 27962
+parse: ok
+decls: 102
+sema: ok funcs=892 types=854 structs=95
+selfhost selfcheck: 8/8 files passed

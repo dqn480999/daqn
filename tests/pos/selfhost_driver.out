@@ -1,0 +1,59 @@
+== e2e
+ok=true
+files=1
+  selfhost/e2e_test.dqn
+func add(a: i64, b: i64) -> i64 symbol=0
+func main() -> i32 symbol=3
+type i64 -> i64 size=8 align=8
+type i32 -> i32 size=4 align=4
+type void -> void size=0 align=1
+== bad_sema
+ok=false
+files=1
+  <input>
+first=<input>:1:24 undefined identifier 'nope'
+<input>:1:24: error: undefined identifier 'nope'
+== bad_parse
+ok=false
+files=1
+  <input>
+first=<input>:1:7 expected parameter name
+<input>:1:7: error: expected parameter name
+== import_ok
+ok=true
+files=2
+  /tmp/daqn_driver_fixture_main.dqn
+  /tmp/daqn_driver_fixture_lib.dqn
+diagnostics=0
+func dbl(x: i64) -> i64 symbol=3
+func main() -> i32 symbol=5
+type Point -> Point size=16 align=8
+type i64 -> i64 size=8 align=8
+== import_sema_error
+ok=false
+files=2
+  /tmp/daqn_driver_fixture_badmain.dqn
+  /tmp/daqn_driver_fixture_badlib.dqn
+first=/tmp/daqn_driver_fixture_badlib.dqn:6:25 undefined identifier 'missing'
+/tmp/daqn_driver_fixture_badlib.dqn:6:25: error: undefined identifier 'missing'
+== include_dir
+ok=true
+files=2
+  /tmp/daqn_driver_fixture_root.dqn
+  selfhost/e2e_test.dqn
+diagnostics=0
+func add(a: i64, b: i64) -> i64 symbol=0
+func main() -> i32 symbol=3
+== missing_import
+ok=false
+files=1
+  <input>
+first=<input>:1:1 cannot find import 'definitely_no_such_file_12345.dqn'
+<input>:1:1: error: cannot find import 'definitely_no_such_file_12345.dqn'
+== import_parse_error
+ok=false
+files=2
+  /tmp/daqn_driver_fixture_badparse_main.dqn
+  /tmp/daqn_driver_fixture_badparse_lib.dqn
+first=/tmp/daqn_driver_fixture_badparse_lib.dqn:1:12 expected parameter name
+/tmp/daqn_driver_fixture_badparse_lib.dqn:1:12: error: expected parameter name
