@@ -486,6 +486,7 @@ struct Sema {
     void check_const_init(Expr* e, Type* expected, bool allow_struct_lit);
     void check_globals();
     void check_func(Func* f);
+    void optimize_tail_recursion(Func* f);
     void check_stmt(Stmt* s);
     void check_block(Stmt* s);
     Type* check_expr_raw(Expr* e);

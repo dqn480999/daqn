@@ -1,0 +1,87 @@
+import "std/io.dqn";
+
+let mut g_log: i64 = 0;
+
+fn log_val(v: i64) -> i64 {
+    g_log = g_log * 10 + v;
+    return v;
+}
+
+fn sum_to(n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    return n + sum_to(n - 1);
+}
+
+fn sum_rev(n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    return sum_to(n - 1) + n;
+}
+
+fn product(n: i64) -> i64 {
+    if n <= 1 {
+        return 1;
+    }
+    return n * product(n - 1);
+}
+
+fn xor_down(n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    return (n & 7) ^ xor_down(n - 1);
+}
+
+fn sub_down(n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    return n - sub_down(n - 1);
+}
+
+fn fsum(n: i64) -> f64 {
+    if n <= 0 {
+        return 0.0;
+    }
+    return n as f64 + fsum(n - 1);
+}
+
+fn side(n: i64) -> i64 {
+    if n <= 0 {
+        return 0;
+    }
+    return log_val(n) + side(n - 1);
+}
+
+fn swap_tail(a: i64, b: i64) -> i64 {
+    if a <= 0 {
+        return b;
+    }
+    return a + swap_tail(b - 1, a);
+}
+
+fn usum(n: u8) -> u8 {
+    if n == 0 {
+        return 0;
+    }
+    return n + usum(n - 1);
+}
+
+fn main() -> i32 {
+    println_i64(sum_to(10));
+    println_i64(sum_to(0));
+    println_i64(sum_rev(10));
+    println_i64(product(10));
+    println_i64(xor_down(20));
+    println_i64(sub_down(7));
+    println_f64(fsum(50));
+    println_i64(side(5));
+    println_i64(g_log);
+    println_i64(swap_tail(5, 2));
+    println_i64(swap_tail(3, 7));
+    println_i64(usum(20) as i64);
+    return 0;
+}

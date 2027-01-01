@@ -51,6 +51,15 @@ std::string Codegen::global_addr(Var* v) {
     return v->label + "(%rip)";
 }
 
+static std::string reg32_name(const std::string& r) {
+    if (r == "%rbx") return "%ebx";
+    if (r == "%r12") return "%r12d";
+    if (r == "%r13") return "%r13d";
+    if (r == "%r14") return "%r14d";
+    if (r == "%r15") return "%r15d";
+    return "";
+}
+
 static std::string sized_suffix(int64_t size) {
     if (size == 1) return "b";
     if (size == 2) return "w";
@@ -446,6 +455,17 @@ void Codegen::gen_binary(Expr* e) {
         }
         if (identity) {
             gen_expr(keep == 0 ? l : r);
+            normalize(t);
+            return;
+        }
+    }
+    {
+        bool limm = false;
+        std::string lop = simple_operand(l, &limm);
+        if (!lop.empty() && (lop[0] == '%' || lop[0] == '$') && expr_has_call(r) &&
+            (op == BinOp::Add || op == BinOp::Mul || op == BinOp::BitOr || op == BinOp::BitXor || op == BinOp::BitAnd)) {
+            gen_expr(r);
+            emit_op_rax_operand(op, lop, limm, t);
             normalize(t);
             return;
         }
@@ -998,9 +1018,55 @@ void Codegen::gen_assign(Expr* e, bool want_value) {
     Var* rv = nullptr;
     if (e->lhs->kind == ExprKind::Ident && e->lhs->var && !e->lhs->var->reg.empty()) rv = e->lhs->var;
     if (rv && e->aop == AssignOp::Assign) {
-        gen_expr(e->rhs);
-        emit_ins("movq %rax, " + rv->reg);
+        bool did = false;
+        if (e->rhs->kind == ExprKind::Binary && rv->ty->kind == TypeKind::Int && rv->ty->bits == 64 &&
+            e->rhs->ty && e->rhs->ty->kind == TypeKind::Int && e->rhs->ty->bits == 64) {
+            BinOp op = e->rhs->bop;
+            bool okop = (op == BinOp::Add || op == BinOp::Sub || op == BinOp::Mul ||
+                         op == BinOp::BitAnd || op == BinOp::BitOr || op == BinOp::BitXor);
+            bool li = false, ri = false;
+            std::string lop = simple_operand(e->rhs->lhs, &li);
+            std::string rop = simple_operand(e->rhs->rhs, &ri);
+            if (okop && !lop.empty() && !rop.empty()) {
+                bool lop_is_dst = (lop == rv->reg);
+                bool conflict = false;
+                if (!lop_is_dst && (lop.find(rv->reg) != std::string::npos || rop.find(rv->reg) != std::string::npos)) conflict = true;
+                if (lop_is_dst && rop.find(rv->reg) != std::string::npos && rop != rv->reg) conflict = true;
+                if (!conflict) {
+                    if (!lop_is_dst) emit_ins("movq " + lop + ", " + rv->reg);
+                    if (op == BinOp::Add) emit_ins("addq " + rop + ", " + rv->reg);
+                    else if (op == BinOp::Sub) emit_ins("subq " + rop + ", " + rv->reg);
+                    else if (op == BinOp::Mul) emit_ins("imulq " + rop + ", " + rv->reg);
+                    else if (op == BinOp::BitAnd) emit_ins("andq " + rop + ", " + rv->reg);
+                    else if (op == BinOp::BitOr) emit_ins("orq " + rop + ", " + rv->reg);
+                    else if (op == BinOp::BitXor) emit_ins("xorq " + rop + ", " + rv->reg);
+                    if (want_value) emit_ins("movq " + rv->reg + ", %rax");
+                    did = true;
+                }
+            }
+        }
+        if (!did) {
+            gen_expr(e->rhs);
+            emit_ins("movq %rax, " + rv->reg);
+        }
         return;
+    }
+    if (rv && e->aop != AssignOp::Assign && e->aop != AssignOp::Div && e->aop != AssignOp::Mod &&
+        e->aop != AssignOp::Shl && e->aop != AssignOp::Shr && e->aop != AssignOp::Assign &&
+        type_size(rv->ty) == 8 && (rv->ty->kind == TypeKind::Int || rv->ty->kind == TypeKind::Ptr)) {
+        bool ri = false;
+        std::string rop = simple_operand(e->rhs, &ri);
+        if (rop.empty()) {
+            gen_expr(e->rhs);
+            if (e->aop == AssignOp::Add) emit_ins("addq %rax, " + rv->reg);
+            else if (e->aop == AssignOp::Sub) emit_ins("subq %rax, " + rv->reg);
+            else if (e->aop == AssignOp::Mul) emit_ins("imulq %rax, " + rv->reg);
+            else if (e->aop == AssignOp::BitAnd) emit_ins("andq %rax, " + rv->reg);
+            else if (e->aop == AssignOp::BitOr) emit_ins("orq %rax, " + rv->reg);
+            else if (e->aop == AssignOp::BitXor) emit_ins("xorq %rax, " + rv->reg);
+            if (want_value) emit_ins("movq " + rv->reg + ", %rax");
+            return;
+        }
     }
     if (rv) {
         Type* lt = rv->ty;
@@ -1156,6 +1222,19 @@ void Codegen::gen_aggregate_into_at(int64_t offset, Type* t, Expr* value) {
 }
 
 void Codegen::gen_store_to(Type* t, Expr* value) {
+    if (t->kind == TypeKind::Array && value->kind == ExprKind::ArrayLit && value->repeat &&
+        type_size(t->base) == 1 && value->lhs->cval.kind == ConstValue::Kind::Int) {
+        pop_reg("%rdi");
+        uint8_t bv = (uint8_t)value->lhs->cval.val;
+        emit_ins("movb $" + std::to_string((int)bv) + ", %al");
+        if (value->repeat_count <= INT32_MAX) {
+            emit_ins("movq $" + std::to_string(value->repeat_count) + ", %rcx");
+        } else {
+            emit_ins("movabsq $" + std::to_string(value->repeat_count) + ", %rcx");
+        }
+        emit_ins("rep stosb");
+        return;
+    }
     if (t->kind == TypeKind::Array && value->kind == ExprKind::StrLit) {
         int64_t n = type_size(t);
         int64_t len = (int64_t)value->sval.size() + 1;
@@ -1438,6 +1517,11 @@ void Codegen::gen_expr(Expr* e) {
                         return;
                     }
                     if (esz == 1 || esz == 2 || esz == 4 || esz == 8) {
+                        Expr* ix = e->rhs;
+                        if (ix->kind == ExprKind::Ident && ix->var && !ix->var->reg.empty()) {
+                            emit_load_mem_ins(out, e->ty, std::to_string(-v->offset) + "(%rbp," + ix->var->reg + "," + std::to_string(esz) + ")");
+                            return;
+                        }
                         gen_expr(e->rhs);
                         emit_load_mem_ins(out, e->ty, std::to_string(-v->offset) + "(%rbp,%rax," + std::to_string(esz) + ")");
                         return;
@@ -1741,6 +1825,24 @@ void Codegen::gen_branch(Expr* e, bool jump_if_true, const std::string& label) {
             }
         }
     }
+    if (e->kind == ExprKind::Index && e->ty && e->ty->kind == TypeKind::Bool && e->lhs->kind == ExprKind::Ident) {
+        Expr* base = e->lhs;
+        if (base->ty->kind == TypeKind::Array && base->var && !base->var->is_global && !base->var->is_const && type_size(e->ty) == 1) {
+            Var* v = base->var;
+            Expr* ix = e->rhs;
+            if (ix->cval.kind == ConstValue::Kind::Int) {
+                int64_t disp = (int64_t)ix->cval.val - v->offset;
+                emit_ins("cmpb $0, " + std::to_string(disp) + "(%rbp)");
+            } else if (ix->kind == ExprKind::Ident && ix->var && !ix->var->reg.empty()) {
+                emit_ins("cmpb $0, " + std::to_string(-v->offset) + "(%rbp," + ix->var->reg + ",1)");
+            } else {
+                gen_expr(ix);
+                emit_ins("cmpb $0, " + std::to_string(-v->offset) + "(%rbp,%rax,1)");
+            }
+            emit_ins(std::string(jump_if_true ? "jne " : "je ") + label);
+            return;
+        }
+    }
     gen_expr(e);
     emit_ins("testq %rax, %rax");
     emit_ins(std::string(jump_if_true ? "jne " : "je ") + label);
@@ -1764,6 +1866,41 @@ void Codegen::gen_stmt(Stmt* s) {
         case StmtKind::Let: {
             Var* v = s->var;
             if (!v->reg.empty()) {
+                if (s->expr->kind == ExprKind::Binary && v->ty && v->ty->kind == TypeKind::Int && v->ty->bits == 64 &&
+                    s->expr->ty && s->expr->ty->kind == TypeKind::Int && s->expr->ty->bits == 64) {
+                    BinOp op = s->expr->bop;
+                    bool okop = (op == BinOp::Add || op == BinOp::Sub || op == BinOp::Mul ||
+                                 op == BinOp::BitAnd || op == BinOp::BitOr || op == BinOp::BitXor);
+                    bool li = false, ri = false;
+                    std::string lop = simple_operand(s->expr->lhs, &li);
+                    std::string rop = simple_operand(s->expr->rhs, &ri);
+                    if (okop && !lop.empty() && !rop.empty() && lop.find(v->reg) == std::string::npos && rop.find(v->reg) == std::string::npos) {
+                        emit_ins("movq " + lop + ", " + v->reg);
+                        if (op == BinOp::Add) emit_ins("addq " + rop + ", " + v->reg);
+                        else if (op == BinOp::Sub) emit_ins("subq " + rop + ", " + v->reg);
+                        else if (op == BinOp::Mul) emit_ins("imulq " + rop + ", " + v->reg);
+                        else if (op == BinOp::BitAnd) emit_ins("andq " + rop + ", " + v->reg);
+                        else if (op == BinOp::BitOr) emit_ins("orq " + rop + ", " + v->reg);
+                        else if (op == BinOp::BitXor) emit_ins("xorq " + rop + ", " + v->reg);
+                        return;
+                    }
+                }
+                if (s->expr->cval.kind == ConstValue::Kind::Int && v->ty && v->ty->kind == TypeKind::Int && v->ty->bits == 64) {
+                    int64_t sv = (int64_t)s->expr->cval.val;
+                    if (sv == 0) {
+                        std::string r32 = reg32_name(v->reg);
+                        if (!r32.empty()) {
+                            emit_ins("xorl " + r32 + ", " + r32);
+                            return;
+                        }
+                    } else if (sv >= INT32_MIN && sv <= INT32_MAX) {
+                        emit_ins("movq $" + std::to_string(sv) + ", " + v->reg);
+                        return;
+                    } else {
+                        emit_ins("movabsq $" + std::to_string(sv) + ", " + v->reg);
+                        return;
+                    }
+                }
                 gen_expr(s->expr);
                 emit_ins("movq %rax, " + v->reg);
                 return;
@@ -1794,15 +1931,25 @@ void Codegen::gen_stmt(Stmt* s) {
         }
         case StmtKind::While: {
             std::string lbegin = new_label("while");
+            std::string lcont = new_label("while_cont");
+            std::string lcheck = new_label("while_check");
             std::string lend = new_label("while_end");
+            bool always_true = s->expr && s->expr->kind == ExprKind::BoolLit && s->expr->bval;
+            if (!always_true) gen_branch(s->expr, false, lend);
+            emit(".p2align 2");
             emit(lbegin + ":");
-            gen_branch(s->expr, false, lend);
-            loop_labels.push_back({lend, lbegin});
+            loop_labels.push_back({lend, lcont});
             loop_defer_depth.push_back(defer_stack.size());
             gen_stmt(s->body);
             loop_defer_depth.pop_back();
             loop_labels.pop_back();
-            emit_ins("jmp " + lbegin);
+            emit(lcont + ":");
+            if (always_true) {
+                emit_ins("jmp " + lbegin);
+            } else {
+                emit(lcheck + ":");
+                gen_branch(s->expr, true, lbegin);
+            }
             emit(lend + ":");
             return;
         }
@@ -1823,6 +1970,7 @@ void Codegen::gen_stmt(Stmt* s) {
             if (s->foreach) {
                 std::string lbegin = new_label("foreach");
                 std::string lcont = new_label("foreach_inc");
+                std::string lcheck = new_label("foreach_check");
                 std::string lend = new_label("foreach_end");
                 Var* iv = s->var;
                 Var* idx = s->var2;
@@ -1852,10 +2000,15 @@ void Codegen::gen_stmt(Stmt* s) {
                 }
                 emit_ins("xorl %eax, %eax");
                 store_rax_var(idx);
-                emit(lbegin + ":");
-                load_var_rax(idx);
-                emit_ins("cmpq " + var_operand(cnt) + ", %rax");
+                if (!idx->reg.empty()) {
+                    emit_ins("cmpq " + var_operand(cnt) + ", " + idx->reg);
+                } else {
+                    load_var_rax(idx);
+                    emit_ins("cmpq " + var_operand(cnt) + ", %rax");
+                }
                 emit_ins("jge " + lend);
+                emit(".p2align 2");
+                emit(lbegin + ":");
                 load_var_rax(ptr);
                 emit_ins("movq " + var_operand(idx) + ", %rcx");
                 if (scale != 1) emit_ins("imulq $" + std::to_string(scale) + ", %rcx, %rcx");
@@ -1892,12 +2045,19 @@ void Codegen::gen_stmt(Stmt* s) {
                 loop_labels.pop_back();
                 emit(lcont + ":");
                 inc_var(idx);
-                emit_ins("jmp " + lbegin);
+                if (!idx->reg.empty()) {
+                    emit_ins("cmpq " + var_operand(cnt) + ", " + idx->reg);
+                } else {
+                    load_var_rax(idx);
+                    emit_ins("cmpq " + var_operand(cnt) + ", %rax");
+                }
+                emit_ins("jl " + lbegin);
                 emit(lend + ":");
                 return;
             }
             std::string lbegin = new_label("for");
             std::string lcont = new_label("for_inc");
+            std::string lcheck = new_label("for_check");
             std::string lend = new_label("for_end");
             Var* iv = s->var;
             Var* st = s->var2;
@@ -1908,10 +2068,15 @@ void Codegen::gen_stmt(Stmt* s) {
             store_rax_var(en);
             load_var_rax(st);
             store_rax_var(iv);
-            emit(lbegin + ":");
-            load_var_rax(iv);
-            emit_ins("cmpq " + var_operand(en) + ", %rax");
+            if (!iv->reg.empty()) {
+                emit_ins("cmpq " + var_operand(en) + ", " + iv->reg);
+            } else {
+                load_var_rax(iv);
+                emit_ins("cmpq " + var_operand(en) + ", %rax");
+            }
             emit_ins("jge " + lend);
+            emit(".p2align 2");
+            emit(lbegin + ":");
             loop_labels.push_back({lend, lcont});
             loop_defer_depth.push_back(defer_stack.size());
             gen_stmt(s->body);
@@ -1919,7 +2084,13 @@ void Codegen::gen_stmt(Stmt* s) {
             loop_labels.pop_back();
             emit(lcont + ":");
             inc_var(iv);
-            emit_ins("jmp " + lbegin);
+            if (!iv->reg.empty()) {
+                emit_ins("cmpq " + var_operand(en) + ", " + iv->reg);
+            } else {
+                load_var_rax(iv);
+                emit_ins("cmpq " + var_operand(en) + ", %rax");
+            }
+            emit_ins("jl " + lbegin);
             emit(lend + ":");
             return;
         }
@@ -2124,6 +2295,18 @@ static std::string peephole(const std::string& body) {
         if (starts_with(a, "\tjmp .L") && i + 1 < lines.size() && lines[i + 1] == a.substr(5) + ":") {
             i++;
             continue;
+        }
+        if (starts_with(a, "\tmovq ") && ends_with(a, ", %rax") && i + 1 < lines.size()) {
+            std::string x = a.substr(6, a.size() - 6 - 6);
+            std::string b = lines[i + 1];
+            if (is_reg(x) && starts_with(b, "\taddq ") && ends_with(b, ", %rax")) {
+                std::string y = b.substr(6, b.size() - 6 - 6);
+                if (is_reg(y)) {
+                    outl.push_back("\tleaq (" + x + "," + y + ",1), %rax");
+                    i += 2;
+                    continue;
+                }
+            }
         }
         outl.push_back(a);
         i++;
@@ -2399,7 +2582,7 @@ void Codegen::gen_func(Func* f) {
             }
             epi += "\tleave\n";
         } else {
-            if (saved_regs.size() % 2 == 0) epi += "\taddq $8, %rsp\n";
+            if (saved_regs.size() % 2 == 0) epi += "\tpopq %rcx\n";
             for (int i = (int)saved_regs.size() - 1; i >= 0; i--) epi += "\tpopq " + saved_regs[i] + "\n";
         }
         const std::string marker = "\x02EPI\x02\n";
@@ -2424,7 +2607,7 @@ void Codegen::gen_func(Func* f) {
         if (frame > 0) fn += "\tsubq $" + std::to_string(frame) + ", %rsp\n";
     } else {
         for (const auto& r : saved_regs) fn += "\tpushq " + r + "\n";
-        if (saved_regs.size() % 2 == 0) fn += "\tsubq $8, %rsp\n";
+        if (saved_regs.size() % 2 == 0) fn += "\tpushq %rax\n";
     }
     fn += body;
     fn += ".size " + f->name + ", .-" + f->name + "\n\n";

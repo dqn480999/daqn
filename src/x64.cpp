@@ -263,7 +263,7 @@ void put_modrm_mem(X64& x, int reg, const Op& m) {
     bool fits8 = m.disp >= -128 && m.disp <= 127;
     int mod = 0;
     bool need_sib = index >= 0 || ((base & 7) == 4);
-    if ((base & 7) == 5 && m.disp == 0 && index < 0) mod = 1;
+    if ((base & 7) == 5 && m.disp == 0) mod = 1;
     else if (m.disp == 0) mod = 0;
     else if (fits8) mod = 1;
     else mod = 2;
@@ -885,10 +885,20 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
         if (src.kind == Op::IMM) {
             if (p66) x.emit8(0x66);
             put_rex(x, w, 0, rm_code(dst), rm_index(dst), false);
-            x.emit8(0x81);
-            put_modrm(x, ext, dst);
-            if (sz == 16) x.emit16((uint16_t)src.imm);
-            else x.emit32((uint32_t)(int32_t)src.imm);
+            if (sz == 8) {
+                x.emit8(0x80);
+                put_modrm(x, ext, dst);
+                x.emit8((uint8_t)src.imm);
+            } else if (src.imm >= -128 && src.imm <= 127) {
+                x.emit8(0x83);
+                put_modrm(x, ext, dst);
+                x.emit8((uint8_t)(int8_t)src.imm);
+            } else {
+                x.emit8(0x81);
+                put_modrm(x, ext, dst);
+                if (sz == 16) x.emit16((uint16_t)src.imm);
+                else x.emit32((uint32_t)(int32_t)src.imm);
+            }
             return;
         }
         if (dst.kind == Op::REG && src.kind == Op::MEM) {
@@ -1317,6 +1327,19 @@ void X64::parse_instruction(const std::string& raw) {
                 int64_t n = 0;
                 if (!parse_number(a, &n) || n <= 0) fail(SourceLoc{}, "x64: invalid .align value");
                 align_to(n);
+                return;
+            }
+            std::string pa = dir_arg(".p2align");
+            if (!pa.empty()) {
+                int64_t e = 0;
+                if (!parse_number(pa, &e) || e < 0 || e > 16) fail(SourceLoc{}, "x64: invalid .p2align value");
+                int64_t n = 1LL << e;
+                if (cur == SEC_TEXT) {
+                    if (n > sections[cur].align) sections[cur].align = n;
+                    while (sections[cur].data.size() % (size_t)n != 0) emit8(0x90);
+                } else {
+                    align_to(n);
+                }
                 return;
             }
         }

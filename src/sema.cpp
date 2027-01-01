@@ -2257,6 +2257,133 @@ void Sema::check_stmt(Stmt* s) {
     }
 }
 
+static Expr* make_ident(Program& prog, Var* v, SourceLoc loc) {
+    Expr* e = prog.new_expr(ExprKind::Ident, loc);
+    e->name = v->name;
+    e->var = v;
+    e->ty = v->ty;
+    e->lvalue = true;
+    e->mutable_ = true;
+    return e;
+}
+
+static Expr* make_int_const(Program& prog, Type* t, uint64_t v, SourceLoc loc) {
+    Expr* e = prog.new_expr(ExprKind::IntLit, loc);
+    e->uval = v;
+    e->ty = t;
+    e->cval.kind = ConstValue::Kind::Int;
+    e->cval.val = v;
+    e->folded = true;
+    return e;
+}
+
+void Sema::optimize_tail_recursion(Func* f) {
+    if (!f || f->naked || f->is_extern || f->is_lambda || !f->body) return;
+    if (f->body->kind != StmtKind::Block || f->body->stmts.size() != 2) return;
+    Stmt* first = f->body->stmts[0];
+    Stmt* last = f->body->stmts[1];
+    if (!first || first->kind != StmtKind::If || first->else_s || !first->then_s) return;
+    if (first->then_s->kind != StmtKind::Block || first->then_s->stmts.size() != 1) return;
+    Stmt* base_ret = first->then_s->stmts[0];
+    if (!base_ret || base_ret->kind != StmtKind::Return || !base_ret->expr) return;
+    if (!last || last->kind != StmtKind::Return || !last->expr) return;
+    Expr* ret = last->expr;
+    if (ret->kind != ExprKind::Binary) return;
+    BinOp op = ret->bop;
+    if (op != BinOp::Add && op != BinOp::Mul && op != BinOp::BitOr && op != BinOp::BitXor) return;
+    if (!ret->ty || ret->ty->kind != TypeKind::Int || !f->ret || f->ret->kind != TypeKind::Int) return;
+    if (!type_eq(ret->ty, f->ret)) return;
+    auto is_self_call = [&](Expr* e) -> bool {
+        if (!e || e->kind != ExprKind::Call || e->is_syscall || e->indirect || e->func != f) return false;
+        if (e->recv != nullptr) return false;
+        return e->args.size() == f->params.size();
+    };
+    Expr* tail_call = nullptr;
+    Expr* accum_expr = nullptr;
+    if (is_self_call(ret->rhs)) {
+        tail_call = ret->rhs;
+        accum_expr = ret->lhs;
+    } else {
+        return;
+    }
+    if (!accum_expr || !base_ret->expr || !first->expr) return;
+    if (base_ret->expr->kind == ExprKind::Call && base_ret->expr->func == f) return;
+    SourceLoc loc = f->loc;
+    uint64_t ident = 0;
+    if (op == BinOp::Add || op == BinOp::BitOr || op == BinOp::BitXor) ident = 0;
+    else if (op == BinOp::Mul) ident = 1;
+    Var* acc = new_local("$tco_acc", f->ret, true, loc, false, ConstValue{});
+    Stmt* new_block = prog.new_stmt(StmtKind::Block, loc);
+    Stmt* acc_init = prog.new_stmt(StmtKind::Let, loc);
+    acc_init->var = acc;
+    acc_init->expr = make_int_const(prog, f->ret, ident, loc);
+    new_block->stmts.push_back(acc_init);
+    Stmt* loop = prog.new_stmt(StmtKind::While, loc);
+    Expr* cond_not = prog.new_expr(ExprKind::Unary, loc);
+    cond_not->uop = UnOp::Not;
+    cond_not->lhs = clone_expr(first->expr, nullptr);
+    cond_not->ty = ty_bool();
+    loop->expr = cond_not;
+    Stmt* loop_body = prog.new_stmt(StmtKind::Block, loc);
+    Expr* acc_assign = prog.new_expr(ExprKind::Assign, loc);
+    if (op == BinOp::Add) acc_assign->aop = AssignOp::Add;
+    else if (op == BinOp::Mul) acc_assign->aop = AssignOp::Mul;
+    else if (op == BinOp::BitOr) acc_assign->aop = AssignOp::BitOr;
+    else if (op == BinOp::BitXor) acc_assign->aop = AssignOp::BitXor;
+    acc_assign->ty = f->ret;
+    acc_assign->lhs = make_ident(prog, acc, loc);
+    acc_assign->rhs = clone_expr(accum_expr, nullptr);
+    Stmt* acc_stmt = prog.new_stmt(StmtKind::ExprStmt, loc);
+    acc_stmt->expr = acc_assign;
+    loop_body->stmts.push_back(acc_stmt);
+    if (f->params.size() == 1) {
+        Var* pv = f->params[0].var;
+        pv->mutable_ = true;
+        Expr* pa = prog.new_expr(ExprKind::Assign, loc);
+        pa->aop = AssignOp::Assign;
+        pa->ty = pv->ty;
+        pa->lhs = make_ident(prog, pv, loc);
+        pa->rhs = clone_expr(tail_call->args[0], nullptr);
+        Stmt* ps = prog.new_stmt(StmtKind::ExprStmt, loc);
+        ps->expr = pa;
+        loop_body->stmts.push_back(ps);
+    } else {
+        std::vector<Var*> tmps;
+        for (size_t i = 0; i < tail_call->args.size(); i++) {
+            Expr* a = clone_expr(tail_call->args[i], nullptr);
+            Var* tmp = new_local("$tco_arg_" + std::to_string(i), a->ty, true, loc, false, ConstValue{});
+            Stmt* let_tmp = prog.new_stmt(StmtKind::Let, loc);
+            let_tmp->var = tmp;
+            let_tmp->expr = a;
+            loop_body->stmts.push_back(let_tmp);
+            tmps.push_back(tmp);
+        }
+        for (size_t i = 0; i < f->params.size(); i++) {
+            Var* pv = f->params[i].var;
+            pv->mutable_ = true;
+            Expr* pa = prog.new_expr(ExprKind::Assign, loc);
+            pa->aop = AssignOp::Assign;
+            pa->ty = pv->ty;
+            pa->lhs = make_ident(prog, pv, loc);
+            pa->rhs = make_ident(prog, tmps[i], loc);
+            Stmt* ps = prog.new_stmt(StmtKind::ExprStmt, loc);
+            ps->expr = pa;
+            loop_body->stmts.push_back(ps);
+        }
+    }
+    loop->body = loop_body;
+    new_block->stmts.push_back(loop);
+    Stmt* final_ret = prog.new_stmt(StmtKind::Return, loc);
+    Expr* final_comb = prog.new_expr(ExprKind::Binary, loc);
+    final_comb->bop = op;
+    final_comb->ty = f->ret;
+    final_comb->lhs = make_ident(prog, acc, loc);
+    final_comb->rhs = clone_expr(base_ret->expr, nullptr);
+    final_ret->expr = final_comb;
+    new_block->stmts.push_back(final_ret);
+    f->body = new_block;
+}
+
 void Sema::check_func(Func* f) {
     Func* saved_func = cur_func;
     int saved_loop_depth = loop_depth;
@@ -2282,6 +2409,7 @@ void Sema::check_func(Func* f) {
         only_asm(f->body);
     }
     check_block(f->body);
+    if (!f->naked) optimize_tail_recursion(f);
     pop_scope();
     if (!f->naked && f->ret->kind != TypeKind::Void && !stmt_returns(f->body)) {
         fail(f->loc, "function '" + f->name + "' may reach the end without returning a value of type " + type_name(f->ret));
