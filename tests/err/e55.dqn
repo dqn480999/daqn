@@ -1,0 +1,8 @@
+type Bad = struct {
+    x: i64 = "wrong",
+};
+
+fn main() -> i32 {
+    let b: Bad = Bad {};
+    return 0;
+}

@@ -265,16 +265,19 @@ Func* Sema::resolve_generic_method(StructDef* sd, Func* genm, Expr* call, size_t
             subst[genm->type_params[i]] = t;
         }
     } else {
-        for (size_t i = 0; i < call->args.size(); i++) {
-            Type* at = check_expr_raw(call->args[i]);
+        std::vector<Expr*> margs = map_generic_args(call, genm, first_param, nparams, loc);
+        for (size_t i = 0; i < nparams; i++) {
+            if (!margs[i]) continue;
+            Type* at = check_expr_raw(margs[i]);
             if (at->kind == TypeKind::UntypedInt || at->kind == TypeKind::Null) continue;
-            if (!unify_type(genm->params[first_param + i].type_node, at, genm, subst, call->args[i]->loc)) {
-                fail(call->args[i]->loc, "cannot match argument type " + type_name(at) + " against parameter '" + genm->params[first_param + i].name + "' of generic method '" + genm->name + "'");
+            if (!unify_type(genm->params[first_param + i].type_node, at, genm, subst, margs[i]->loc)) {
+                fail(margs[i]->loc, "cannot match argument type " + type_name(at) + " against parameter '" + genm->params[first_param + i].name + "' of generic method '" + genm->name + "'");
             }
         }
-        for (size_t i = 0; i < call->args.size(); i++) {
-            if (call->args[i]->ty->kind == TypeKind::UntypedInt && !unify_type(genm->params[first_param + i].type_node, ty_int(true, 64), genm, subst, call->args[i]->loc, true)) {
-                fail(call->args[i]->loc, "cannot match integer literal against parameter '" + genm->params[first_param + i].name + "' of generic method '" + genm->name + "'");
+        for (size_t i = 0; i < nparams; i++) {
+            if (!margs[i]) continue;
+            if (margs[i]->ty->kind == TypeKind::UntypedInt && !unify_type(genm->params[first_param + i].type_node, ty_int(true, 64), genm, subst, margs[i]->loc, true)) {
+                fail(margs[i]->loc, "cannot match integer literal against parameter '" + genm->params[first_param + i].name + "' of generic method '" + genm->name + "'");
             }
         }
         for (const auto& tp : genm->type_params) {
@@ -1288,6 +1291,51 @@ Func* Sema::instantiate_generic(Func* gen, std::unordered_map<std::string, Type*
     return f;
 }
 
+std::vector<Expr*> Sema::map_generic_args(Expr* e, Func* gen, size_t first, size_t nparams, SourceLoc loc) {
+    std::vector<Expr*> out(nparams, nullptr);
+    std::vector<bool> used(nparams, false);
+    bool has_named = false;
+    for (const auto& nm : e->arg_names) if (!nm.empty()) has_named = true;
+    if (!has_named) {
+        if (e->args.size() > nparams) {
+            fail(loc, std::string(gen->is_method ? "method '" : "function '") + gen->name + "' expects at most " + std::to_string(nparams) + " arguments, got " + std::to_string(e->args.size()));
+        }
+        for (size_t i = 0; i < e->args.size(); i++) {
+            out[i] = e->args[i];
+            used[i] = true;
+        }
+    } else {
+        size_t pos = 0;
+        bool saw_named = false;
+        for (size_t i = 0; i < e->args.size(); i++) {
+            std::string nm = i < e->arg_names.size() ? e->arg_names[i] : "";
+            if (nm.empty()) {
+                if (saw_named) fail(e->args[i]->loc, "positional argument cannot follow a named argument");
+                if (pos >= nparams) fail(e->args[i]->loc, "too many positional arguments");
+                out[pos] = e->args[i];
+                used[pos] = true;
+                pos++;
+            } else {
+                saw_named = true;
+                int idx = -1;
+                for (size_t j = 0; j < nparams; j++) {
+                    if (gen->params[first + j].name == nm) idx = (int)j;
+                }
+                if (idx < 0) fail(e->args[i]->loc, "unknown named argument '" + nm + "' for " + std::string(gen->is_method ? "method '" : "function '") + gen->name + "'");
+                if (used[idx]) fail(e->args[i]->loc, "argument for parameter '" + nm + "' is provided more than once");
+                out[idx] = e->args[i];
+                used[idx] = true;
+            }
+        }
+    }
+    for (size_t j = 0; j < nparams; j++) {
+        if (!used[j] && !gen->params[first + j].default_expr) {
+            fail(loc, "missing argument '" + gen->params[first + j].name + "' for " + std::string(gen->is_method ? "method '" : "function '") + gen->name + "'");
+        }
+    }
+    return out;
+}
+
 Func* Sema::resolve_generic_call(Expr* e, Func* gen) {
     size_t nparams = gen->params.size();
     size_t required = 0;
@@ -1307,16 +1355,19 @@ Func* Sema::resolve_generic_call(Expr* e, Func* gen) {
             subst[gen->type_params[i]] = resolve_type(e->type_args[i]);
         }
     } else {
-        for (size_t i = 0; i < e->args.size(); i++) {
-            Type* at = check_expr_raw(e->args[i]);
+        std::vector<Expr*> margs = map_generic_args(e, gen, 0, nparams, e->loc);
+        for (size_t i = 0; i < nparams; i++) {
+            if (!margs[i]) continue;
+            Type* at = check_expr_raw(margs[i]);
             if (at->kind == TypeKind::UntypedInt || at->kind == TypeKind::Null) continue;
-            if (!unify_type(gen->params[i].type_node, at, gen, subst, e->args[i]->loc)) {
-                fail(e->args[i]->loc, "cannot match argument type " + type_name(at) + " against parameter '" + gen->params[i].name + "' of generic function '" + gen->name + "'");
+            if (!unify_type(gen->params[i].type_node, at, gen, subst, margs[i]->loc)) {
+                fail(margs[i]->loc, "cannot match argument type " + type_name(at) + " against parameter '" + gen->params[i].name + "' of generic function '" + gen->name + "'");
             }
         }
-        for (size_t i = 0; i < e->args.size(); i++) {
-            if (e->args[i]->ty->kind == TypeKind::UntypedInt && !unify_type(gen->params[i].type_node, ty_int(true, 64), gen, subst, e->args[i]->loc, true)) {
-                fail(e->args[i]->loc, "cannot match integer literal against parameter '" + gen->params[i].name + "' of generic function '" + gen->name + "'");
+        for (size_t i = 0; i < nparams; i++) {
+            if (!margs[i]) continue;
+            if (margs[i]->ty->kind == TypeKind::UntypedInt && !unify_type(gen->params[i].type_node, ty_int(true, 64), gen, subst, margs[i]->loc, true)) {
+                fail(margs[i]->loc, "cannot match integer literal against parameter '" + gen->params[i].name + "' of generic function '" + gen->name + "'");
             }
         }
         for (const auto& tp : gen->type_params) {
@@ -1339,6 +1390,9 @@ void Sema::check_call_args(Expr* e, Func* f) {
     size_t first = f->is_instance ? 1 : 0;
     size_t nparams = f->params.size() - first;
     if (f->variadic) {
+        for (const auto& nm : e->arg_names) {
+            if (!nm.empty()) fail(e->loc, std::string("named arguments are not supported for variadic ") + (f->is_method ? "methods" : "functions"));
+        }
         if (e->args.size() < nparams) {
             fail(e->loc, "function '" + f->name + "' expects at least " + std::to_string(nparams) + " arguments, got " + std::to_string(e->args.size()));
         }
@@ -1351,23 +1405,67 @@ void Sema::check_call_args(Expr* e, Func* f) {
         }
         return;
     }
-    size_t required = 0;
-    for (size_t i = 0; i < nparams; i++) {
-        if (!f->params[first + i].default_expr) required = i + 1;
-    }
-    size_t have = e->args.size();
-    if (have < required || have > nparams) {
-        std::string exp = required == nparams ? std::to_string(nparams) : (std::to_string(required) + " to " + std::to_string(nparams));
-        fail(e->loc, std::string(f->is_method ? "method '" : "function '") + f->name + "' expects " + exp + " arguments, got " + std::to_string(have));
-    }
-    for (size_t i = have; i < nparams; i++) {
-        Expr* d = clone_expr(f->params[first + i].default_expr, nullptr);
-        e->args.push_back(d);
+    bool has_named = false;
+    for (const auto& nm : e->arg_names) if (!nm.empty()) has_named = true;
+    if (has_named) {
+        std::vector<Expr*> ordered(nparams, nullptr);
+        std::vector<bool> used(nparams, false);
+        size_t pos = 0;
+        bool saw_named = false;
+        for (size_t i = 0; i < e->args.size(); i++) {
+            std::string nm = i < e->arg_names.size() ? e->arg_names[i] : "";
+            if (nm.empty()) {
+                if (saw_named) fail(e->args[i]->loc, "positional argument cannot follow a named argument");
+                if (pos >= nparams) fail(e->args[i]->loc, std::string(f->is_method ? "method '" : "function '") + f->name + "' has too many positional arguments");
+                ordered[pos] = e->args[i];
+                used[pos] = true;
+                pos++;
+            } else {
+                saw_named = true;
+                int idx = -1;
+                for (size_t j = 0; j < nparams; j++) {
+                    if (f->params[first + j].name == nm) idx = (int)j;
+                }
+                if (idx < 0) fail(e->args[i]->loc, "unknown named argument '" + nm + "' for " + std::string(f->is_method ? "method '" : "function '") + f->name + "'");
+                if (used[idx]) fail(e->args[i]->loc, "argument for parameter '" + nm + "' is provided more than once");
+                ordered[idx] = e->args[i];
+                used[idx] = true;
+            }
+        }
+        for (size_t i = 0; i < nparams; i++) {
+            if (!used[i]) {
+                if (f->params[first + i].default_expr) {
+                    ordered[i] = clone_expr(f->params[first + i].default_expr, nullptr);
+                } else {
+                    fail(e->loc, "missing argument '" + f->params[first + i].name + "' for " + std::string(f->is_method ? "method '" : "function '") + f->name + "'");
+                }
+            }
+        }
+        e->args = ordered;
+        e->arg_names.clear();
+    } else {
+        size_t required = 0;
+        for (size_t i = 0; i < nparams; i++) {
+            if (!f->params[first + i].default_expr) required = i + 1;
+        }
+        size_t have = e->args.size();
+        if (have < required || have > nparams) {
+            std::string exp = required == nparams ? std::to_string(nparams) : (std::to_string(required) + " to " + std::to_string(nparams));
+            fail(e->loc, std::string(f->is_method ? "method '" : "function '") + f->name + "' expects " + exp + " arguments, got " + std::to_string(have));
+        }
+        for (size_t i = have; i < nparams; i++) {
+            Expr* d = clone_expr(f->params[first + i].default_expr, nullptr);
+            e->args.push_back(d);
+        }
+        e->arg_names.clear();
     }
     for (size_t i = 0; i < nparams; i++) check_expr(e->args[i], f->params[first + i].ty, "argument");
 }
 
 void Sema::check_indirect_call(Expr* e, Type* ft) {
+    for (const auto& nm : e->arg_names) {
+        if (!nm.empty()) fail(e->loc, "named arguments require a direct call to a named function or method");
+    }
     if (e->args.size() != ft->params.size()) {
         fail(e->loc, "function pointer expects " + std::to_string(ft->params.size()) + " arguments, got " + std::to_string(e->args.size()));
     }
@@ -1554,6 +1652,7 @@ void Sema::check_call(Expr* e) {
                 return;
             }
             if (name == "syscall" && !v) {
+                for (const auto& nm : e->arg_names) if (!nm.empty()) fail(e->loc, "named arguments are not supported for syscall");
                 if (e->args.empty() || e->args.size() > 7) fail(e->loc, "syscall expects between 1 and 7 arguments");
                 for (Expr* a : e->args) check_expr(a, ty_int(true, 64), "syscall argument");
                 e->is_syscall = true;
@@ -1938,7 +2037,9 @@ Type* Sema::check_expr_raw(Expr* e) {
                 }
             }
             resolve_struct(sd);
-            if (e->args.size() != sd->fields.size()) {
+            bool any_default = false;
+            for (const auto& fld : sd->fields) if (fld.default_expr) any_default = true;
+            if ((!any_default && e->args.size() != sd->fields.size()) || e->args.size() > sd->fields.size()) {
                 fail(e->loc, "struct '" + sd->name + "' has " + std::to_string(sd->fields.size()) + " fields, literal provides " + std::to_string(e->args.size()));
             }
             std::vector<Expr*> ordered(sd->fields.size(), nullptr);
@@ -1955,7 +2056,15 @@ Type* Sema::check_expr_raw(Expr* e) {
                 ordered[idx] = e->args[i];
             }
             for (size_t j = 0; j < sd->fields.size(); j++) {
-                if (!ordered[j]) fail(e->loc, "missing field '" + sd->fields[j].name + "' in literal of struct '" + sd->name + "'");
+                if (!ordered[j]) {
+                    if (sd->fields[j].default_expr) {
+                        Expr* d = clone_expr(sd->fields[j].default_expr, nullptr);
+                        check_const_init(d, sd->fields[j].ty, true);
+                        ordered[j] = d;
+                    } else {
+                        fail(e->loc, "missing field '" + sd->fields[j].name + "' in literal of struct '" + sd->name + "'");
+                    }
+                }
                 check_expr(ordered[j], sd->fields[j].ty, "struct field");
             }
             e->args = ordered;

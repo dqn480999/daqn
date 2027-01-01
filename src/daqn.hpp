@@ -154,6 +154,7 @@ struct Expr {
     std::vector<Expr*> args;
     std::vector<TypeNode*> type_args;
     std::vector<std::string> field_names;
+    std::vector<std::string> arg_names;
     TypeNode* type_node = nullptr;
     bool repeat = false;
     int64_t repeat_count = 0;
@@ -210,6 +211,7 @@ struct Field {
     TypeNode* type_node = nullptr;
     Type* ty = nullptr;
     int64_t offset = 0;
+    Expr* default_expr = nullptr;
 };
 
 struct EnumDef {
@@ -473,7 +475,7 @@ struct Parser {
     Expr* parse_unary();
     Expr* parse_postfix();
     Expr* parse_primary();
-    std::vector<Expr*> parse_arg_list(TokKind close);
+    std::vector<Expr*> parse_arg_list(TokKind close, std::vector<std::string>* names = nullptr);
     std::string resolve_import_path(const std::string& spec, SourceLoc loc);
 };
 
@@ -521,6 +523,7 @@ struct Sema {
     std::unordered_map<std::string, Func*> inst_cache;
     bool unify_type(TypeNode* tn, Type* actual, Func* gen, std::unordered_map<std::string, Type*>& subst, SourceLoc loc, bool fill_only = false);
     Func* resolve_generic_call(Expr* e, Func* gen);
+    std::vector<Expr*> map_generic_args(Expr* e, Func* gen, size_t first, size_t nparams, SourceLoc loc);
     Func* instantiate_generic(Func* gen, std::unordered_map<std::string, Type*>& subst);
     Stmt* clone_stmt(Stmt* s);
     void check_binary(Expr* e);

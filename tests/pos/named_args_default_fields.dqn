@@ -1,0 +1,102 @@
+import "std/io.dqn";
+
+type Config = struct {
+    host: *u8 = "localhost",
+    port: u16 = 8080,
+    debug: bool = false,
+};
+
+type Boxed<T> = struct {
+    value: T = 0,
+    tag: i64 = 7,
+};
+
+class Point {
+    x: i64 = 1,
+    y: i64 = 2,
+
+    fn new(x: i64 = 10, y: i64 = 20) -> Point {
+        return Point { x: x, y: y };
+    }
+
+    fn sum(self) const -> i64 {
+        return self.x + self.y;
+    }
+}
+
+class PairBox<T> {
+    value: T,
+    scale: i64 = 1,
+
+    fn new(v: T, scale: i64 = 2) -> PairBox<T> {
+        return PairBox<T> { value: v, scale: scale };
+    }
+
+    fn scaled(self) const -> T {
+        return self.value;
+    }
+
+    fn pair<U>(self, other: U, k: i64 = 3) const -> PairBox<U> {
+        return PairBox<U> { value: other, scale: k };
+    }
+}
+
+fn mix(a: i64, b: i64 = 10, c: i64 = 100) -> i64 {
+    return a * 100 + b * 10 + c;
+}
+
+fn gadd<T>(a: T, b: T = 10, c: T = 100) -> T {
+    return a + b + c;
+}
+
+fn main() -> i32 {
+    let c0: Config = Config {};
+    println(c0.host);
+    println_u64(c0.port as u64);
+    print_bool(c0.debug);
+    print("\n");
+    let c1: Config = Config { port: 9000 };
+    println_u64(c1.port as u64);
+    println(c1.host);
+    let c2: Config = Config { debug: true, host: "example.org" };
+    println(c2.host);
+    print_bool(c2.debug);
+    print("\n");
+    let b0: Boxed<i64> = Boxed<i64> {};
+    println_i64(b0.value);
+    println_i64(b0.tag);
+    let b1: Boxed<f64> = Boxed<f64> { value: 2.5 };
+    println_f64(b1.value);
+    println_i64(b1.tag);
+    let p0: Point = Point { x: 5 };
+    println_i64(p0.x);
+    println_i64(p0.y);
+    let p1: Point = Point.new();
+    println_i64(p1.sum());
+    let p2: Point = Point.new(y: 30);
+    println_i64(p2.sum());
+    let p3: Point = Point.new(3, y: 4);
+    println_i64(p3.sum());
+    println_i64(mix(1));
+    println_i64(mix(1, 2));
+    println_i64(mix(1, 2, 3));
+    println_i64(mix(1, c: 5, b: 2));
+    println_i64(mix(a: 7));
+    println_i64(mix(1, c: 5));
+    println_i64(mix(a: 1, b: 20));
+    println_i64(gadd(5));
+    println_i64(gadd(a: 5, c: 7));
+    println_i64(gadd<i64>(c: 1, a: 2, b: 3));
+    let pb0: PairBox<i64> = PairBox<i64>.new(11);
+    println_i64(pb0.value);
+    println_i64(pb0.scale);
+    let pb1: PairBox<i64> = PairBox<i64>.new(11, scale: 9);
+    println_i64(pb1.scale);
+    let pb2 = pb1.pair(other: 42, k: 8);
+    println_i64(pb2.value);
+    println_i64(pb2.scale);
+    let pb3 = pb1.pair(3.5);
+    println_f64(pb3.value);
+    println_i64(pb3.scale);
+    return 0;
+}

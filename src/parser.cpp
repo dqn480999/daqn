@@ -161,6 +161,7 @@ void Parser::parse_struct(Token name, SourceLoc loc, bool packed, std::vector<st
         f.name = fname.text;
         f.loc = fname.loc;
         f.type_node = parse_type();
+        if (accept(TokKind::Eq)) f.default_expr = parse_expr();
         sd->fields.push_back(f);
         if (accept(TokKind::Comma) || accept(TokKind::Semi)) continue;
         if (at(TokKind::RBrace)) break;
@@ -449,6 +450,7 @@ void Parser::parse_class(SourceLoc loc) {
         f.name = fname.text;
         f.loc = fname.loc;
         f.type_node = parse_type();
+        if (accept(TokKind::Eq)) f.default_expr = parse_expr();
         sd->fields.push_back(f);
         if (accept(TokKind::Comma) || accept(TokKind::Semi)) continue;
         if (at(TokKind::RBrace)) break;
@@ -996,13 +998,25 @@ Expr* Parser::parse_unary() {
     return parse_postfix();
 }
 
-std::vector<Expr*> Parser::parse_arg_list(TokKind close) {
+std::vector<Expr*> Parser::parse_arg_list(TokKind close, std::vector<std::string>* names) {
     std::vector<Expr*> args;
     if (at(close)) {
         next();
         return args;
     }
+    bool seen_named = false;
     for (;;) {
+        if (names) {
+            if (at(TokKind::Ident) && at(TokKind::Colon, 1)) {
+                Token nm = next();
+                next();
+                names->push_back(nm.text);
+                seen_named = true;
+            } else {
+                if (seen_named) fail(peek().loc, "positional argument cannot follow a named argument");
+                names->push_back("");
+            }
+        }
         args.push_back(parse_expr());
         if (accept(TokKind::Comma)) {
             if (at(close)) {
@@ -1024,7 +1038,7 @@ Expr* Parser::parse_postfix() {
             Token lp = next();
             Expr* n = prog.new_expr(ExprKind::Call, lp.loc);
             n->lhs = e;
-            n->args = parse_arg_list(TokKind::RParen);
+            n->args = parse_arg_list(TokKind::RParen, &n->arg_names);
             e = n;
         } else if (at(TokKind::Lt)) {
             size_t save = pos;
@@ -1050,7 +1064,7 @@ Expr* Parser::parse_postfix() {
                 Expr* n = prog.new_expr(ExprKind::Call, lp.loc);
                 n->lhs = e;
                 n->type_args = targs;
-                n->args = parse_arg_list(TokKind::RParen);
+                n->args = parse_arg_list(TokKind::RParen, &n->arg_names);
                 e = n;
             } else {
                 Token dot = next();
