@@ -83,6 +83,7 @@ enum class TypeKind {
     Slice,
     Struct,
     Func,
+    Closure,
     Float,
     UntypedInt,
     Null,
@@ -115,7 +116,7 @@ enum class AssignOp {
 };
 
 struct TypeNode {
-    enum class Kind { Named, Ptr, Array, Func, Slice };
+    enum class Kind { Named, Ptr, Array, Func, Closure, Slice };
     Kind kind = Kind::Named;
     SourceLoc loc;
     std::string name;
@@ -186,6 +187,9 @@ struct Expr {
     int64_t mem_offset = 0;
     int64_t temp_offset = 0;
     bool folded = false;
+    bool fn_as_closure = false;
+    bool closure_call = false;
+    Type* fn_src_ty = nullptr;
 };
 
 enum class StmtKind { Block, Let, Const, ExprStmt, If, While, Loop, For, Break, Continue, Return, Asm, Match, Defer, StaticAssert };
@@ -296,6 +300,8 @@ struct Var {
     std::string xmm_reg;
     bool pinned = false;
     bool addr_taken = false;
+    bool is_capture = false;
+    Func* owner = nullptr;
     bool is_extern = false;
     Expr* align_expr = nullptr;
     int64_t align_override = 0;
@@ -339,6 +345,15 @@ struct Func {
     bool is_override = false;
     int virtual_slot = -1;
     bool sema_checked = false;
+    struct Capture {
+        Var* outer = nullptr;
+        Var* inner = nullptr;
+        int64_t offset = 0;
+    };
+    std::vector<Capture> captures;
+    int64_t capture_size = 0;
+    int64_t capture_align = 1;
+    Var* env_var = nullptr;
 };
 
 enum class ItemKind { Func, Global, Const, Struct, Alias, Enum };
@@ -420,6 +435,7 @@ Type* ty_float(int bits);
 Type* make_ptr(Type* base);
 Type* make_array(Type* base, int64_t len);
 Type* make_fn_type(const std::vector<Type*>& params, Type* ret);
+Type* make_closure_type(const std::vector<Type*>& params, Type* ret);
 Type* make_slice(Type* base);
 bool type_eq(Type* a, Type* b);
 int64_t type_size(Type* t);
@@ -542,6 +558,10 @@ struct Sema {
     void check_const_init(Expr* e, Type* expected, bool allow_struct_lit);
     void check_globals();
     void check_func(Func* f);
+    void check_lambda(Func* f);
+    Var* capture_var_if_needed(Var* v, SourceLoc loc);
+    std::vector<std::pair<Func*, size_t>> lambda_scopes;
+    int suppress_capture = 0;
     void optimize_tail_recursion(Func* f);
     void check_stmt(Stmt* s);
     void check_block(Stmt* s);

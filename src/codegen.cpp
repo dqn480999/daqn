@@ -224,7 +224,7 @@ static std::string sized_suffix(int64_t size) {
 }
 
 static bool is_aggregate_type(Type* t) {
-    return t && (t->kind == TypeKind::Struct || t->kind == TypeKind::Array || t->kind == TypeKind::Slice);
+    return t && (t->kind == TypeKind::Struct || t->kind == TypeKind::Array || t->kind == TypeKind::Slice || t->kind == TypeKind::Closure);
 }
 
 static bool is_ftype(Type* t) {
@@ -1014,11 +1014,22 @@ void Codegen::gen_call(Expr* e) {
     bool variadic = f ? f->variadic : false;
     bool is_extern = f ? f->is_extern : false;
     std::string cname = f ? sym_of(f) : "";
+    bool is_closure_call = e->indirect && e->lhs && e->lhs->ty && e->lhs->ty->kind == TypeKind::Closure;
     int target_slot = 0;
+    int env_slot = 0;
     if (e->indirect) {
         target_slot = alloc_temp(8, 8);
-        gen_expr(e->lhs);
-        emit_ins("movq %rax, " + std::to_string(-target_slot) + "(%rbp)");
+        if (is_closure_call) {
+            env_slot = alloc_temp(8, 8);
+            gen_expr(e->lhs);
+            emit_ins("movq (%rax), %rcx");
+            emit_ins("movq %rcx, " + std::to_string(-target_slot) + "(%rbp)");
+            emit_ins("movq 8(%rax), %rcx");
+            emit_ins("movq %rcx, " + std::to_string(-env_slot) + "(%rbp)");
+        } else {
+            gen_expr(e->lhs);
+            emit_ins("movq %rax, " + std::to_string(-target_slot) + "(%rbp)");
+        }
     }
     int vrecv_slot = 0;
     if (e->virtual_call) {
@@ -1091,6 +1102,9 @@ void Codegen::gen_call(Expr* e) {
             }
             emit_ins("call *%r11");
         } else if (e->indirect) {
+            if (is_closure_call) {
+                emit_ins("movq " + std::to_string(-env_slot) + "(%rbp), %r10");
+            }
             emit_ins("movq " + std::to_string(-target_slot) + "(%rbp), %r11");
             emit_ins("call *%r11");
         } else if (is_extern) {
@@ -1981,6 +1995,19 @@ void Codegen::gen_addr(Expr* e) {
 }
 
 void Codegen::gen_expr(Expr* e) {
+    if (e->fn_as_closure) {
+        int64_t off = alloc_temp(16, 8);
+        Type* saved_ty = e->ty;
+        if (e->fn_src_ty) e->ty = e->fn_src_ty;
+        e->fn_as_closure = false;
+        gen_expr(e);
+        e->fn_as_closure = true;
+        e->ty = saved_ty;
+        emit_ins("movq %rax, " + std::to_string(-off) + "(%rbp)");
+        emit_ins("movq $0, " + std::to_string(-(off - 8)) + "(%rbp)");
+        emit_ins("leaq " + std::to_string(-off) + "(%rbp), %rax");
+        return;
+    }
     if (e->cval.kind == ConstValue::Kind::Float) {
         uint64_t b = (e->ty && e->ty->kind == TypeKind::Float && e->ty->bits == 32)
             ? (uint64_t)float_bits((float)e->cval.fval) : (uint64_t)double_bits(e->cval.fval);
@@ -2193,6 +2220,53 @@ void Codegen::gen_expr(Expr* e) {
             emit_ins("leaq " + std::to_string(-off) + "(%rbp), %rax");
             return;
         }
+        case ExprKind::Lambda: {
+            Func* f = e->func;
+            if (!f->captures.empty()) {
+                int64_t esz = f->capture_size > 0 ? f->capture_size : 1;
+                int64_t eal = f->capture_align > 0 ? f->capture_align : 8;
+                int64_t env_off = alloc_temp(esz, eal);
+                for (const auto& cap : f->captures) {
+                    Var* outer = cap.outer;
+                    Type* cty = outer->ty;
+                    int64_t disp = -env_off + cap.offset;
+                    if (is_aggregate_type(cty)) {
+                        emit_ins("leaq " + local_addr(outer) + ", %rsi");
+                        emit_ins("leaq " + std::to_string(disp) + "(%rbp), %rdi");
+                        emit_ins("movq $" + std::to_string(type_size(cty)) + ", %rcx");
+                        emit_ins("rep movsb");
+                    } else if (is_ftype(cty)) {
+                        if (!outer->xmm_reg.empty()) {
+                            emit_ins(std::string("mov") + fsfx(cty) + " " + outer->xmm_reg + ", %xmm0");
+                        } else {
+                            emit_ins(std::string("mov") + fsfx(cty) + " " + local_addr(outer) + ", %xmm0");
+                        }
+                        emit_ins(std::string("mov") + fsfx(cty) + " %xmm0, " + std::to_string(disp) + "(%rbp)");
+                    } else {
+                        if (!outer->reg.empty()) {
+                            emit_ins("movq " + outer->reg + ", %rax");
+                        } else {
+                            emit_load_mem_ins(out, cty, local_addr(outer));
+                        }
+                        int64_t sz = type_size(cty);
+                        std::string mem = std::to_string(disp) + "(%rbp)";
+                        if (sz == 8) emit_ins("movq %rax, " + mem);
+                        else if (sz == 4) emit_ins("movl %eax, " + mem);
+                        else if (sz == 2) emit_ins("movw %ax, " + mem);
+                        else emit_ins("movb %al, " + mem);
+                    }
+                }
+                int64_t clos_off = alloc_temp(16, 8);
+                emit_ins("leaq " + map_symbol_name(sym_of(f)) + "(%rip), %rax");
+                emit_ins("movq %rax, " + std::to_string(-clos_off) + "(%rbp)");
+                emit_ins("leaq " + std::to_string(-env_off) + "(%rbp), %rax");
+                emit_ins("movq %rax, " + std::to_string(-(clos_off - 8)) + "(%rbp)");
+                emit_ins("leaq " + std::to_string(-clos_off) + "(%rbp), %rax");
+                return;
+            }
+            emit_ins("leaq " + map_symbol_name(sym_of(f)) + "(%rip), %rax");
+            return;
+        }
         case ExprKind::StructLit:
         case ExprKind::ArrayLit: {
             int64_t off = alloc_temp(type_size(e->ty), type_align(e->ty));
@@ -2353,6 +2427,7 @@ static bool tail_arg_safe(Expr* e) {
 
 bool Codegen::gen_tail_call(Expr* call) {
     if (!cur_can_tco || call->virtual_call || call->iface_call) return false;
+    if (call->indirect && call->lhs && call->lhs->ty && call->lhs->ty->kind == TypeKind::Closure) return false;
     for (const auto& d : defer_stack) {
         if (!d.empty()) return false;
     }
@@ -3171,7 +3246,7 @@ void Codegen::gen_func(Func* f) {
     for (auto& pp : f->params) {
         if (is_ftype(pp.ty)) has_float_param = true;
     }
-    bool need_save = f->has_agg_param || hidden || has_float_param;
+    bool need_save = f->has_agg_param || hidden || has_float_param || !f->captures.empty();
     int64_t save_base = saved_bytes;
     int64_t save_extra = need_save ? (48 + (has_float_param ? 64 : 0)) : 0;
     int64_t sret_off = saved_bytes + save_extra + 8;
@@ -3192,6 +3267,7 @@ void Codegen::gen_func(Func* f) {
     bool fn_framed = true;
     std::string body;
     {
+        if (f->env_var) emit_ins("movq %r10, " + local_addr(f->env_var));
         if (need_save) {
             for (int k = 0; k < 6; k++) {
                 emit_ins(std::string("movq ") + ARG_REGS[k] + ", " + std::to_string(-(save_base + 8 * (k + 1))) + "(%rbp)");
@@ -3281,6 +3357,30 @@ void Codegen::gen_func(Func* f) {
         }
         for (const auto& kv : array_base_regs) {
             emit_ins("leaq " + local_addr(kv.first) + ", " + kv.second);
+        }
+        if (!f->captures.empty() && f->env_var) {
+            for (const auto& cap : f->captures) {
+                Var* inner = cap.inner;
+                Type* cty = inner->ty;
+                emit_ins("movq " + local_addr(f->env_var) + ", %r11");
+                if (is_aggregate_type(cty)) {
+                    emit_ins("leaq " + std::to_string(cap.offset) + "(%r11), %rsi");
+                    emit_ins("leaq " + local_addr(inner) + ", %rdi");
+                    emit_ins("movq $" + std::to_string(type_size(cty)) + ", %rcx");
+                    emit_ins("rep movsb");
+                } else if (is_ftype(cty)) {
+                    emit_ins(std::string("mov") + fsfx(cty) + " " + std::to_string(cap.offset) + "(%r11), %xmm0");
+                    emit_ins(std::string("mov") + fsfx(cty) + " %xmm0, " + local_addr(inner));
+                } else {
+                    emit_load_mem_ins(out, cty, std::to_string(cap.offset) + "(%r11)");
+                    std::string mem = local_addr(inner);
+                    int64_t sz = type_size(cty);
+                    if (sz == 8) emit_ins("movq %rax, " + mem);
+                    else if (sz == 4) emit_ins("movl %eax, " + mem);
+                    else if (sz == 2) emit_ins("movw %ax, " + mem);
+                    else emit_ins("movb %al, " + mem);
+                }
+            }
         }
         if (protect) {
             static const char* jregs[7] = {"%rax", "%rcx", "%rdx", "%r8", "%r9", "%r10", "%r11"};

@@ -614,10 +614,11 @@ void Parser::parse_enum(SourceLoc loc) {
 
 TypeNode* Parser::parse_type() {
     SourceLoc loc = peek().loc;
-    if (at_ident("fn") && at(TokKind::LParen, 1)) {
+    if ((at_ident("fn") || at_ident("closure")) && at(TokKind::LParen, 1)) {
+        bool is_closure = at_ident("closure");
         next();
         next();
-        TypeNode* tn = prog.new_tn(TypeNode::Kind::Func, loc);
+        TypeNode* tn = prog.new_tn(is_closure ? TypeNode::Kind::Closure : TypeNode::Kind::Func, loc);
         if (!at(TokKind::RParen)) {
             for (;;) {
                 tn->params.push_back(parse_type());
@@ -625,7 +626,7 @@ TypeNode* Parser::parse_type() {
                 if (at(TokKind::RParen)) break;
             }
         }
-        expect(TokKind::RParen, "')' in function type");
+        expect(TokKind::RParen, is_closure ? "')' in closure type" : "')' in function type");
         if (accept(TokKind::Arrow)) tn->ret = parse_type();
         return tn;
     }

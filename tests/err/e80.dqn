@@ -1,0 +1,6 @@
+fn main() -> i32 {
+    let k: i64 = 7;
+    let c: closure(i64) -> i64 = fn(a: i64) -> i64 { return a + k; };
+    let v: i64 = c(1, 2);
+    return 0;
+}

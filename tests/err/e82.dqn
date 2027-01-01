@@ -1,0 +1,7 @@
+fn dbl(x: i64) -> i64 { return x * 2; }
+
+let g: closure(i64) -> i64 = &dbl;
+
+fn main() -> i32 {
+    return 0;
+}
