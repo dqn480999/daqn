@@ -1,1 +1,1 @@
-generic class methods cannot have default parameter values
+generic type alias 'PairOf' expects 1 type arguments, got 2

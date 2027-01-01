@@ -106,6 +106,121 @@ Type* Sema::resolve_struct(StructDef* sd) {
     return sd->ty;
 }
 
+Func* Sema::lookup_method_template(StructDef* sd, const std::string& mname) {
+    if (!sd) return nullptr;
+    auto it = sd->methods.find(mname);
+    if (it != sd->methods.end()) return it->second;
+    if (sd->is_instantiation && sd->generic_origin) {
+        auto git = sd->generic_origin->methods.find(mname);
+        if (git != sd->generic_origin->methods.end()) return git->second;
+    }
+    return nullptr;
+}
+
+Func* Sema::instantiate_generic_method(StructDef* sd, Func* genm, std::unordered_map<std::string, Type*>& msubst, SourceLoc loc) {
+    (void)loc;
+    std::string mname = genm->name;
+    size_t dot = mname.find('.');
+    if (dot != std::string::npos) mname = mname.substr(dot + 1);
+    std::string sname = sd->name + "." + mname;
+    for (const auto& tp : genm->type_params) sname += "$" + mangle_type(msubst.at(tp));
+    auto cit = inst_cache.find(sname);
+    if (cit != inst_cache.end()) return cit->second;
+    auto up = std::make_unique<Func>();
+    Func* f = up.get();
+    f->name = sname;
+    f->loc = genm->loc;
+    f->is_defined = true;
+    f->is_instantiation = true;
+    f->owner = sd;
+    f->is_method = true;
+    f->is_instance = genm->is_instance;
+    f->is_const_method = genm->is_const_method;
+    f->naked = genm->naked;
+    f->no_inline = genm->no_inline;
+    std::unordered_map<std::string, Type*> combined;
+    if (sd->is_instantiation && sd->generic_origin) combined = sd->subst;
+    for (const auto& kv : msubst) combined[kv.first] = kv.second;
+    auto saved_subst = type_subst;
+    type_subst = combined;
+    for (const auto& p : genm->params) {
+        Param np;
+        np.name = p.name;
+        np.loc = p.loc;
+        if (!p.type_node) {
+            if (p.name != "self") fail(p.loc, "invalid parameter in generic method");
+            np.type_node = nullptr;
+            np.ty = make_ptr(sd->ty);
+            if (p.default_expr) fail(p.loc, "'self' cannot have a default value");
+        } else {
+            np.type_node = p.type_node;
+            np.ty = resolve_type(p.type_node);
+            if (np.ty->kind == TypeKind::Void) fail(p.loc, "parameter '" + p.name + "' cannot have type void");
+            if (p.default_expr) {
+                np.default_expr = clone_expr(p.default_expr, nullptr);
+                check_expr(np.default_expr, np.ty, "default parameter");
+                if (np.default_expr->cval.kind == ConstValue::Kind::None && !is_float_const_lit(np.default_expr)) {
+                    fail(p.loc, "default parameter value must be a compile-time constant");
+                }
+            }
+        }
+        f->params.push_back(np);
+    }
+    f->ret_tn = genm->ret_tn;
+    f->ret = f->ret_tn ? resolve_type(f->ret_tn) : ty_void();
+    f->ret_agg = type_is_aggregate(f->ret);
+    f->body = clone_stmt(genm->body);
+    inst_cache[sname] = f;
+    prog.func_map[f->name] = f;
+    prog.funcs.push_back(std::move(up));
+    type_subst = combined;
+    check_func(f);
+    type_subst = saved_subst;
+    return f;
+}
+
+Func* Sema::resolve_generic_method(StructDef* sd, Func* genm, Expr* call, size_t first_param, SourceLoc loc) {
+    size_t nparams = genm->params.size() - first_param;
+    size_t required = 0;
+    for (size_t i = 0; i < nparams; i++) {
+        if (!genm->params[first_param + i].default_expr) required = i + 1;
+    }
+    if (call->args.size() < required || call->args.size() > nparams) {
+        std::string exp = required == nparams ? std::to_string(nparams) : (std::to_string(required) + " to " + std::to_string(nparams));
+        fail(call->loc, "generic method '" + genm->name + "' expects " + exp + " arguments, got " + std::to_string(call->args.size()));
+    }
+    std::unordered_map<std::string, Type*> subst;
+    if (!call->type_args.empty()) {
+        if (call->type_args.size() != genm->type_params.size()) {
+            fail(call->loc, "generic method '" + genm->name + "' expects " + std::to_string(genm->type_params.size()) + " type arguments, got " + std::to_string(call->type_args.size()));
+        }
+        for (size_t i = 0; i < call->type_args.size(); i++) {
+            Type* t = resolve_type(call->type_args[i]);
+            if (t->kind == TypeKind::Void) fail(call->type_args[i]->loc, "type argument cannot be void");
+            subst[genm->type_params[i]] = t;
+        }
+    } else {
+        for (size_t i = 0; i < call->args.size(); i++) {
+            Type* at = check_expr_raw(call->args[i]);
+            if (at->kind == TypeKind::UntypedInt || at->kind == TypeKind::Null) continue;
+            if (!unify_type(genm->params[first_param + i].type_node, at, genm, subst, call->args[i]->loc)) {
+                fail(call->args[i]->loc, "cannot match argument type " + type_name(at) + " against parameter '" + genm->params[first_param + i].name + "' of generic method '" + genm->name + "'");
+            }
+        }
+        for (size_t i = 0; i < call->args.size(); i++) {
+            if (call->args[i]->ty->kind == TypeKind::UntypedInt && !unify_type(genm->params[first_param + i].type_node, ty_int(true, 64), genm, subst, call->args[i]->loc, true)) {
+                fail(call->args[i]->loc, "cannot match integer literal against parameter '" + genm->params[first_param + i].name + "' of generic method '" + genm->name + "'");
+            }
+        }
+        for (const auto& tp : genm->type_params) {
+            if (!subst.count(tp)) {
+                fail(loc, "cannot infer type parameter '" + tp + "' of generic method '" + genm->name + "'; use <...> after the method name");
+            }
+        }
+    }
+    return instantiate_generic_method(sd, genm, subst, loc);
+}
+
 Func* Sema::instantiate_class_method(StructDef* inst, const std::string& mname) {
     if (!inst || !inst->is_class) return nullptr;
     auto existing = inst->methods.find(mname);
@@ -130,7 +245,6 @@ Func* Sema::instantiate_class_method(StructDef* inst, const std::string& mname) 
     auto saved_subst = type_subst;
     type_subst = inst->subst;
     for (const auto& p : genm->params) {
-        if (p.default_expr) fail(p.loc, "generic class methods cannot have default parameter values");
         Param np;
         np.name = p.name;
         np.loc = p.loc;
@@ -138,10 +252,18 @@ Func* Sema::instantiate_class_method(StructDef* inst, const std::string& mname) 
             if (p.name != "self") fail(p.loc, "invalid parameter in generic class method");
             np.type_node = nullptr;
             np.ty = make_ptr(inst->ty);
+            if (p.default_expr) fail(p.loc, "'self' cannot have a default value");
         } else {
             np.type_node = p.type_node;
             np.ty = resolve_type(p.type_node);
             if (np.ty->kind == TypeKind::Void) fail(p.loc, "parameter '" + p.name + "' cannot have type void");
+            if (p.default_expr) {
+                np.default_expr = clone_expr(p.default_expr, nullptr);
+                check_expr(np.default_expr, np.ty, "default parameter");
+                if (np.default_expr->cval.kind == ConstValue::Kind::None && !is_float_const_lit(np.default_expr)) {
+                    fail(p.loc, "default parameter value must be a compile-time constant");
+                }
+            }
         }
         f->params.push_back(np);
     }
@@ -270,6 +392,32 @@ Type* Sema::resolve_type(TypeNode* tn) {
             if (!tn->type_args.empty()) {
                 auto git = prog.generic_struct_map.find(n);
                 if (git == prog.generic_struct_map.end()) {
+                    auto agit = prog.generic_alias_map.find(n);
+                    if (agit != prog.generic_alias_map.end()) {
+                        GenericAlias& ga = agit->second;
+                        if (tn->type_args.size() != ga.type_params.size()) {
+                            fail(tn->loc, "generic type alias '" + n + "' expects " + std::to_string(ga.type_params.size()) + " type arguments, got " + std::to_string(tn->type_args.size()));
+                        }
+                        std::vector<Type*> args;
+                        for (TypeNode* at : tn->type_args) {
+                            Type* aty = resolve_type(at);
+                            if (aty->kind == TypeKind::Void) fail(at->loc, "generic type alias argument cannot be void");
+                            args.push_back(aty);
+                        }
+                        std::string key = n;
+                        for (Type* a : args) key += "$" + mangle_type(a);
+                        auto rit = alias_resolved.find(key);
+                        if (rit != alias_resolved.end()) return rit->second;
+                        if (alias_resolving.count(key)) fail(tn->loc, "type alias '" + n + "' is recursive");
+                        alias_resolving.insert(key);
+                        auto saved_subst = type_subst;
+                        for (size_t i = 0; i < args.size(); i++) type_subst[ga.type_params[i]] = args[i];
+                        Type* resolved = resolve_type(ga.tn);
+                        type_subst = saved_subst;
+                        alias_resolving.erase(key);
+                        alias_resolved[key] = resolved;
+                        return resolved;
+                    }
                     if (prog.struct_map.count(n) || prog.alias_map.count(n) || prog.enum_map.count(n)) {
                         fail(tn->loc, "type '" + n + "' is not generic");
                     }
@@ -290,6 +438,9 @@ Type* Sema::resolve_type(TypeNode* tn) {
             }
             if (prog.generic_struct_map.count(n)) {
                 fail(tn->loc, "generic struct '" + n + "' requires type arguments, use " + n + "<...>");
+            }
+            if (prog.generic_alias_map.count(n)) {
+                fail(tn->loc, "generic type alias '" + n + "' requires type arguments, use " + n + "<...>");
             }
             auto sit = prog.struct_map.find(n);
             if (sit != prog.struct_map.end()) return resolve_struct(sit->second);
@@ -366,7 +517,7 @@ void Sema::collect_toplevel() {
     for (auto& it : prog.items) {
         if (it.kind != ItemKind::Func) continue;
         Func* f = it.func;
-        if (f->owner && f->owner->is_generic) {
+        if (f->owner && (f->owner->is_generic || f->is_generic)) {
             f->is_defined = false;
             continue;
         }
@@ -1043,6 +1194,13 @@ Func* Sema::instantiate_generic(Func* gen, std::unordered_map<std::string, Type*
         np.ty = resolve_type(p.type_node);
         if (np.ty->kind == TypeKind::Void) fail(p.loc, "parameter '" + p.name + "' cannot have type void");
         if (type_is_aggregate(np.ty)) f->has_agg_param = true;
+        if (p.default_expr) {
+            np.default_expr = clone_expr(p.default_expr, nullptr);
+            check_expr(np.default_expr, np.ty, "default parameter");
+            if (np.default_expr->cval.kind == ConstValue::Kind::None && !is_float_const_lit(np.default_expr)) {
+                fail(p.loc, "default parameter value must be a compile-time constant");
+            }
+        }
         f->params.push_back(np);
     }
     f->ret = gen->ret_tn ? resolve_type(gen->ret_tn) : ty_void();
@@ -1058,8 +1216,13 @@ Func* Sema::instantiate_generic(Func* gen, std::unordered_map<std::string, Type*
 
 Func* Sema::resolve_generic_call(Expr* e, Func* gen) {
     size_t nparams = gen->params.size();
-    if (e->args.size() != nparams) {
-        fail(e->loc, "generic function '" + gen->name + "' expects " + std::to_string(nparams) + " arguments, got " + std::to_string(e->args.size()));
+    size_t required = 0;
+    for (size_t i = 0; i < nparams; i++) {
+        if (!gen->params[i].default_expr) required = i + 1;
+    }
+    if (e->args.size() < required || e->args.size() > nparams) {
+        std::string exp = required == nparams ? std::to_string(nparams) : (std::to_string(required) + " to " + std::to_string(nparams));
+        fail(e->loc, "generic function '" + gen->name + "' expects " + exp + " arguments, got " + std::to_string(e->args.size()));
     }
     std::unordered_map<std::string, Type*> subst;
     if (!e->type_args.empty()) {
@@ -1070,14 +1233,14 @@ Func* Sema::resolve_generic_call(Expr* e, Func* gen) {
             subst[gen->type_params[i]] = resolve_type(e->type_args[i]);
         }
     } else {
-        for (size_t i = 0; i < nparams; i++) {
+        for (size_t i = 0; i < e->args.size(); i++) {
             Type* at = check_expr_raw(e->args[i]);
             if (at->kind == TypeKind::UntypedInt || at->kind == TypeKind::Null) continue;
             if (!unify_type(gen->params[i].type_node, at, gen, subst, e->args[i]->loc)) {
                 fail(e->args[i]->loc, "cannot match argument type " + type_name(at) + " against parameter '" + gen->params[i].name + "' of generic function '" + gen->name + "'");
             }
         }
-        for (size_t i = 0; i < nparams; i++) {
+        for (size_t i = 0; i < e->args.size(); i++) {
             if (e->args[i]->ty->kind == TypeKind::UntypedInt && !unify_type(gen->params[i].type_node, ty_int(true, 64), gen, subst, e->args[i]->loc, true)) {
                 fail(e->args[i]->loc, "cannot match integer literal against parameter '" + gen->params[i].name + "' of generic function '" + gen->name + "'");
             }
@@ -1089,13 +1252,7 @@ Func* Sema::resolve_generic_call(Expr* e, Func* gen) {
         }
     }
     Func* inst = instantiate_generic(gen, subst);
-    auto saved = type_subst;
-    type_subst = subst;
-    for (size_t i = 0; i < nparams; i++) {
-        Type* pty = resolve_type(inst->params[i].type_node);
-        check_expr(e->args[i], pty, "argument");
-    }
-    type_subst = saved;
+    check_call_args(e, inst);
     e->func = inst;
     e->indirect = false;
     e->recv = nullptr;
@@ -1149,8 +1306,8 @@ void Sema::check_indirect_call(Expr* e, Type* ft) {
 }
 
 void Sema::check_call(Expr* e) {
-    if (!e->type_args.empty() && e->lhs->kind != ExprKind::Ident) {
-        fail(e->loc, "type arguments are only allowed on generic function calls");
+    if (!e->type_args.empty() && e->lhs->kind != ExprKind::Ident && e->lhs->kind != ExprKind::Member) {
+        fail(e->loc, "type arguments are only allowed on generic function or method calls");
     }
     if (e->lhs->kind == ExprKind::Member) {
         Expr* m = e->lhs;
@@ -1158,35 +1315,69 @@ void Sema::check_call(Expr* e) {
             StructDef* sd = nullptr;
             if (!m->type_args.empty()) {
                 auto git = prog.generic_struct_map.find(m->lhs->name);
-                if (git == prog.generic_struct_map.end()) fail(m->lhs->loc, "unknown generic type '" + m->lhs->name + "'");
-                StructDef* gen = git->second;
-                if (!gen->is_class) fail(m->loc, "type '" + m->lhs->name + "' is not a class");
-                if (m->type_args.size() != gen->type_params.size()) {
-                    fail(m->loc, "generic class '" + m->lhs->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(m->type_args.size()));
+                if (git != prog.generic_struct_map.end()) {
+                    StructDef* gen = git->second;
+                    if (!gen->is_class) fail(m->loc, "type '" + m->lhs->name + "' is not a class");
+                    if (m->type_args.size() != gen->type_params.size()) {
+                        fail(m->loc, "generic class '" + m->lhs->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(m->type_args.size()));
+                    }
+                    std::vector<Type*> args;
+                    for (TypeNode* tn : m->type_args) {
+                        Type* at = resolve_type(tn);
+                        if (at->kind == TypeKind::Void) fail(tn->loc, "generic class argument cannot be void");
+                        args.push_back(at);
+                    }
+                    sd = instantiate_struct(gen, args, m->loc);
+                    resolve_struct(sd);
+                } else if (prog.generic_alias_map.count(m->lhs->name)) {
+                    TypeNode* tn = prog.new_tn(TypeNode::Kind::Named, m->lhs->loc);
+                    tn->name = m->lhs->name;
+                    tn->type_args = m->type_args;
+                    Type* rt = resolve_type(tn);
+                    if (rt->kind != TypeKind::Struct || !rt->sdef || !rt->sdef->is_class) {
+                        fail(m->loc, "type '" + m->lhs->name + "' is not a class");
+                    }
+                    sd = rt->sdef;
+                } else {
+                    fail(m->lhs->loc, "unknown generic type '" + m->lhs->name + "'");
                 }
-                std::vector<Type*> args;
-                for (TypeNode* tn : m->type_args) {
-                    Type* at = resolve_type(tn);
-                    if (at->kind == TypeKind::Void) fail(tn->loc, "generic class argument cannot be void");
-                    args.push_back(at);
-                }
-                sd = instantiate_struct(gen, args, m->loc);
-                resolve_struct(sd);
             } else {
                 auto sit = prog.struct_map.find(m->lhs->name);
                 if (sit != prog.struct_map.end() && sit->second->is_class) sd = sit->second;
-                else if (prog.generic_struct_map.count(m->lhs->name)) {
+                else if (prog.alias_map.count(m->lhs->name)) {
+                    TypeNode* tn = prog.new_tn(TypeNode::Kind::Named, m->lhs->loc);
+                    tn->name = m->lhs->name;
+                    Type* rt = resolve_type(tn);
+                    if (rt->kind == TypeKind::Struct && rt->sdef && rt->sdef->is_class) sd = rt->sdef;
+                    else fail(m->loc, "type '" + m->lhs->name + "' is not a class");
+                } else if (prog.generic_struct_map.count(m->lhs->name)) {
                     StructDef* gen = prog.generic_struct_map[m->lhs->name];
                     if (gen->is_class) fail(m->lhs->loc, "generic class '" + m->lhs->name + "' requires type arguments, write " + m->lhs->name + "<...>." + m->name + "(...)");
+                } else if (prog.generic_alias_map.count(m->lhs->name)) {
+                    fail(m->lhs->loc, "generic type alias '" + m->lhs->name + "' requires type arguments, write " + m->lhs->name + "<...>." + m->name + "(...)");
                 }
             }
             if (sd && sd->is_class) {
-                Func* f = instantiate_class_method(sd, m->name);
-                if (!f) {
+                Func* tpl = lookup_method_template(sd, m->name);
+                if (!tpl) {
                     fail(m->loc, "class '" + sd->name + "' has no method '" + m->name + "'");
                 }
-                if (f->is_instance) {
+                if (tpl->is_instance) {
                     fail(m->loc, "method '" + m->name + "' is an instance method; call it on a value of type " + sd->name + " or *" + sd->name);
+                }
+                if (!tpl->is_generic && !e->type_args.empty()) {
+                    fail(e->loc, "method '" + m->name + "' is not generic");
+                }
+                Func* f = nullptr;
+                if (tpl->is_generic) {
+                    f = resolve_generic_method(sd, tpl, e, 0, m->loc);
+                } else if (tpl->owner && tpl->owner->is_generic) {
+                    f = instantiate_class_method(sd, m->name);
+                } else {
+                    f = tpl;
+                }
+                if (!f) {
+                    fail(m->loc, "class '" + sd->name + "' has no method '" + m->name + "'");
                 }
                 e->func = f;
                 e->recv = nullptr;
@@ -1208,7 +1399,23 @@ void Sema::check_call(Expr* e) {
             ptr_mode = true;
         }
         if (sd && sd->is_class) {
-            Func* f = instantiate_class_method(sd, m->name);
+            Func* tpl = lookup_method_template(sd, m->name);
+            if (tpl && !tpl->is_instance) {
+                fail(m->loc, "'" + m->name + "' is an associated function of class '" + sd->name + "'; call it as " + sd->name + "." + m->name + "(...)");
+            }
+            if (tpl && !tpl->is_generic && !e->type_args.empty()) {
+                fail(e->loc, "method '" + m->name + "' is not generic");
+            }
+            Func* f = nullptr;
+            if (tpl) {
+                if (tpl->is_generic) {
+                    f = resolve_generic_method(sd, tpl, e, 1, m->loc);
+                } else if (tpl->owner && tpl->owner->is_generic) {
+                    f = instantiate_class_method(sd, m->name);
+                } else {
+                    f = tpl;
+                }
+            }
             if (f) {
                 if (!f->is_instance) {
                     fail(m->loc, "'" + m->name + "' is an associated function of class '" + sd->name + "'; call it as " + sd->name + "." + m->name + "(...)");
@@ -1593,29 +1800,49 @@ Type* Sema::check_expr_raw(Expr* e) {
             if (!e->type_args.empty()) {
                 auto git = prog.generic_struct_map.find(e->name);
                 if (git == prog.generic_struct_map.end()) {
-                    if (prog.struct_map.count(e->name)) fail(e->loc, "struct '" + e->name + "' is not generic");
-                    fail(e->loc, "unknown generic struct '" + e->name + "'");
+                    if (prog.generic_alias_map.count(e->name)) {
+                        TypeNode* tn = prog.new_tn(TypeNode::Kind::Named, e->loc);
+                        tn->name = e->name;
+                        tn->type_args = e->type_args;
+                        Type* rt = resolve_type(tn);
+                        if (rt->kind != TypeKind::Struct || !rt->sdef) fail(e->loc, "type '" + e->name + "' is not a struct");
+                        sd = rt->sdef;
+                    } else {
+                        if (prog.struct_map.count(e->name)) fail(e->loc, "struct '" + e->name + "' is not generic");
+                        fail(e->loc, "unknown generic struct '" + e->name + "'");
+                    }
+                } else {
+                    StructDef* gen = git->second;
+                    if (e->type_args.size() != gen->type_params.size()) {
+                        fail(e->loc, "generic struct '" + e->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(e->type_args.size()));
+                    }
+                    std::vector<Type*> args;
+                    for (TypeNode* at : e->type_args) {
+                        Type* aty = resolve_type(at);
+                        if (aty->kind == TypeKind::Void) fail(at->loc, "generic struct argument cannot be void");
+                        args.push_back(aty);
+                    }
+                    sd = instantiate_struct(gen, args, e->loc);
                 }
-                StructDef* gen = git->second;
-                if (e->type_args.size() != gen->type_params.size()) {
-                    fail(e->loc, "generic struct '" + e->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(e->type_args.size()));
-                }
-                std::vector<Type*> args;
-                for (TypeNode* at : e->type_args) {
-                    Type* aty = resolve_type(at);
-                    if (aty->kind == TypeKind::Void) fail(at->loc, "generic struct argument cannot be void");
-                    args.push_back(aty);
-                }
-                sd = instantiate_struct(gen, args, e->loc);
             } else {
                 auto it = prog.struct_map.find(e->name);
                 if (it == prog.struct_map.end()) {
-                    if (prog.generic_struct_map.count(e->name)) {
+                    if (prog.alias_map.count(e->name)) {
+                        TypeNode* tn = prog.new_tn(TypeNode::Kind::Named, e->loc);
+                        tn->name = e->name;
+                        Type* rt = resolve_type(tn);
+                        if (rt->kind == TypeKind::Struct && rt->sdef) sd = rt->sdef;
+                        else fail(e->loc, "type '" + e->name + "' is not a struct");
+                    } else if (prog.generic_struct_map.count(e->name)) {
                         fail(e->loc, "generic struct '" + e->name + "' requires type arguments, write " + e->name + "<...> { ... }");
+                    } else if (prog.generic_alias_map.count(e->name)) {
+                        fail(e->loc, "generic type alias '" + e->name + "' requires type arguments, write " + e->name + "<...> { ... }");
+                    } else {
+                        fail(e->loc, "unknown struct '" + e->name + "'");
                     }
-                    fail(e->loc, "unknown struct '" + e->name + "'");
+                } else {
+                    sd = it->second;
                 }
-                sd = it->second;
             }
             resolve_struct(sd);
             if (e->args.size() != sd->fields.size()) {

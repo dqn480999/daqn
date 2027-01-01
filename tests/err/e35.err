@@ -1,1 +1,1 @@
-generic functions cannot have default parameter values
+cannot infer type parameter 'T' of generic method

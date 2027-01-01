@@ -321,6 +321,13 @@ struct Item {
     SourceLoc loc;
 };
 
+struct GenericAlias {
+    std::string name;
+    SourceLoc loc;
+    std::vector<std::string> type_params;
+    TypeNode* tn = nullptr;
+};
+
 struct Program {
     std::vector<Item> items;
     std::vector<std::unique_ptr<Func>> funcs;
@@ -340,6 +347,7 @@ struct Program {
     std::unordered_map<std::string, StructDef*> generic_struct_map;
     std::unordered_map<std::string, EnumDef*> enum_map;
     std::unordered_map<std::string, TypeNode*> alias_map;
+    std::unordered_map<std::string, GenericAlias> generic_alias_map;
     std::unordered_map<std::string, TypeNode*> type_node_map;
     std::unordered_map<std::string, Var*> global_map;
     std::vector<Var*> globals;
@@ -434,6 +442,7 @@ struct Parser {
     void parse_import(SourceLoc loc);
     void parse_struct(Token name, SourceLoc loc, bool packed = false, std::vector<std::string> type_params = {});
     void parse_alias(Token name, SourceLoc loc);
+    void parse_generic_alias(Token name, SourceLoc loc, std::vector<std::string> type_params);
     void parse_class(SourceLoc loc);
     void parse_enum(SourceLoc loc);
     void parse_extern_var(SourceLoc loc);
@@ -484,6 +493,9 @@ struct Sema {
     Type* resolve_struct(StructDef* sd);
     StructDef* instantiate_struct(StructDef* gen, const std::vector<Type*>& args, SourceLoc loc);
     Func* instantiate_class_method(StructDef* inst, const std::string& mname);
+    Func* lookup_method_template(StructDef* sd, const std::string& mname);
+    Func* resolve_generic_method(StructDef* sd, Func* genm, Expr* call, size_t first_param, SourceLoc loc);
+    Func* instantiate_generic_method(StructDef* sd, Func* genm, std::unordered_map<std::string, Type*>& msubst, SourceLoc loc);
     std::vector<std::unique_ptr<Type>> owned_struct_types;
     void resolve_enum_values(EnumDef* ed);
     void collect_toplevel();

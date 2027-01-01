@@ -169,7 +169,7 @@ void Parser::parse_struct(Token name, SourceLoc loc, bool packed, std::vector<st
     expect(TokKind::RBrace, "'}' to close struct body");
     expect(TokKind::Semi, "';' after struct definition");
     if (sd->fields.empty()) fail(name.loc, "struct '" + name.text + "' must have at least one field");
-    if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
+    if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.generic_alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
     if (sd->is_generic) prog.generic_struct_map[sd->name] = sd.get();
     else prog.struct_map[sd->name] = sd.get();
     Item it;
@@ -183,7 +183,7 @@ void Parser::parse_struct(Token name, SourceLoc loc, bool packed, std::vector<st
 void Parser::parse_alias(Token name, SourceLoc loc) {
     TypeNode* tn = parse_type();
     expect(TokKind::Semi, "';' after type alias");
-    if (prog.alias_map.count(name.text) || prog.struct_map.count(name.text) || prog.generic_struct_map.count(name.text) || prog.enum_map.count(name.text)) {
+    if (prog.alias_map.count(name.text) || prog.struct_map.count(name.text) || prog.generic_struct_map.count(name.text) || prog.generic_alias_map.count(name.text) || prog.enum_map.count(name.text)) {
         fail(name.loc, "duplicate type name '" + name.text + "'");
     }
     prog.alias_map[name.text] = tn;
@@ -193,6 +193,21 @@ void Parser::parse_alias(Token name, SourceLoc loc) {
     it.alias_tn = tn;
     it.loc = loc;
     prog.items.push_back(it);
+}
+
+void Parser::parse_generic_alias(Token name, SourceLoc loc, std::vector<std::string> type_params) {
+    TypeNode* tn = parse_type();
+    expect(TokKind::Semi, "';' after type alias");
+    if (prog.alias_map.count(name.text) || prog.struct_map.count(name.text) || prog.generic_struct_map.count(name.text) ||
+        prog.generic_alias_map.count(name.text) || prog.enum_map.count(name.text)) {
+        fail(name.loc, "duplicate type name '" + name.text + "'");
+    }
+    GenericAlias ga;
+    ga.name = name.text;
+    ga.loc = loc;
+    ga.type_params = type_params;
+    ga.tn = tn;
+    prog.generic_alias_map[name.text] = ga;
 }
 
 void Parser::parse_global(SourceLoc loc, bool is_const, Expr* align_expr) {
@@ -296,7 +311,6 @@ void Parser::parse_func(SourceLoc loc, bool is_extern, bool naked, bool no_inlin
             p.loc = pname.loc;
             p.type_node = parse_type();
             if (accept(TokKind::Eq)) p.default_expr = parse_expr();
-            if (p.default_expr && f->is_generic) fail(p.loc, "generic functions cannot have default parameter values");
             f->params.push_back(p);
             if (!accept(TokKind::Comma)) break;
             if (at(TokKind::RParen)) break;
@@ -366,6 +380,21 @@ void Parser::parse_class(SourceLoc loc) {
             f->is_defined = true;
             f->owner = sd.get();
             f->is_method = true;
+            if (at(TokKind::Lt)) {
+                next();
+                for (;;) {
+                    Token tp = expect(TokKind::Ident, "method type parameter name");
+                    for (const auto& existing : f->type_params) {
+                        if (existing == tp.text) fail(tp.loc, "duplicate type parameter '" + tp.text + "'");
+                    }
+                    f->type_params.push_back(tp.text);
+                    if (accept(TokKind::Comma)) continue;
+                    break;
+                }
+                if (!accept_gt()) fail(peek().loc, "expected '>' after method type parameters");
+                if (f->type_params.empty()) fail(mname.loc, "empty type parameter list");
+                f->is_generic = true;
+            }
             f->naked = accept_ident("naked");
             expect(TokKind::LParen, "'(' after method name");
             if (!at(TokKind::RParen)) {
@@ -426,7 +455,7 @@ void Parser::parse_class(SourceLoc loc) {
     expect(TokKind::RBrace, "'}' to close class body");
     accept(TokKind::Semi);
     if (sd->fields.empty()) fail(name.loc, "class '" + name.text + "' must have at least one field");
-    if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
+    if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.generic_alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
     if (sd->is_generic) prog.generic_struct_map[sd->name] = sd.get();
     else prog.struct_map[sd->name] = sd.get();
     Item it;
@@ -465,7 +494,7 @@ void Parser::parse_enum(SourceLoc loc) {
     expect(TokKind::RBrace, "'}' to close enum body");
     accept(TokKind::Semi);
     if (ed->items.empty()) fail(name.loc, "enum '" + name.text + "' must have at least one member");
-    if (prog.struct_map.count(ed->name) || prog.generic_struct_map.count(ed->name) || prog.alias_map.count(ed->name) || prog.enum_map.count(ed->name)) {
+    if (prog.struct_map.count(ed->name) || prog.generic_struct_map.count(ed->name) || prog.alias_map.count(ed->name) || prog.generic_alias_map.count(ed->name) || prog.enum_map.count(ed->name)) {
         fail(name.loc, "duplicate type name '" + ed->name + "'");
     }
     prog.enum_map[ed->name] = ed.get();
@@ -1297,7 +1326,7 @@ void Parser::parse_item() {
         bool packed = accept_ident("packed");
         if (accept_ident("struct")) parse_struct(name, loc, packed, type_params);
         else if (packed) error_here("expected 'struct' after 'packed'");
-        else if (!type_params.empty()) fail(name.loc, "generic type aliases are not supported; declare a generic struct");
+        else if (!type_params.empty()) parse_generic_alias(name, loc, type_params);
         else parse_alias(name, loc);
         return;
     }

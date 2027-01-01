@@ -1,12 +1,11 @@
-class Box<T> {
-    value: T,
+type Pair<A, B> = struct {
+    first: A,
+    second: B,
+};
 
-    fn new(v: T = 0) -> Box<T> {
-        return Box<T> { value: v };
-    }
-}
+type PairOf<T> = Pair<T, T>;
 
 fn main() -> i32 {
-    let b: Box<i64> = Box<i64>.new(1);
+    let p: PairOf<i64, i64> = PairOf<i64, i64> { first: 1, second: 2 };
     return 0;
 }
