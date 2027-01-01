@@ -105,6 +105,25 @@ Type* make_fn_type(const std::vector<Type*>& params, Type* ret) {
     return p;
 }
 
+Type* make_closure_type(const std::vector<Type*>& params, Type* ret) {
+    std::string key = "closure(";
+    for (size_t i = 0; i < params.size(); i++) {
+        if (i) key += ",";
+        key += type_name(params[i]);
+    }
+    key += ")->";
+    key += type_name(ret);
+    auto it = g_fn_types.find(key);
+    if (it != g_fn_types.end()) return it->second.get();
+    auto t = std::make_unique<Type>();
+    t->kind = TypeKind::Closure;
+    t->params = params;
+    t->ret = ret;
+    Type* p = t.get();
+    g_fn_types[key] = std::move(t);
+    return p;
+}
+
 Type* make_slice(Type* base) {
     auto it = g_slice_types.find(base);
     if (it != g_slice_types.end()) return it->second.get();
@@ -138,7 +157,8 @@ bool type_eq(Type* a, Type* b) {
             return a->array_len == b->array_len && type_eq(a->base, b->base);
         case TypeKind::Struct:
             return a->sdef == b->sdef;
-        case TypeKind::Func: {
+        case TypeKind::Func:
+        case TypeKind::Closure: {
             if (!type_eq(a->ret, b->ret)) return false;
             if (a->params.size() != b->params.size()) return false;
             for (size_t i = 0; i < a->params.size(); i++) {
@@ -162,6 +182,7 @@ int64_t type_size(Type* t) {
         case TypeKind::Slice: return 16;
         case TypeKind::Struct: return t->sdef->size;
         case TypeKind::Func: return 8;
+        case TypeKind::Closure: return 16;
         default: return 8;
     }
 }
@@ -178,6 +199,7 @@ int64_t type_align(Type* t) {
         case TypeKind::Slice: return 8;
         case TypeKind::Struct: return t->sdef->align;
         case TypeKind::Func: return 8;
+        case TypeKind::Closure: return 8;
         default: return 8;
     }
 }
@@ -193,8 +215,9 @@ std::string type_name(Type* t) {
         case TypeKind::Array: return "[" + type_name(t->base) + "; " + std::to_string(t->array_len) + "]";
         case TypeKind::Slice: return "[]" + type_name(t->base);
         case TypeKind::Struct: return t->sdef ? t->sdef->name : "<struct>";
-        case TypeKind::Func: {
-            std::string r = "fn(";
+        case TypeKind::Func:
+        case TypeKind::Closure: {
+            std::string r = t->kind == TypeKind::Closure ? "closure(" : "fn(";
             for (size_t i = 0; i < t->params.size(); i++) {
                 if (i) r += ", ";
                 r += type_name(t->params[i]);
@@ -211,7 +234,7 @@ std::string type_name(Type* t) {
 }
 
 bool type_is_aggregate(Type* t) {
-    return t && (t->kind == TypeKind::Struct || t->kind == TypeKind::Array || t->kind == TypeKind::Slice);
+    return t && (t->kind == TypeKind::Struct || t->kind == TypeKind::Array || t->kind == TypeKind::Slice || t->kind == TypeKind::Closure);
 }
 
 uint64_t sign_extend(uint64_t v, int bits) {

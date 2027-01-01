@@ -1,0 +1,60 @@
+import "std/io.dqn";
+
+type Unary = closure(i64) -> i64;
+type Box = struct { cb: closure(i64) -> i64, tag: i64 };
+type Point = struct { x: i64, y: i64 };
+
+fn apply(c: closure(i64) -> i64, x: i64) -> i64 {
+    return c(x);
+}
+fn apply2(c: closure(i64, i64) -> i64, a: i64, b: i64) -> i64 {
+    return c(a, b);
+}
+fn plain_double(x: i64) -> i64 { return x * 2; }
+
+fn main() -> i32 {
+    let base: i64 = 10;
+    let add_base: closure(i64) -> i64 = fn(x: i64) -> i64 { return x + base; };
+    println_i64(add_base(5));
+
+    let mut counter: i64 = 0;
+    let inc: closure() -> i64 = fn() -> i64 {
+        counter += 1;
+        return counter;
+    };
+    println_i64(inc());
+    println_i64(inc());
+    println_i64(counter);
+
+    let add10: Unary = fn(x: i64) -> i64 { return x + base; };
+    println_i64(apply(add10, 7));
+    println_i64(apply(fn(x: i64) -> i64 { return x * 3; }, 4));
+
+    let dbl: closure(i64) -> i64 = &plain_double;
+    println_i64(dbl(21));
+    let triple: closure(i64) -> i64 = fn(x: i64) -> i64 { return x * 3; };
+    println_i64(triple(9));
+
+    let mut p: Point = Point { x: 3, y: 4 };
+    let sum: closure() -> i64 = fn() -> i64 { return p.x + p.y; };
+    p.x = 100;
+    println_i64(sum());
+
+    let bx: Box = Box { cb: add_base, tag: 9 };
+    println_i64(bx.cb(bx.tag));
+
+    let outer: closure(i64) -> i64 = fn(a: i64) -> i64 {
+        let inner: closure(i64) -> i64 = fn(b: i64) -> i64 { return a + b + base; };
+        return inner(2);
+    };
+    println_i64(outer(5));
+
+    let plus2: closure(i64) -> i64 = fn(x: i64) -> i64 { return x + 2; };
+    let use_plus2: closure(i64) -> i64 = fn(x: i64) -> i64 { return plus2(x) * 2; };
+    println_i64(use_plus2(5));
+
+    let k: i64 = 4;
+    let mul_add: closure(i64, i64) -> i64 = fn(a: i64, b: i64) -> i64 { return a * b + k; };
+    println_i64(apply2(mul_add, 3, 5));
+    return 0;
+}

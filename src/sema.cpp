@@ -81,6 +81,7 @@ Var* Sema::new_local(const std::string& name, Type* ty, bool mut, SourceLoc loc,
     v->cval = cv;
     v->resolved = true;
     Var* p = v.get();
+    p->owner = cur_func;
     local_vars.push_back(std::move(v));
     if (cur_func) cur_func->vars.push_back(p);
     return p;
@@ -623,14 +624,16 @@ Type* Sema::resolve_type(TypeNode* tn) {
             if (b->kind == TypeKind::Error) return b;
             return make_ptr(b);
         }
-        case TypeNode::Kind::Func: {
+        case TypeNode::Kind::Func:
+        case TypeNode::Kind::Closure: {
             std::vector<Type*> ps;
             for (TypeNode* ptn : tn->params) {
                 Type* pt = resolve_type(ptn);
-                if (pt->kind == TypeKind::Void) fail(tn->loc, "function type parameter cannot have type void");
+                if (pt->kind == TypeKind::Void) fail(tn->loc, std::string(tn->kind == TypeNode::Kind::Closure ? "closure" : "function") + " type parameter cannot have type void");
                 ps.push_back(pt);
             }
             Type* rt = tn->ret ? resolve_type(tn->ret) : ty_void();
+            if (tn->kind == TypeNode::Kind::Closure) return make_closure_type(ps, rt);
             return make_fn_type(ps, rt);
         }
         case TypeNode::Kind::Slice: {
@@ -939,6 +942,9 @@ void Sema::check_const_init(Expr* e, Type* expected, bool allow_struct_lit) {
         e->cval.sym = e->label;
         return;
     }
+    if (expected && expected->kind == TypeKind::Closure) {
+        fail(e->loc, "global initializer cannot have closure type; closures capture locals that do not exist at global scope");
+    }
     check_expr(e, expected, "global initializer");
     if (type_is_aggregate(expected)) {
         if (expected->kind == TypeKind::Array) {
@@ -1041,6 +1047,23 @@ void Sema::coerce_untyped(Expr* e, Type* target) {
     }
 }
 
+static bool func_matches_signature(Type* src, Type* target) {
+    if (!src || !target || src->kind != TypeKind::Func || target->kind != TypeKind::Closure) return false;
+    if (!type_eq(src->ret, target->ret)) return false;
+    if (src->params.size() != target->params.size()) return false;
+    for (size_t i = 0; i < src->params.size(); i++) {
+        if (!type_eq(src->params[i], target->params[i])) return false;
+    }
+    return true;
+}
+
+static bool expr_is_global_lvalue(Expr* e) {
+    if (!e) return false;
+    if (e->kind == ExprKind::Ident) return e->var && e->var->is_global;
+    if (e->kind == ExprKind::Member || e->kind == ExprKind::Index) return expr_is_global_lvalue(e->lhs);
+    return false;
+}
+
 void Sema::coerce_to(Expr* e, Type* target, const char* ctx) {
     if (adopt_float_literal(e, target)) return;
     if (try_interface_wrap(e, target)) return;
@@ -1058,6 +1081,12 @@ void Sema::coerce_to(Expr* e, Type* target, const char* ctx) {
             return;
         }
         fail(e->loc, mismatch_msg(ctx, target, e->ty));
+    }
+    if (func_matches_signature(e->ty, target)) {
+        if (!e->fn_as_closure) e->fn_src_ty = e->ty;
+        e->fn_as_closure = true;
+        e->ty = target;
+        return;
     }
     if (!type_eq(e->ty, target)) {
         if (target->kind == TypeKind::Ptr && e->ty->kind == TypeKind::Ptr && is_derived_from(e->ty->base, target->base)) {
@@ -1087,6 +1116,10 @@ void Sema::finalize_expr(Expr* e, Type* expected, const char* ctx) {
         } else {
             fail(e->loc, mismatch_msg(ctx, expected, e->ty));
         }
+    } else if (expected && func_matches_signature(e->ty, expected)) {
+        if (!e->fn_as_closure) e->fn_src_ty = e->ty;
+        e->fn_as_closure = true;
+        e->ty = expected;
     } else if (expected && !type_eq(e->ty, expected)) {
         if (expected->kind == TypeKind::Ptr && e->ty->kind == TypeKind::Ptr && is_derived_from(e->ty->base, expected->base)) {
             e->ty = expected;
@@ -1339,6 +1372,9 @@ void Sema::check_assign(Expr* e) {
     if (e->aop == AssignOp::Assign) {
         if (lt->kind == TypeKind::Void) fail(e->loc, "cannot assign a void value");
         check_expr(e->rhs, lt, "assignment");
+        if (lt->kind == TypeKind::Closure && expr_is_global_lvalue(e->lhs)) {
+            fail(e->loc, "cannot store a closure in a global variable or field; it may outlive the captured locals");
+        }
         e->ty = lt;
         return;
     }
@@ -1388,8 +1424,9 @@ static std::string mangle_type(Type* t) {
         case TypeKind::Slice: return "S_" + mangle_type(t->base);
         case TypeKind::Array: return "A" + std::to_string(t->array_len) + "_" + mangle_type(t->base);
         case TypeKind::Struct: return "T_" + (t->sdef ? t->sdef->name : std::string("anon"));
-        case TypeKind::Func: {
-            std::string r = "F_";
+        case TypeKind::Func:
+        case TypeKind::Closure: {
+            std::string r = t->kind == TypeKind::Closure ? "C_" : "F_";
             for (Type* p : t->params) r += mangle_type(p) + "_";
             r += "R_" + mangle_type(t->ret);
             return r;
@@ -1467,8 +1504,10 @@ bool Sema::unify_type(TypeNode* tn, Type* actual, Func* gen, std::unordered_map<
         case TypeNode::Kind::Array:
             if (actual->kind != TypeKind::Array) return false;
             return unify_type(tn->base, actual->base, gen, subst, loc, fill_only);
-        case TypeNode::Kind::Func: {
-            if (actual->kind != TypeKind::Func || actual->params.size() != tn->params.size()) return false;
+        case TypeNode::Kind::Func:
+        case TypeNode::Kind::Closure: {
+            TypeKind want = tn->kind == TypeNode::Kind::Closure ? TypeKind::Closure : TypeKind::Func;
+            if (actual->kind != want || actual->params.size() != tn->params.size()) return false;
             for (size_t i = 0; i < tn->params.size(); i++) {
                 if (!unify_type(tn->params[i], actual->params[i], gen, subst, loc, fill_only)) return false;
             }
@@ -1705,11 +1744,13 @@ void Sema::check_indirect_call(Expr* e, Type* ft) {
         if (!nm.empty()) fail(e->loc, "named arguments require a direct call to a named function or method");
     }
     if (e->args.size() != ft->params.size()) {
-        fail(e->loc, "function pointer expects " + std::to_string(ft->params.size()) + " arguments, got " + std::to_string(e->args.size()));
+        const char* what = ft->kind == TypeKind::Closure ? "closure" : "function pointer";
+        fail(e->loc, std::string(what) + " expects " + std::to_string(ft->params.size()) + " arguments, got " + std::to_string(e->args.size()));
     }
     for (size_t i = 0; i < e->args.size(); i++) check_expr(e->args[i], ft->params[i], "argument");
     e->func = nullptr;
     e->indirect = true;
+    e->closure_call = ft->kind == TypeKind::Closure;
     e->recv = nullptr;
     e->recv_mode = 0;
     e->ty = ft->ret;
@@ -1894,7 +1935,7 @@ void Sema::check_call(Expr* e) {
             if (!has_field) fail(m->loc, "class '" + sd->name + "' has no method '" + m->name + "'");
         }
         check_expr_raw(m);
-        if (m->ty->kind == TypeKind::Func) {
+        if (m->ty->kind == TypeKind::Func || m->ty->kind == TypeKind::Closure) {
             e->lhs = m;
             check_indirect_call(e, m->ty);
             return;
@@ -1910,9 +1951,9 @@ void Sema::check_call(Expr* e) {
             return;
         }
         Var* v = lookup_var(name);
-        if (v && v->ty->kind == TypeKind::Func) {
+        if (v && (v->ty->kind == TypeKind::Func || v->ty->kind == TypeKind::Closure)) {
             check_expr_raw(e->lhs);
-            check_indirect_call(e, v->ty);
+            check_indirect_call(e, e->lhs->ty);
             return;
         }
         auto fit = prog.func_map.find(name);
@@ -1943,7 +1984,7 @@ void Sema::check_call(Expr* e) {
         return;
     }
     Type* ct = check_expr_raw(e->lhs);
-    if (ct->kind == TypeKind::Func) {
+    if (ct->kind == TypeKind::Func || ct->kind == TypeKind::Closure) {
         check_indirect_call(e, ct);
         return;
     }
@@ -2059,6 +2100,7 @@ Type* Sema::check_expr_raw(Expr* e) {
                 return e->ty;
             }
             Var* v = lookup_var(e->name);
+            if (v) v = capture_var_if_needed(v, e->loc);
             if (!v && cur_enum) {
                 for (const auto& item : cur_enum->items) {
                     if (item.name == e->name) {
@@ -2457,8 +2499,15 @@ Type* Sema::check_expr_raw(Expr* e) {
         }
         case ExprKind::Lambda: {
             Func* f = e->func;
+            if (!f->sema_checked) check_lambda(f);
             std::vector<Type*> ps;
             for (auto& p : f->params) ps.push_back(p.ty);
+            if (!f->captures.empty()) {
+                e->ty = make_closure_type(ps, f->ret);
+                e->cval = ConstValue{};
+                e->folded = false;
+                return e->ty;
+            }
             e->ty = make_fn_type(ps, f->ret);
             e->cval.kind = ConstValue::Kind::Ptr;
             e->cval.sym = f->name;
@@ -2491,7 +2540,10 @@ Type* Sema::check_expr(Expr* e, Type* expected, const std::string& ctx) {
     if (expected && expected->kind == TypeKind::Array && e->ty_hint == nullptr && e->kind == ExprKind::ArrayLit) {
         e->ty_hint = expected;
     }
+    bool suppress = expected && expected->kind == TypeKind::Func && e->kind == ExprKind::Lambda;
+    if (suppress) suppress_capture++;
     check_expr_raw(e);
+    if (suppress) suppress_capture--;
     finalize_expr(e, expected, ctx.c_str());
     return e->ty;
 }
@@ -3037,6 +3089,9 @@ void Sema::check_stmt(Stmt* s) {
                 if (s->expr) check_expr(s->expr, ty_void(), "return value");
             } else {
                 if (!s->expr) fail(s->loc, "function '" + cur_func->name + "' must return a value of type " + type_name(rt));
+                if (rt->kind == TypeKind::Closure) {
+                    fail(s->loc, "cannot return a closure from a function; closures capturing local variables cannot outlive their scope");
+                }
                 check_expr(s->expr, rt, "return value");
             }
             return;
@@ -3171,6 +3226,75 @@ void Sema::optimize_tail_recursion(Func* f) {
     f->body = new_block;
 }
 
+Var* Sema::capture_var_if_needed(Var* v, SourceLoc loc) {
+    if (!v || v->is_global || v->is_const) return v;
+    if (!cur_func || !cur_func->is_lambda) return v;
+    if (v->owner == cur_func) return v;
+    if (suppress_capture > 0) return nullptr;
+    if (lambda_scopes.empty() || lambda_scopes.back().first != cur_func) return v;
+    std::function<Var*(size_t, Var*)> ensure = [&](size_t idx, Var* src) -> Var* {
+        Func* lambda = lambda_scopes[idx].first;
+        if (src->owner == lambda) return src;
+        for (auto& cap : lambda->captures) {
+            if (cap.outer == src) return cap.inner;
+        }
+        Var* source = src;
+        if (idx > 0) {
+            Func* parent = lambda_scopes[idx - 1].first;
+            if (source->owner != parent) source = ensure(idx - 1, source);
+        }
+        Func* saved = cur_func;
+        cur_func = lambda;
+        if (!lambda->env_var) {
+            lambda->env_var = new_local("$closure_env", make_ptr(ty_int(false, 8)), false, loc, false, ConstValue{});
+        }
+        Var* inner = new_local(source->name, source->ty, source->mutable_, loc, false, ConstValue{});
+        cur_func = saved;
+        inner->is_capture = true;
+        inner->addr_taken = true;
+        Func::Capture cap;
+        cap.outer = source;
+        cap.inner = inner;
+        int64_t al = type_align(source->ty);
+        if (al < 1) al = 1;
+        lambda->capture_size = (lambda->capture_size + al - 1) / al * al;
+        cap.offset = lambda->capture_size;
+        lambda->capture_size += type_size(source->ty);
+        if (al > lambda->capture_align) lambda->capture_align = al;
+        lambda->captures.push_back(cap);
+        scopes[lambda_scopes[idx].second][source->name] = inner;
+        return inner;
+    };
+    return ensure(lambda_scopes.size() - 1, v);
+}
+
+void Sema::check_lambda(Func* f) {
+    if (f->sema_checked) return;
+    f->sema_checked = true;
+    Func* saved_func = cur_func;
+    int saved_loop_depth = loop_depth;
+    std::vector<bool> saved_loop_has_break = loop_has_break;
+    cur_func = f;
+    loop_depth = 0;
+    loop_has_break.clear();
+    push_scope();
+    lambda_scopes.push_back({f, scopes.size() - 1});
+    for (auto& p : f->params) {
+        Var* v = new_local(p.name, p.ty, false, p.loc, false, ConstValue{});
+        p.var = v;
+        scopes.back()[p.name] = v;
+    }
+    check_block(f->body);
+    pop_scope();
+    if (f->ret->kind != TypeKind::Void && !stmt_returns(f->body)) {
+        fail(f->loc, "lambda may reach the end without returning a value of type " + type_name(f->ret));
+    }
+    lambda_scopes.pop_back();
+    cur_func = saved_func;
+    loop_depth = saved_loop_depth;
+    loop_has_break = saved_loop_has_break;
+}
+
 void Sema::check_func(Func* f) {
     if (f->sema_checked) return;
     f->sema_checked = true;
@@ -3225,7 +3349,7 @@ bool Sema::expr_pure(Expr* e) {
         case ExprKind::StrLit:
         case ExprKind::NullLit:
         case ExprKind::Lambda:
-            return true;
+            return e->func && e->func->captures.empty();
         case ExprKind::Unary:
         case ExprKind::Cast:
         case ExprKind::Deref:
@@ -3583,7 +3707,7 @@ void Sema::run() {
     size_t nfuncs = prog.funcs.size();
     for (size_t i = 0; i < nfuncs; i++) {
         Func* f = prog.funcs[i].get();
-        if (f->is_defined) check_func(f);
+        if (f->is_defined && !f->is_lambda) check_func(f);
     }
     finalize_vtables();
     finalize_interfaces();
