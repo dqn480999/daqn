@@ -1,0 +1,45 @@
+import "std/io.dqn";
+import "std/fileio.dqn";
+
+fn main() -> i32 {
+    let p: *u8 = "/tmp/daqn_fileio_test.txt";
+    let q: *u8 = "/tmp/daqn_fileio_copy.txt";
+    let mut s1: String = String.from_cstr("hello file io\n");
+    assert_file_write(p, s1);
+    let mut got: String = String.new();
+    if file_read_string_checked(p, &got) {
+        print(got.cstr());
+        println_u64(got.len());
+    }
+    let mut s2: String = String.from_cstr("second line\n");
+    if file_append_string(p, &s2) {
+        let mut s3: String = file_read_string(p);
+        print(s3.cstr());
+        println_u64(s3.len());
+        s3.free();
+    }
+    if file_copy(p, q) {
+        let mut s4: String = file_read_string(q);
+        println_u64(s4.len());
+        s4.free();
+    }
+    let mut missing: String = String.new();
+    print_bool(file_read_string_checked("/tmp/daqn_no_such_file_xyz", &missing));
+    print("\n");
+    print_bool(file_write_cstr("/tmp/daqn_fileio_cstr.txt", "abc"));
+    print("\n");
+    let mut s5: String = file_read_string("/tmp/daqn_fileio_cstr.txt");
+    println(s5.cstr());
+    s5.free();
+    s1.free();
+    s2.free();
+    got.free();
+    missing.free();
+    return 0;
+}
+
+fn assert_file_write(path: *u8, s: String) -> void {
+    if !file_write_string(path, &s) {
+        println("write failed");
+    }
+}

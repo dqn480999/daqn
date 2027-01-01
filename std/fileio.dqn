@@ -1,0 +1,82 @@
+import "std/fs.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+
+fn file_read_string_checked(path: *u8, out: *String) -> bool {
+    let mut f: File = File.open_read(path);
+    if !f.ok() {
+        return false;
+    }
+    let mut sb: StrBuf = StrBuf.new();
+    let mut buf: [u8; 4096] = [0; 4096];
+    loop {
+        let n: i64 = f.read(&buf[0], 4096);
+        if n <= 0 {
+            break;
+        }
+        let mut i: i64 = 0;
+        while i < n {
+            sb.push(buf[i]);
+            i += 1;
+        }
+    }
+    f.close();
+    let mut res: String = String.from_cstr(sb.cstr());
+    sb.free();
+    *out = res;
+    return true;
+}
+
+fn file_read_string(path: *u8) -> String {
+    let mut s: String = String.new();
+    file_read_string_checked(path, &s);
+    return s;
+}
+
+fn file_write_string(path: *u8, s: *String) -> bool {
+    let mut f: File = File.open_write(path);
+    if !f.ok() {
+        return false;
+    }
+    let n: u64 = s.len();
+    let mut ok: bool = true;
+    if n > 0 {
+        let w: i64 = f.write(s.cstr(), n);
+        ok = w == (n as i64);
+    }
+    f.close();
+    return ok;
+}
+
+fn file_append_string(path: *u8, s: *String) -> bool {
+    let mut f: File = File.open_append(path);
+    if !f.ok() {
+        return false;
+    }
+    let n: u64 = s.len();
+    let mut ok: bool = true;
+    if n > 0 {
+        let w: i64 = f.write(s.cstr(), n);
+        ok = w == (n as i64);
+    }
+    f.close();
+    return ok;
+}
+
+fn file_write_cstr(path: *u8, s: *u8) -> bool {
+    let mut tmp: String = String.from_cstr(s);
+    let ok: bool = file_write_string(path, &tmp);
+    tmp.free();
+    return ok;
+}
+
+fn file_copy(src: *u8, dst: *u8) -> bool {
+    let mut data: String = String.new();
+    if !file_read_string_checked(src, &data) {
+        data.free();
+        return false;
+    }
+    let ok: bool = file_write_string(dst, &data);
+    data.free();
+    return ok;
+}

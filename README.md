@@ -229,6 +229,7 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 | `std/result.dqn` | generic `Option<T>` и `Result<T, E>` с map/and_then/unwrap_or |
 | `std/path.dqn` | пути: join/dirname/basename/extension/stem/normalize/exists |
 | `std/args.dqn` | разбор CLI-аргументов: флаги, значения, позиционные, `--` |
+| `std/fileio.dqn` | чтение/запись файлов целиком через `String`: read/write/append/copy |
 
 ## Тесты и примеры
 

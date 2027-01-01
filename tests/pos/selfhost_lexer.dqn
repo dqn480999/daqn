@@ -1,0 +1,114 @@
+import "std/io.dqn";
+import "../../selfhost/lexer.dqn";
+
+fn put_hex_digit(n: i64) -> void {
+    if n < 10 {
+        putchar((48 + n) as i32);
+    } else {
+        putchar((87 + n) as i32);
+    }
+}
+
+fn print_hex2(b: u8) -> void {
+    let v: i64 = b as i64;
+    put_hex_digit((v >> 4) & 15);
+    put_hex_digit(v & 15);
+}
+
+fn print_quoted(s: String) -> void {
+    let sl: []u8 = s.slice(0, s.len());
+    print("\"");
+    let mut i: i64 = 0;
+    while i < sl.len {
+        let b: u8 = sl[i];
+        if b == '\n' {
+            print("\\n");
+        } else if b == '\t' {
+            print("\\t");
+        } else if b == '\r' {
+            print("\\r");
+        } else if b == '\\' {
+            print("\\\\");
+        } else if b == '"' {
+            print("\\\"");
+        } else if b < 32 || b >= 127 {
+            print("\\x");
+            print_hex2(b);
+        } else {
+            putchar(b as i32);
+        }
+        i += 1;
+    }
+    print("\"");
+}
+
+fn dump(name: *u8, src: *u8) -> void {
+    println("== ");
+    println(name);
+    let mut r: LexResult = lex(src);
+    if !r.ok {
+        print("ERR ");
+        print_i64(r.err_line);
+        print(":");
+        print_i64(r.err_col);
+        print(" ");
+        println(r.message.cstr());
+        return;
+    }
+    let mut i: i64 = 0;
+    while i < r.tokens.size() {
+        let t: Token = r.tokens.get(i);
+        print(token_kind_name(t.kind));
+        print(" ");
+        print_i64(t.line);
+        print(":");
+        print_i64(t.col);
+        if t.text.len() > 0 || t.kind == TokenKind.StrLit {
+            print(" text=");
+            print_quoted(t.text);
+        }
+        if t.kind == TokenKind.IntLit || t.kind == TokenKind.CharLit {
+            print(" uval=");
+            print_u64(t.uval);
+        }
+        if t.kind == TokenKind.FloatLit {
+            print(" fval=");
+            print_f64(t.fval);
+        }
+        println("");
+        i += 1;
+    }
+}
+
+fn main() -> i32 {
+    dump("keywords",
+        "fn closure extern naked noinline let mut const type struct packed class enum import if else while loop for in break continue return true false null sizeof offset_of static_assert as void bool i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 self super virtual override interface asm asm16 asm32 match defer reg aligned foo _bar X9 i64x");
+    dump("operators",
+        "+ - * / % & | ^ ~ << >> ! && || == != < <= > >= = += -= *= /= %= &= |= ^= <<= >>= as . .. -> => : ; , ( ) { } [ ]");
+    dump("numbers",
+        "0 42 1_000_000 0xFF 0Xff 0b1010 0B1_0 0o77 0O7_7 18446744073709551615 0x1e 1.5 0.25 1e10 3.14e-2 1_000.5_0 2E+3 .5 1..2");
+    dump("strings_chars",
+        "\"da\" \"qn\" 'a' '\\n' '\\'' '\\x41' \"a\\nb\\t\\r\\0\\\\\\\"\\'\\x41\" \"// not comment\" \"/* not comment */\"");
+    dump("comments",
+        "let x = 1; // line comment\n/* outer /* inner */ still outer */\nlet s = \"/* inside string */\";\nlet y = 2;");
+    dump("empty", "");
+    dump("spaces", "  \t\r\n  x  \n");
+    dump("err_comment", "let x = 1; /* a /* b */");
+    dump("err_string", "let s = \"abc\n");
+    dump("err_char_eof", "let c = '");
+    dump("err_char_multi", "let c = 'ab';");
+    dump("err_char_newline", "let c = 'a\n';");
+    dump("err_escape", "\"\\q\"");
+    dump("err_hex", "\"\\x4\"");
+    dump("err_char_escape", "'\\q'");
+    dump("err_int_us", "1_");
+    dump("err_int_suffix", "123abc");
+    dump("err_int_empty_hex", "0x");
+    dump("split_int_bad_digit", "0b102");
+    dump("err_int_bin_suffix", "0b10z");
+    dump("err_int_overflow", "18446744073709551616");
+    dump("err_float_exp", "1.5e+");
+    dump("err_unexpected", "let x = @;");
+    dump("after_error", "ok 1");
+    return 0;
+}

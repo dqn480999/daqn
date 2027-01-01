@@ -1235,3 +1235,22 @@ class Args {
 перед позиционным аргументом используйте `--` или `--name=value`, так как
 `Args` не ведёт реестр опций с обязательным значением.
 
+
+## std/fileio.dqn
+
+Удобное чтение/запись файлов целиком через `File` и владеющую `String`.
+
+```daqn
+fn file_read_string_checked(path: *u8, out: *String) -> bool;
+fn file_read_string(path: *u8) -> String;
+fn file_write_string(path: *u8, s: *String) -> bool;
+fn file_append_string(path: *u8, s: *String) -> bool;
+fn file_write_cstr(path: *u8, s: *u8) -> bool;
+fn file_copy(src: *u8, dst: *u8) -> bool;
+```
+
+`file_read_string_checked` возвращает `false` при ошибке открытия и не меняет
+`*out`; `file_read_string` при ошибке возвращает пустую строку.
+`file_write_string` перезаписывает файл, `file_append_string` дописывает в
+конец, `file_copy` копирует содержимое целиком.
+

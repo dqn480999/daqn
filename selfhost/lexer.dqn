@@ -1,0 +1,912 @@
+import "std/str.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+import "std/vec.dqn";
+
+extern fn strtod(s: *u8, endptr: *u8) -> f64;
+
+enum TokenKind {
+    End,
+    Ident,
+    IntLit,
+    FloatLit,
+    StrLit,
+    CharLit,
+    LParen,
+    RParen,
+    LBrace,
+    RBrace,
+    LBracket,
+    RBracket,
+    Comma,
+    Semi,
+    Colon,
+    Dot,
+    DotDot,
+    Arrow,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Amp,
+    Pipe,
+    Caret,
+    Tilde,
+    Bang,
+    Eq,
+    EqEq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Shl,
+    Shr,
+    FatArrow,
+    PlusEq,
+    MinusEq,
+    StarEq,
+    SlashEq,
+    PercentEq,
+    AmpEq,
+    PipeEq,
+    CaretEq,
+    ShlEq,
+    ShrEq,
+    AndAnd,
+    OrOr,
+    KwFn,
+    KwClosure,
+    KwExtern,
+    KwNaked,
+    KwNoinline,
+    KwLet,
+    KwMut,
+    KwConst,
+    KwType,
+    KwStruct,
+    KwPacked,
+    KwClass,
+    KwEnum,
+    KwImport,
+    KwIf,
+    KwElse,
+    KwWhile,
+    KwLoop,
+    KwFor,
+    KwIn,
+    KwBreak,
+    KwContinue,
+    KwReturn,
+    KwTrue,
+    KwFalse,
+    KwNull,
+    KwSizeof,
+    KwOffsetOf,
+    KwStaticAssert,
+    KwAs,
+    KwVoid,
+    KwBool,
+    KwI8,
+    KwI16,
+    KwI32,
+    KwI64,
+    KwU8,
+    KwU16,
+    KwU32,
+    KwU64,
+    KwF32,
+    KwF64,
+    KwSelf,
+    KwSuper,
+    KwVirtual,
+    KwOverride,
+    KwInterface,
+    KwAsm,
+    KwAsm16,
+    KwAsm32,
+    KwMatch,
+    KwDefer,
+    KwReg,
+    KwAligned
+}
+
+type Token = struct {
+    kind: TokenKind,
+    text: String,
+    uval: u64,
+    fval: f64,
+    line: i64,
+    col: i64
+};
+
+type LexResult = struct {
+    tokens: Vector<Token>,
+    ok: bool,
+    message: String,
+    err_line: i64,
+    err_col: i64
+};
+
+fn is_digit(c: u8) -> bool {
+    return c >= '0' && c <= '9';
+}
+
+fn is_alpha(c: u8) -> bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+fn hex_digit(c: u8) -> i64 {
+    if c >= '0' && c <= '9' {
+        return (c - '0') as i64;
+    }
+    if c >= 'a' && c <= 'f' {
+        return ((c - 'a') as i64) + 10;
+    }
+    if c >= 'A' && c <= 'F' {
+        return ((c - 'A') as i64) + 10;
+    }
+    return -1;
+}
+
+fn new_token(kind: TokenKind, line: i64, col: i64) -> Token {
+    return Token { kind: kind, text: String.new(), uval: 0, fval: 0.0, line: line, col: col };
+}
+
+fn token_kind_name(k: TokenKind) -> *u8 {
+    match k {
+        TokenKind.End => { return "End"; }
+        TokenKind.Ident => { return "Ident"; }
+        TokenKind.IntLit => { return "IntLit"; }
+        TokenKind.FloatLit => { return "FloatLit"; }
+        TokenKind.StrLit => { return "StrLit"; }
+        TokenKind.CharLit => { return "CharLit"; }
+        TokenKind.LParen => { return "LParen"; }
+        TokenKind.RParen => { return "RParen"; }
+        TokenKind.LBrace => { return "LBrace"; }
+        TokenKind.RBrace => { return "RBrace"; }
+        TokenKind.LBracket => { return "LBracket"; }
+        TokenKind.RBracket => { return "RBracket"; }
+        TokenKind.Comma => { return "Comma"; }
+        TokenKind.Semi => { return "Semi"; }
+        TokenKind.Colon => { return "Colon"; }
+        TokenKind.Dot => { return "Dot"; }
+        TokenKind.DotDot => { return "DotDot"; }
+        TokenKind.Arrow => { return "Arrow"; }
+        TokenKind.Plus => { return "Plus"; }
+        TokenKind.Minus => { return "Minus"; }
+        TokenKind.Star => { return "Star"; }
+        TokenKind.Slash => { return "Slash"; }
+        TokenKind.Percent => { return "Percent"; }
+        TokenKind.Amp => { return "Amp"; }
+        TokenKind.Pipe => { return "Pipe"; }
+        TokenKind.Caret => { return "Caret"; }
+        TokenKind.Tilde => { return "Tilde"; }
+        TokenKind.Bang => { return "Bang"; }
+        TokenKind.Eq => { return "Eq"; }
+        TokenKind.EqEq => { return "EqEq"; }
+        TokenKind.Ne => { return "Ne"; }
+        TokenKind.Lt => { return "Lt"; }
+        TokenKind.Le => { return "Le"; }
+        TokenKind.Gt => { return "Gt"; }
+        TokenKind.Ge => { return "Ge"; }
+        TokenKind.Shl => { return "Shl"; }
+        TokenKind.Shr => { return "Shr"; }
+        TokenKind.FatArrow => { return "FatArrow"; }
+        TokenKind.PlusEq => { return "PlusEq"; }
+        TokenKind.MinusEq => { return "MinusEq"; }
+        TokenKind.StarEq => { return "StarEq"; }
+        TokenKind.SlashEq => { return "SlashEq"; }
+        TokenKind.PercentEq => { return "PercentEq"; }
+        TokenKind.AmpEq => { return "AmpEq"; }
+        TokenKind.PipeEq => { return "PipeEq"; }
+        TokenKind.CaretEq => { return "CaretEq"; }
+        TokenKind.ShlEq => { return "ShlEq"; }
+        TokenKind.ShrEq => { return "ShrEq"; }
+        TokenKind.AndAnd => { return "AndAnd"; }
+        TokenKind.OrOr => { return "OrOr"; }
+        TokenKind.KwFn => { return "KwFn"; }
+        TokenKind.KwClosure => { return "KwClosure"; }
+        TokenKind.KwExtern => { return "KwExtern"; }
+        TokenKind.KwNaked => { return "KwNaked"; }
+        TokenKind.KwNoinline => { return "KwNoinline"; }
+        TokenKind.KwLet => { return "KwLet"; }
+        TokenKind.KwMut => { return "KwMut"; }
+        TokenKind.KwConst => { return "KwConst"; }
+        TokenKind.KwType => { return "KwType"; }
+        TokenKind.KwStruct => { return "KwStruct"; }
+        TokenKind.KwPacked => { return "KwPacked"; }
+        TokenKind.KwClass => { return "KwClass"; }
+        TokenKind.KwEnum => { return "KwEnum"; }
+        TokenKind.KwImport => { return "KwImport"; }
+        TokenKind.KwIf => { return "KwIf"; }
+        TokenKind.KwElse => { return "KwElse"; }
+        TokenKind.KwWhile => { return "KwWhile"; }
+        TokenKind.KwLoop => { return "KwLoop"; }
+        TokenKind.KwFor => { return "KwFor"; }
+        TokenKind.KwIn => { return "KwIn"; }
+        TokenKind.KwBreak => { return "KwBreak"; }
+        TokenKind.KwContinue => { return "KwContinue"; }
+        TokenKind.KwReturn => { return "KwReturn"; }
+        TokenKind.KwTrue => { return "KwTrue"; }
+        TokenKind.KwFalse => { return "KwFalse"; }
+        TokenKind.KwNull => { return "KwNull"; }
+        TokenKind.KwSizeof => { return "KwSizeof"; }
+        TokenKind.KwOffsetOf => { return "KwOffsetOf"; }
+        TokenKind.KwStaticAssert => { return "KwStaticAssert"; }
+        TokenKind.KwAs => { return "KwAs"; }
+        TokenKind.KwVoid => { return "KwVoid"; }
+        TokenKind.KwBool => { return "KwBool"; }
+        TokenKind.KwI8 => { return "KwI8"; }
+        TokenKind.KwI16 => { return "KwI16"; }
+        TokenKind.KwI32 => { return "KwI32"; }
+        TokenKind.KwI64 => { return "KwI64"; }
+        TokenKind.KwU8 => { return "KwU8"; }
+        TokenKind.KwU16 => { return "KwU16"; }
+        TokenKind.KwU32 => { return "KwU32"; }
+        TokenKind.KwU64 => { return "KwU64"; }
+        TokenKind.KwF32 => { return "KwF32"; }
+        TokenKind.KwF64 => { return "KwF64"; }
+        TokenKind.KwSelf => { return "KwSelf"; }
+        TokenKind.KwSuper => { return "KwSuper"; }
+        TokenKind.KwVirtual => { return "KwVirtual"; }
+        TokenKind.KwOverride => { return "KwOverride"; }
+        TokenKind.KwInterface => { return "KwInterface"; }
+        TokenKind.KwAsm => { return "KwAsm"; }
+        TokenKind.KwAsm16 => { return "KwAsm16"; }
+        TokenKind.KwAsm32 => { return "KwAsm32"; }
+        TokenKind.KwMatch => { return "KwMatch"; }
+        TokenKind.KwDefer => { return "KwDefer"; }
+        TokenKind.KwReg => { return "KwReg"; }
+        TokenKind.KwAligned => { return "KwAligned"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn keyword_kind(s: String) -> TokenKind {
+    if s.eq_cstr("fn") { return TokenKind.KwFn; }
+    if s.eq_cstr("closure") { return TokenKind.KwClosure; }
+    if s.eq_cstr("extern") { return TokenKind.KwExtern; }
+    if s.eq_cstr("naked") { return TokenKind.KwNaked; }
+    if s.eq_cstr("noinline") { return TokenKind.KwNoinline; }
+    if s.eq_cstr("let") { return TokenKind.KwLet; }
+    if s.eq_cstr("mut") { return TokenKind.KwMut; }
+    if s.eq_cstr("const") { return TokenKind.KwConst; }
+    if s.eq_cstr("type") { return TokenKind.KwType; }
+    if s.eq_cstr("struct") { return TokenKind.KwStruct; }
+    if s.eq_cstr("packed") { return TokenKind.KwPacked; }
+    if s.eq_cstr("class") { return TokenKind.KwClass; }
+    if s.eq_cstr("enum") { return TokenKind.KwEnum; }
+    if s.eq_cstr("import") { return TokenKind.KwImport; }
+    if s.eq_cstr("if") { return TokenKind.KwIf; }
+    if s.eq_cstr("else") { return TokenKind.KwElse; }
+    if s.eq_cstr("while") { return TokenKind.KwWhile; }
+    if s.eq_cstr("loop") { return TokenKind.KwLoop; }
+    if s.eq_cstr("for") { return TokenKind.KwFor; }
+    if s.eq_cstr("in") { return TokenKind.KwIn; }
+    if s.eq_cstr("break") { return TokenKind.KwBreak; }
+    if s.eq_cstr("continue") { return TokenKind.KwContinue; }
+    if s.eq_cstr("return") { return TokenKind.KwReturn; }
+    if s.eq_cstr("true") { return TokenKind.KwTrue; }
+    if s.eq_cstr("false") { return TokenKind.KwFalse; }
+    if s.eq_cstr("null") { return TokenKind.KwNull; }
+    if s.eq_cstr("sizeof") { return TokenKind.KwSizeof; }
+    if s.eq_cstr("offset_of") { return TokenKind.KwOffsetOf; }
+    if s.eq_cstr("static_assert") { return TokenKind.KwStaticAssert; }
+    if s.eq_cstr("as") { return TokenKind.KwAs; }
+    if s.eq_cstr("void") { return TokenKind.KwVoid; }
+    if s.eq_cstr("bool") { return TokenKind.KwBool; }
+    if s.eq_cstr("i8") { return TokenKind.KwI8; }
+    if s.eq_cstr("i16") { return TokenKind.KwI16; }
+    if s.eq_cstr("i32") { return TokenKind.KwI32; }
+    if s.eq_cstr("i64") { return TokenKind.KwI64; }
+    if s.eq_cstr("u8") { return TokenKind.KwU8; }
+    if s.eq_cstr("u16") { return TokenKind.KwU16; }
+    if s.eq_cstr("u32") { return TokenKind.KwU32; }
+    if s.eq_cstr("u64") { return TokenKind.KwU64; }
+    if s.eq_cstr("f32") { return TokenKind.KwF32; }
+    if s.eq_cstr("f64") { return TokenKind.KwF64; }
+    if s.eq_cstr("self") { return TokenKind.KwSelf; }
+    if s.eq_cstr("super") { return TokenKind.KwSuper; }
+    if s.eq_cstr("virtual") { return TokenKind.KwVirtual; }
+    if s.eq_cstr("override") { return TokenKind.KwOverride; }
+    if s.eq_cstr("interface") { return TokenKind.KwInterface; }
+    if s.eq_cstr("asm") { return TokenKind.KwAsm; }
+    if s.eq_cstr("asm16") { return TokenKind.KwAsm16; }
+    if s.eq_cstr("asm32") { return TokenKind.KwAsm32; }
+    if s.eq_cstr("match") { return TokenKind.KwMatch; }
+    if s.eq_cstr("defer") { return TokenKind.KwDefer; }
+    if s.eq_cstr("reg") { return TokenKind.KwReg; }
+    if s.eq_cstr("aligned") { return TokenKind.KwAligned; }
+    return TokenKind.Ident;
+}
+
+class Lexer {
+    src: *u8,
+    len: u64,
+    pos: u64,
+    line: i64,
+    col: i64,
+    failed: bool,
+    err_msg: String,
+    err_line: i64,
+    err_col: i64,
+    tokens: Vector<Token>,
+
+    fn new(source: *u8) -> Lexer {
+        return Lexer {
+            src: source,
+            len: str_length(source),
+            pos: 0,
+            line: 1,
+            col: 1,
+            failed: false,
+            err_msg: String.new(),
+            err_line: 0,
+            err_col: 0,
+            tokens: Vector<Token>.new()
+        };
+    }
+
+    fn peek(self, off: u64) -> u8 {
+        if self.pos + off >= self.len {
+            return 0;
+        }
+        return self.src[self.pos + off];
+    }
+
+    fn advance(self) -> u8 {
+        if self.pos >= self.len {
+            return 0;
+        }
+        let c: u8 = self.src[self.pos];
+        self.pos += 1;
+        if c == '\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        return c;
+    }
+
+    fn fail(self, line: i64, col: i64, msg: *u8) -> void {
+        if !self.failed {
+            self.failed = true;
+            self.err_msg = String.from_cstr(msg);
+            self.err_line = line;
+            self.err_col = col;
+        }
+    }
+
+    fn fail_string(self, line: i64, col: i64, msg: String) -> void {
+        if !self.failed {
+            self.failed = true;
+            self.err_msg = msg;
+            self.err_line = line;
+            self.err_col = col;
+        }
+    }
+
+    fn slice_text(self, start: u64, end: u64) -> String {
+        let mut s: String = String.new();
+        let mut i: u64 = start;
+        while i < end {
+            s.push_byte(self.src[i]);
+            i += 1;
+        }
+        return s;
+    }
+
+    fn emit_simple(self, kind: TokenKind, n: i64, line: i64, col: i64) -> void {
+        let mut i: i64 = 0;
+        while i < n {
+            self.advance();
+            i += 1;
+        }
+        self.tokens.push(new_token(kind, line, col));
+    }
+
+    fn skip_ws(self) -> void {
+        loop {
+            let c: u8 = self.peek(0);
+            if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+                self.advance();
+                continue;
+            }
+            if c == '/' && self.peek(1) == '/' {
+                while self.pos < self.len && self.peek(0) != '\n' {
+                    self.advance();
+                }
+                continue;
+            }
+            if c == '/' && self.peek(1) == '*' {
+                let sl: i64 = self.line;
+                let sc: i64 = self.col;
+                self.advance();
+                self.advance();
+                let mut depth: i64 = 1;
+                while depth > 0 {
+                    if self.pos >= self.len {
+                        self.fail(sl, sc, "unterminated block comment");
+                        return;
+                    }
+                    if self.peek(0) == '/' && self.peek(1) == '*' {
+                        self.advance();
+                        self.advance();
+                        depth += 1;
+                    } else if self.peek(0) == '*' && self.peek(1) == '/' {
+                        self.advance();
+                        self.advance();
+                        depth -= 1;
+                    } else {
+                        self.advance();
+                    }
+                }
+                continue;
+            }
+            break;
+        }
+    }
+
+    fn lex_float(self, line: i64, col: i64) -> Token {
+        let mut t: Token = new_token(TokenKind.FloatLit, line, col);
+        let mut text: String = String.new();
+        while is_digit(self.peek(0)) || self.peek(0) == '_' {
+            let c: u8 = self.advance();
+            if c != '_' {
+                text.push_byte(c);
+            }
+        }
+        if self.peek(0) == '.' {
+            text.push_byte(self.advance());
+            while is_digit(self.peek(0)) || self.peek(0) == '_' {
+                let c: u8 = self.advance();
+                if c != '_' {
+                    text.push_byte(c);
+                }
+            }
+        }
+        if self.peek(0) == 'e' || self.peek(0) == 'E' {
+            text.push_byte(self.advance());
+            if self.peek(0) == '+' || self.peek(0) == '-' {
+                text.push_byte(self.advance());
+            }
+            let mut any: bool = false;
+            while is_digit(self.peek(0)) || self.peek(0) == '_' {
+                let c: u8 = self.advance();
+                if c != '_' {
+                    text.push_byte(c);
+                    any = true;
+                }
+            }
+            if !any {
+                self.fail(line, col, "invalid floating-point literal exponent");
+                return t;
+            }
+        }
+        let v: f64 = strtod(text.cstr(), null);
+        t.text = text;
+        t.fval = v;
+        return t;
+    }
+
+    fn lex_number(self, line: i64, col: i64) -> Token {
+        let mut t: Token = new_token(TokenKind.IntLit, line, col);
+        let mut p: u64 = self.pos;
+        while p < self.len && (is_digit(self.src[p]) || self.src[p] == '_') {
+            p += 1;
+        }
+        let mut is_float: bool = false;
+        if p < self.len && self.src[p] == '.' && p + 1 < self.len && is_digit(self.src[p + 1]) {
+            is_float = true;
+        }
+        if p < self.len && (self.src[p] == 'e' || self.src[p] == 'E') {
+            let mut q: u64 = p + 1;
+            if q < self.len && (self.src[q] == '+' || self.src[q] == '-') {
+                q += 1;
+            }
+            if q < self.len && is_digit(self.src[q]) {
+                is_float = true;
+            }
+        }
+        if is_float {
+            return self.lex_float(line, col);
+        }
+        let start: u64 = self.pos;
+        let mut base: u64 = 10;
+        if self.peek(0) == '0' && (self.peek(1) == 'x' || self.peek(1) == 'X') {
+            base = 16;
+            self.advance();
+            self.advance();
+        } else if self.peek(0) == '0' && (self.peek(1) == 'b' || self.peek(1) == 'B') {
+            base = 2;
+            self.advance();
+            self.advance();
+        } else if self.peek(0) == '0' && (self.peek(1) == 'o' || self.peek(1) == 'O') {
+            base = 8;
+            self.advance();
+            self.advance();
+        }
+        let mut value: u64 = 0;
+        let mut any: bool = false;
+        let mut last_us: bool = false;
+        loop {
+            let c: u8 = self.peek(0);
+            if c == '_' {
+                any = true;
+                last_us = true;
+                self.advance();
+                continue;
+            }
+            let mut digit: i64 = -1;
+            if c >= '0' && c <= '9' {
+                digit = (c - '0') as i64;
+            } else if c >= 'a' && c <= 'f' {
+                digit = ((c - 'a') as i64) + 10;
+            } else if c >= 'A' && c <= 'F' {
+                digit = ((c - 'A') as i64) + 10;
+            }
+            if digit < 0 || (digit as u64) >= base {
+                break;
+            }
+            if value > (18446744073709551615 - (digit as u64)) / base {
+                self.fail(line, col, "integer literal is too large for 64 bits");
+                return t;
+            }
+            value = value * base + (digit as u64);
+            any = true;
+            last_us = false;
+            self.advance();
+        }
+        if !any || last_us {
+            self.fail(line, col, "invalid integer literal");
+            return t;
+        }
+        if is_alpha(self.peek(0)) {
+            self.fail(line, col, "invalid suffix on integer literal");
+            return t;
+        }
+        t.uval = value;
+        t.text = self.slice_text(start, self.pos);
+        return t;
+    }
+
+    fn lex_ident(self, line: i64, col: i64) -> Token {
+        let mut text: String = String.new();
+        while is_alpha(self.peek(0)) || is_digit(self.peek(0)) {
+            text.push_byte(self.advance());
+        }
+        let kind: TokenKind = keyword_kind(text);
+        let mut t: Token = new_token(kind, line, col);
+        t.text = text;
+        return t;
+    }
+
+    fn lex_string(self, line: i64, col: i64) -> Token {
+        let mut t: Token = new_token(TokenKind.StrLit, line, col);
+        let mut text: String = String.new();
+        self.advance();
+        loop {
+            if self.pos >= self.len || self.peek(0) == '\n' {
+                self.fail(line, col, "unterminated string literal");
+                return t;
+            }
+            let c: u8 = self.advance();
+            if c == '"' {
+                break;
+            }
+            if c != '\\' {
+                text.push_byte(c);
+                continue;
+            }
+            if self.pos >= self.len {
+                self.fail(line, col, "unterminated escape sequence");
+                return t;
+            }
+            let e: u8 = self.advance();
+            if e == 'n' {
+                text.push_byte('\n');
+            } else if e == 't' {
+                text.push_byte('\t');
+            } else if e == 'r' {
+                text.push_byte('\r');
+            } else if e == '0' {
+                text.push_byte(0);
+            } else if e == '\\' {
+                text.push_byte('\\');
+            } else if e == '"' {
+                text.push_byte('"');
+            } else if e == '\'' {
+                text.push_byte('\'');
+            } else if e == 'x' {
+                let h1: i64 = hex_digit(self.peek(0));
+                if h1 < 0 {
+                    self.fail(line, col, "invalid hex escape sequence");
+                    return t;
+                }
+                self.advance();
+                let h2: i64 = hex_digit(self.peek(0));
+                if h2 < 0 {
+                    self.fail(line, col, "invalid hex escape sequence");
+                    return t;
+                }
+                self.advance();
+                text.push_byte((h1 * 16 + h2) as u8);
+            } else {
+                let mut sb: StrBuf = StrBuf.new();
+                sb.append("unknown escape sequence '\\");
+                sb.push(e);
+                sb.append("'");
+                self.fail_string(line, col, String.from_cstr(sb.cstr()));
+                return t;
+            }
+        }
+        t.text = text;
+        return t;
+    }
+
+    fn lex_char(self, line: i64, col: i64) -> Token {
+        let mut t: Token = new_token(TokenKind.CharLit, line, col);
+        self.advance();
+        if self.pos >= self.len || self.peek(0) == '\n' {
+            self.fail(line, col, "unterminated character literal");
+            return t;
+        }
+        let mut value: u64 = 0;
+        let c: u8 = self.advance();
+        if c == '\\' {
+            if self.pos >= self.len {
+                self.fail(line, col, "unterminated character literal");
+                return t;
+            }
+            let e: u8 = self.advance();
+            if e == 'n' {
+                value = '\n' as u64;
+            } else if e == 't' {
+                value = '\t' as u64;
+            } else if e == 'r' {
+                value = '\r' as u64;
+            } else if e == '0' {
+                value = 0;
+            } else if e == '\\' {
+                value = '\\' as u64;
+            } else if e == '"' {
+                value = '"' as u64;
+            } else if e == '\'' {
+                value = '\'' as u64;
+            } else if e == 'x' {
+                let h1: i64 = hex_digit(self.peek(0));
+                if h1 < 0 {
+                    self.fail(line, col, "invalid hex escape sequence");
+                    return t;
+                }
+                self.advance();
+                let h2: i64 = hex_digit(self.peek(0));
+                if h2 < 0 {
+                    self.fail(line, col, "invalid hex escape sequence");
+                    return t;
+                }
+                self.advance();
+                value = (h1 * 16 + h2) as u64;
+            } else {
+                let mut sb: StrBuf = StrBuf.new();
+                sb.append("unknown escape sequence '\\");
+                sb.push(e);
+                sb.append("'");
+                self.fail_string(line, col, String.from_cstr(sb.cstr()));
+                return t;
+            }
+        } else {
+            value = c as u64;
+        }
+        if self.peek(0) != '\'' {
+            self.fail(line, col, "character literal must contain exactly one character");
+            return t;
+        }
+        self.advance();
+        t.uval = value;
+        let mut text: String = String.new();
+        text.push_byte(value as u8);
+        t.text = text;
+        return t;
+    }
+
+    fn run(self) -> LexResult {
+        loop {
+            self.skip_ws();
+            if self.failed {
+                break;
+            }
+            let line: i64 = self.line;
+            let col: i64 = self.col;
+            let c: u8 = self.peek(0);
+            if c == 0 && self.pos >= self.len {
+                self.tokens.push(new_token(TokenKind.End, line, col));
+                break;
+            }
+            if is_alpha(c) {
+                let tok: Token = self.lex_ident(line, col);
+                if self.failed {
+                    break;
+                }
+                self.tokens.push(tok);
+                continue;
+            }
+            if is_digit(c) {
+                let tok: Token = self.lex_number(line, col);
+                if self.failed {
+                    break;
+                }
+                self.tokens.push(tok);
+                continue;
+            }
+            if c == '"' {
+                let tok: Token = self.lex_string(line, col);
+                if self.failed {
+                    break;
+                }
+                self.tokens.push(tok);
+                continue;
+            }
+            if c == '\'' {
+                let tok: Token = self.lex_char(line, col);
+                if self.failed {
+                    break;
+                }
+                self.tokens.push(tok);
+                continue;
+            }
+            if c == '(' {
+                self.emit_simple(TokenKind.LParen, 1, line, col);
+            } else if c == ')' {
+                self.emit_simple(TokenKind.RParen, 1, line, col);
+            } else if c == '{' {
+                self.emit_simple(TokenKind.LBrace, 1, line, col);
+            } else if c == '}' {
+                self.emit_simple(TokenKind.RBrace, 1, line, col);
+            } else if c == '[' {
+                self.emit_simple(TokenKind.LBracket, 1, line, col);
+            } else if c == ']' {
+                self.emit_simple(TokenKind.RBracket, 1, line, col);
+            } else if c == ',' {
+                self.emit_simple(TokenKind.Comma, 1, line, col);
+            } else if c == ';' {
+                self.emit_simple(TokenKind.Semi, 1, line, col);
+            } else if c == ':' {
+                self.emit_simple(TokenKind.Colon, 1, line, col);
+            } else if c == '~' {
+                self.emit_simple(TokenKind.Tilde, 1, line, col);
+            } else if c == '.' {
+                if self.peek(1) == '.' {
+                    self.emit_simple(TokenKind.DotDot, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Dot, 1, line, col);
+                }
+            } else if c == '+' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.PlusEq, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Plus, 1, line, col);
+                }
+            } else if c == '-' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.MinusEq, 2, line, col);
+                } else if self.peek(1) == '>' {
+                    self.emit_simple(TokenKind.Arrow, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Minus, 1, line, col);
+                }
+            } else if c == '*' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.StarEq, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Star, 1, line, col);
+                }
+            } else if c == '/' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.SlashEq, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Slash, 1, line, col);
+                }
+            } else if c == '%' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.PercentEq, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Percent, 1, line, col);
+                }
+            } else if c == '^' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.CaretEq, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Caret, 1, line, col);
+                }
+            } else if c == '!' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.Ne, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Bang, 1, line, col);
+                }
+            } else if c == '=' {
+                if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.EqEq, 2, line, col);
+                } else if self.peek(1) == '>' {
+                    self.emit_simple(TokenKind.FatArrow, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Eq, 1, line, col);
+                }
+            } else if c == '<' {
+                if self.peek(1) == '<' && self.peek(2) == '=' {
+                    self.emit_simple(TokenKind.ShlEq, 3, line, col);
+                } else if self.peek(1) == '<' {
+                    self.emit_simple(TokenKind.Shl, 2, line, col);
+                } else if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.Le, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Lt, 1, line, col);
+                }
+            } else if c == '>' {
+                if self.peek(1) == '>' && self.peek(2) == '=' {
+                    self.emit_simple(TokenKind.ShrEq, 3, line, col);
+                } else if self.peek(1) == '>' {
+                    self.emit_simple(TokenKind.Shr, 2, line, col);
+                } else if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.Ge, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Gt, 1, line, col);
+                }
+            } else if c == '&' {
+                if self.peek(1) == '&' {
+                    self.emit_simple(TokenKind.AndAnd, 2, line, col);
+                } else if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.AmpEq, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Amp, 1, line, col);
+                }
+            } else if c == '|' {
+                if self.peek(1) == '|' {
+                    self.emit_simple(TokenKind.OrOr, 2, line, col);
+                } else if self.peek(1) == '=' {
+                    self.emit_simple(TokenKind.PipeEq, 2, line, col);
+                } else {
+                    self.emit_simple(TokenKind.Pipe, 1, line, col);
+                }
+            } else {
+                let mut sb: StrBuf = StrBuf.new();
+                sb.append("unexpected character '");
+                sb.push(c);
+                sb.append("'");
+                self.fail_string(line, col, String.from_cstr(sb.cstr()));
+                break;
+            }
+        }
+        let ok: bool = !self.failed;
+        let mut message: String = String.new();
+        if !ok {
+            message = self.err_msg;
+        }
+        return LexResult {
+            tokens: self.tokens,
+            ok: ok,
+            message: message,
+            err_line: self.err_line,
+            err_col: self.err_col
+        };
+    }
+}
+
+fn lex(source: *u8) -> LexResult {
+    let mut lx: Lexer = Lexer.new(source);
+    return lx.run();
+}
+
+fn lex_into(source: *u8, out: *Vector<Token>) -> LexResult {
+    let mut r: LexResult = lex(source);
+    let mut i: i64 = 0;
+    while i < r.tokens.size() {
+        out.push(r.tokens.get(i));
+        i += 1;
+    }
+    return r;
+}
