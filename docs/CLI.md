@@ -6,8 +6,9 @@
 daqn build   <file.dqn> [more.dqn ...] [--protect] [options] [link inputs...]
 daqn obj     <file.dqn> [-o <file.o>] [-I <dir>] [--protect]
 daqn check   <file.dqn> [-I <dir>] [-O0]
-daqn listing <file.dqn> [-o <file>] [-I <dir>] [-O0] [--protect]
-daqn run     <file.dqn> [--freestanding [--base <addr>]] [-I <dir>] [-O0] [--protect] [-- <program args>]
+daqn listing <file.dqn> [-o <file>] [-I <dir>] [-O0] [--protect] [-g]
+daqn run     <file.dqn> [--freestanding [--base <addr>]] [-I <dir>] [-O0] [--protect] [-g] [-- <program args>]
+daqn test    <file.dqn> [more.dqn ...] [-I <dir>] [-O0] [-g] [-- <test-name-filter>]
 daqn version
 daqn help
 ```
@@ -19,6 +20,7 @@ daqn help
 | `check` | выполняет разбор и семантическую проверку без генерации кода |
 | `listing` | записывает промежуточный листинг инструкций в файл из `-o` или в stdout |
 | `run` | собирает программу во временный файл, запускает её и возвращает код выхода процесса |
+| `test` | запускает тестовую программу: если есть `main`, выполняет её; если нет, синтезирует `main` для top-level функций `test_*` с 0 параметров и возвратом `void`/`i32`, печатает `ok`/`FAIL` и итог `N passed, M failed`; фильтр после `--` выбирает тесты по подстроке имени |
 | `version` | печатает строку `daqn <версия>` |
 | `help` | печатает краткую справку |
 
@@ -33,6 +35,7 @@ daqn help
 | `--base <addr>` | `--freestanding` | база загрузки; для ELF по умолчанию `0x400000`, адрес должен быть кратен `0x1000` и не меньше `0x10000`; для `--format bin` допустим любой адрес, например `0x7c00` |
 | `--format elf\|bin` | `build`, `--freestanding` | формат результата: ELF64 (по умолчанию) или плоский бинарный образ без заголовков |
 | `--multiboot1` | `build`, `--freestanding` ELF | записывает заголовок Multiboot1 по смещению `0x200`; несовместим с `--format bin` |
+| `-g`, `--debug` | `build`, `obj`, `check`, `listing`, `run`, `test` | добавляет директивы `.loc` в листинг и DWARF v4 `.debug_line` в ELF64-объект (после линковки доступно в исполняемом файле); при `--protect` итоговый файл strip-ается, но объект с `--emit-obj` содержит отладочную информацию; для `--freestanding` debug-секции не встраиваются |
 | `--protect` | `build`, `obj`, `listing`, `run` | включает усиленную защиту кода: случайный seed сборки, хеширование имён, единый шифрованный пул строк с ложными строками, мусорные байты и ложные ветви, полиморфные косвенные вызовы и таблицы в `.text`, runtime-перемаскировку таблиц случайным ключом, функции-обманки, скрытие тела `main`, fail-closed проверки дампа/отладчика и первых 8 байт точек входа, скрытую порчу ключей при вмешательстве; при обычной линковке добавляется `-s`; для `check` не имеет эффекта |
 | `-c` | `build` | сохраняет объектный файл рядом с исходником (`<имя>.o`) |
 | `--emit-obj <path>` | `build` | сохраняет объектный файл по указанному пути |
@@ -98,6 +101,26 @@ daqn help
 
 Каждый файл подключается один раз по каноническому пути.
 
+## Тесты и отладочная информация
+
+`daqn test` принимает один или несколько `.dqn`-файлов. Если в программе есть
+`main`, она запускается как обычная (код 0 = успех). Если `main` нет, компилятор
+ищет функции верхнего уровня `test_*` (0 параметров, возврат `void` или `i32`)
+в переданных root-файлах, генерирует временный `main` и запускает их по
+очереди. Для `i32`-тестов ненулевой результат считается ошибкой; `void`-тесты
+проходят, но при подключённом `std/test.dqn` учитывается `test_failures()`.
+Фильтр после `--` выбирает тесты, имя которых содержит подстроку. Команда
+возвращает число проваленных тестов; `--freestanding` для `test`
+не поддерживается.
+
+Флаг `-g`/`--debug` добавляет в листинг директивы `.loc <file> <line>` и
+формирует в ELF64-объекте секции `.debug_line` и `.rela.debug_line`
+(DWARF v4, 32-bit, только таблица строк). После линковки `readelf
+--debug-dump=decodedline` и `objdump --dwarf=decodedline` показывают
+соответствие адресов инструкций файлам и строкам. `--protect` линкует
+исполняемый файл с `-s`, поэтому отладочные секции в нём удаляются; при
+`daqn obj --protect -g` или `--emit-obj` они остаются в объектном файле.
+
 ## Переменные окружения
 
 | Переменная | Назначение |
@@ -123,6 +146,10 @@ daqn build app.dqn math.c -L ./lib -l helper -o app
 daqn obj module.dqn -o module.o
 daqn build main.dqn module.o -o app
 daqn listing examples/hello.dqn -o hello.lst
+daqn listing -g examples/hello.dqn -o hello.lst
+daqn test tests/tools/test_pass.dqn
+daqn test tests/tools/test_pass.dqn -- arithmetic
+daqn build -g examples/hello.dqn -o hello
 daqn build tests/fs/bare.dqn --freestanding --base 0x200000 -o bare
 daqn build examples/boot_sector.dqn --freestanding --format bin --base 0x7c00 -o boot.bin
 daqn build examples/multiboot_kernel.dqn --freestanding --multiboot1 --base 0x100000 -o kernel.elf
