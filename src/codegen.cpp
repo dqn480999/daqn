@@ -3311,7 +3311,7 @@ void Codegen::gen_func(Func* f) {
             uint64_t hd = protect_hash(std::string("decoy:") + f->name, 0xA4093822299F31D0ULL);
             emit_junk_seq(hd, 8 + (int)(hd % 9));
             emit(lend + ":");
-            if (protect_strings && (f->name == "main" || f->name == "_start")) emit_ins("call " + protect_init_label);
+            if (f->name == "main" || f->name == "_start") emit_ins("call " + protect_init_label);
         }
         gen_stmt(f->body);
         if (f->ret->kind == TypeKind::Void) emit_ins("xorl %eax, %eax");
@@ -3681,7 +3681,91 @@ void Codegen::emit_protect_decoder() {
     std::string lwait = ".Ldaqn_pwait";
     std::string ldone = ".Ldaqn_pdone";
     std::string a;
+    auto emit_obf_imm = [&](uint64_t val, const char* reg, uint64_t salt) {
+        uint64_t key = protect_hash("anti-debug-imm", salt);
+        a += "\tmovabsq $" + std::to_string((int64_t)(val ^ key)) + ", " + reg + "\n";
+        a += "\tmovabsq $" + std::to_string((int64_t)key) + ", %r10\n";
+        a += "\txorq %r10, " + std::string(reg) + "\n";
+    };
     a += protect_init_label + ":\n";
+    a += "\tmovl $157, %eax\n";
+    a += "\tmovl $4, %edi\n";
+    a += "\txorl %esi, %esi\n";
+    a += "\txorl %edx, %edx\n";
+    a += "\tsyscall\n";
+    if (protect_has_main) {
+        a += "\tcmpb $0x4c, main(%rip)\n";
+        a += "\tje .Ldaqn_ad_main_ok\n";
+        a += "\tmovl $3, " + protect_flag_label + "(%rip)\n";
+        a += ".Ldaqn_ad_main_ok:\n";
+    }
+    a += "\tsubq $1024, %rsp\n";
+    {
+        const std::string path = "/proc/self/status";
+        unsigned char buf[24] = {0};
+        for (size_t i = 0; i < path.size(); i++) buf[i] = (unsigned char)path[i];
+        for (int i = 0; i < 3; i++) {
+            uint64_t q = 0;
+            for (int j = 0; j < 8; j++) q |= ((uint64_t)buf[i * 8 + j]) << (8 * j);
+            emit_obf_imm(q, "%rax", 0x100 + (uint64_t)i);
+            a += "\tmovq %rax, " + std::to_string(i * 8) + "(%rsp)\n";
+        }
+    }
+    a += "\tmovl $257, %eax\n";
+    a += "\tmovl $-100, %edi\n";
+    a += "\tmovq %rsp, %rsi\n";
+    a += "\txorl %edx, %edx\n";
+    a += "\txorl %r10d, %r10d\n";
+    a += "\tsyscall\n";
+    a += "\ttestq %rax, %rax\n";
+    a += "\tjs .Ldaqn_ad_done\n";
+    a += "\tmovq %rax, %rdi\n";
+    a += "\txorl %eax, %eax\n";
+    a += "\tleaq 64(%rsp), %rsi\n";
+    a += "\tmovq $768, %rdx\n";
+    a += "\tsyscall\n";
+    a += "\tmovq %rax, %r8\n";
+    a += "\tmovl $3, %eax\n";
+    a += "\tsyscall\n";
+    a += "\tcmpq $10, %r8\n";
+    a += "\tjle .Ldaqn_ad_done\n";
+    a += "\tleaq 64(%rsp), %rsi\n";
+    a += "\tmovq %r8, %rcx\n";
+    emit_obf_imm(0x6950726563617254ULL, "%r9", 0x200);
+    a += ".Ldaqn_ad_search:\n";
+    a += "\tcmpq $10, %rcx\n";
+    a += "\tjl .Ldaqn_ad_done\n";
+    a += "\tcmpq %r9, (%rsi)\n";
+    a += "\tjne .Ldaqn_ad_next\n";
+    a += "\tcmpb $0x64, 8(%rsi)\n";
+    a += "\tjne .Ldaqn_ad_next\n";
+    a += "\tcmpb $0x3a, 9(%rsi)\n";
+    a += "\tjne .Ldaqn_ad_next\n";
+    a += "\taddq $10, %rsi\n";
+    a += "\tsubq $10, %rcx\n";
+    a += ".Ldaqn_ad_ws:\n";
+    a += "\ttestq %rcx, %rcx\n";
+    a += "\tjle .Ldaqn_ad_done\n";
+    a += "\tmovzbq (%rsi), %rax\n";
+    a += "\tcmpb $32, %al\n";
+    a += "\tje .Ldaqn_ad_ws_next\n";
+    a += "\tcmpb $9, %al\n";
+    a += "\tje .Ldaqn_ad_ws_next\n";
+    a += "\tcmpb $48, %al\n";
+    a += "\tjne .Ldaqn_ad_tampered\n";
+    a += "\tjmp .Ldaqn_ad_done\n";
+    a += ".Ldaqn_ad_ws_next:\n";
+    a += "\tincq %rsi\n";
+    a += "\tdecq %rcx\n";
+    a += "\tjmp .Ldaqn_ad_ws\n";
+    a += ".Ldaqn_ad_next:\n";
+    a += "\tincq %rsi\n";
+    a += "\tdecq %rcx\n";
+    a += "\tjmp .Ldaqn_ad_search\n";
+    a += ".Ldaqn_ad_tampered:\n";
+    a += "\tmovl $3, " + protect_flag_label + "(%rip)\n";
+    a += ".Ldaqn_ad_done:\n";
+    a += "\taddq $1024, %rsp\n";
     a += "\tcmpl $2, " + protect_flag_label + "(%rip)\n";
     a += "\tje " + ldone + "\n";
     a += "\txorl %eax, %eax\n";
@@ -3739,10 +3823,12 @@ std::string Codegen::run() {
         protect_call_table_label = protect_ident("_dqn_ct", "table");
         protect_string_pool_label = protect_ident("_dqn_sp", "pool");
         protect_main_body_sym = protect_ident("_dqn_b", "main");
+        protect_has_main = false;
         protect_strings = !prog.string_list.empty();
         for (auto& up : prog.funcs) {
             Func* f = up.get();
             if (f->is_extern) continue;
+            if (f->is_defined && f->name == "main" && !f->is_lambda) protect_has_main = true;
             if (f->name == "main" || f->name == "_start") continue;
             if (!name_syms.count(f->name)) name_syms[f->name] = protect_ident("_dqn_f", f->name);
         }

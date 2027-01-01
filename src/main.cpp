@@ -6,7 +6,7 @@
 #include <climits>
 #include <sys/stat.h>
 
-static const char* DAQN_VERSION = "0.37.0";
+static const char* DAQN_VERSION = "0.38.0";
 
 static std::string dir_of(const std::string& path) {
     size_t slash = path.find_last_of('/');

@@ -691,6 +691,7 @@ struct Codegen {
     std::string protect_call_table_label;
     std::string protect_string_pool_label;
     std::string protect_main_body_sym;
+    bool protect_has_main = false;
     uint64_t obfuscation_counter = 0;
     std::vector<Func*> protect_call_funcs;
     std::unordered_map<Func*, int> protect_call_slots;
