@@ -1007,6 +1007,93 @@ void Codegen::gen_syscall(Expr* e) {
     }
 }
 
+void Codegen::gen_tagged_init(Expr* e) {
+    Type* t = e->ty;
+    EnumDef* ed = e->edef;
+    int64_t off = alloc_temp(type_size(t), type_align(t));
+    int idx = e->variant;
+    if (idx >= 0 && idx <= INT32_MAX) {
+        emit_ins("movq $" + std::to_string(idx) + ", " + std::to_string(-off) + "(%rbp)");
+    } else {
+        emit_ins("movabsq $" + std::to_string(idx) + ", %rax");
+        emit_ins("movq %rax, " + std::to_string(-off) + "(%rbp)");
+    }
+    EnumDef::Item& item = ed->items[(size_t)idx];
+    for (size_t k = 0; k < e->args.size(); k++) {
+        Type* ft = item.field_tys[k];
+        int64_t foff = 8 + item.field_offsets[k];
+        emit_ins("leaq " + std::to_string(foff - off) + "(%rbp), %rax");
+        push_rax();
+        gen_store_to(ft, e->args[k]);
+    }
+    emit_ins("leaq " + std::to_string(-off) + "(%rbp), %rax");
+}
+
+void Codegen::gen_tagged_match(Stmt* s) {
+    Type* st = s->expr->ty;
+    int64_t obj = alloc_temp(type_size(st), type_align(st));
+    gen_expr(s->expr);
+    emit_ins("movq %rax, %rsi");
+    emit_ins("leaq " + std::to_string(-obj) + "(%rbp), %rdi");
+    emit_ins("movq $" + std::to_string(type_size(st)) + ", %rcx");
+    emit_ins("rep movsb");
+    std::string lend = new_label("match_end");
+    std::string lelse = new_label("match_else");
+    std::vector<std::string> labels;
+    for (size_t i = 0; i < s->bodies.size(); i++) labels.push_back(new_label("match_arm"));
+    for (size_t i = 0; i < s->tagged_arms.size(); i++) {
+        TaggedArm& arm = s->tagged_arms[i];
+        if (!arm.tagged) continue;
+        if (arm.wildcard) {
+            emit_ins("jmp " + labels[i]);
+        } else {
+            emit_ins("cmpq $" + std::to_string(arm.variant) + ", " + std::to_string(-obj) + "(%rbp)");
+            emit_ins("je " + labels[i]);
+        }
+    }
+    emit_ins("jmp " + (s->else_body ? lelse : lend));
+    for (size_t i = 0; i < s->bodies.size(); i++) {
+        emit(labels[i] + ":");
+        TaggedArm& arm = s->tagged_arms[i];
+        if (arm.tagged && !arm.wildcard) {
+            for (size_t k = 0; k < arm.binders.size(); k++) {
+                Var* v = arm.binders[k];
+                if (!v) continue;
+                int64_t disp = (8 + arm.binder_offsets[k]) - obj;
+                Type* ft = v->ty;
+                if (is_aggregate_type(ft)) {
+                    emit_ins("leaq " + std::to_string(disp) + "(%rbp), %rsi");
+                    emit_ins("leaq " + std::to_string(-v->offset) + "(%rbp), %rdi");
+                    emit_ins("movq $" + std::to_string(type_size(ft)) + ", %rcx");
+                    emit_ins("rep movsb");
+                } else if (is_ftype(ft)) {
+                    emit_ins(std::string("mov") + fsfx(ft) + " " + std::to_string(disp) + "(%rbp), %xmm0");
+                    emit_ins(std::string("mov") + fsfx(ft) + " %xmm0, " + local_addr(v));
+                } else {
+                    emit_load_mem_ins(out, ft, std::to_string(disp) + "(%rbp)");
+                    if (!v->reg.empty()) {
+                        emit_ins("movq %rax, " + v->reg);
+                    } else {
+                        int64_t sz = type_size(ft);
+                        std::string mem = local_addr(v);
+                        if (sz == 8) emit_ins("movq %rax, " + mem);
+                        else if (sz == 4) emit_ins("movl %eax, " + mem);
+                        else if (sz == 2) emit_ins("movw %ax, " + mem);
+                        else emit_ins("movb %al, " + mem);
+                    }
+                }
+            }
+        }
+        gen_stmt(s->bodies[i]);
+        emit_ins("jmp " + lend);
+    }
+    if (s->else_body) {
+        emit(lelse + ":");
+        gen_stmt(s->else_body);
+    }
+    emit(lend + ":");
+}
+
 void Codegen::gen_call(Expr* e) {
     Func* f = e->func;
     Type* ret_ty = f ? f->ret : e->ty;
@@ -2135,6 +2222,10 @@ void Codegen::gen_expr(Expr* e) {
             return;
         }
         case ExprKind::Member:
+            if (e->edef) {
+                gen_tagged_init(e);
+                return;
+            }
             gen_addr(e);
             load_from_rax(e->ty);
             return;
@@ -2177,7 +2268,8 @@ void Codegen::gen_expr(Expr* e) {
             gen_assign(e);
             return;
         case ExprKind::Call:
-            if (e->is_syscall) gen_syscall(e);
+            if (e->edef) gen_tagged_init(e);
+            else if (e->is_syscall) gen_syscall(e);
             else gen_call(e);
             return;
         case ExprKind::SliceExpr: {
@@ -2830,6 +2922,11 @@ void Codegen::gen_stmt(Stmt* s) {
             emit_ins("jmp " + loop_continue_label());
             return;
         case StmtKind::Match: {
+            if (s->expr->ty && s->expr->ty->kind == TypeKind::Struct && s->expr->ty->sdef &&
+                s->expr->ty->sdef->enum_def && s->expr->ty->sdef->enum_def->is_tagged) {
+                gen_tagged_match(s);
+                return;
+            }
             gen_expr(s->expr);
             int64_t slot = alloc_temp(8, 8);
             emit_ins("movq %rax, " + std::to_string(-slot) + "(%rbp)");

@@ -1,0 +1,10 @@
+enum Expr { Int(i64), Pair(i64, i64), Unit }
+
+fn main() -> i32 {
+    let e: Expr = Expr.Int(1);
+    match e {
+        Expr.Int(x, y) => { let a: i64 = x + y; }
+        _ => { }
+    }
+    return 0;
+}

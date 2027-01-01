@@ -577,9 +577,25 @@ void Parser::parse_enum(SourceLoc loc) {
     auto ed = std::make_unique<EnumDef>();
     ed->name = name.text;
     ed->loc = name.loc;
+    if (at(TokKind::Lt)) {
+        next();
+        for (;;) {
+            Token tp = expect(TokKind::Ident, "type parameter name");
+            for (const auto& existing : ed->type_params) {
+                if (existing == tp.text) fail(tp.loc, "duplicate type parameter '" + tp.text + "'");
+            }
+            ed->type_params.push_back(tp.text);
+            if (accept(TokKind::Comma)) continue;
+            break;
+        }
+        if (!accept_gt()) fail(peek().loc, "expected '>' after type parameters");
+        if (ed->type_params.empty()) fail(name.loc, "empty type parameter list");
+        ed->is_generic = true;
+    }
     if (accept(TokKind::Colon)) ed->type_node = parse_type();
     expect(TokKind::LBrace, "'{' to open enum body");
     std::unordered_set<std::string> seen;
+    bool any_parens = false;
     while (!at(TokKind::RBrace)) {
         if (at(TokKind::End)) error_here("unterminated enum definition");
         Token iname = expect(TokKind::Ident, "enum member name");
@@ -588,6 +604,18 @@ void Parser::parse_enum(SourceLoc loc) {
         EnumDef::Item item;
         item.name = iname.text;
         item.loc = iname.loc;
+        if (accept(TokKind::LParen)) {
+            item.has_parens = true;
+            any_parens = true;
+            if (!at(TokKind::RParen)) {
+                for (;;) {
+                    item.field_tns.push_back(parse_type());
+                    if (accept(TokKind::Comma)) continue;
+                    break;
+                }
+            }
+            expect(TokKind::RParen, "')' after variant payload types");
+        }
         if (accept(TokKind::Eq)) {
             item.expr = parse_expr();
             item.has_value = true;
@@ -600,6 +628,15 @@ void Parser::parse_enum(SourceLoc loc) {
     expect(TokKind::RBrace, "'}' to close enum body");
     accept(TokKind::Semi);
     if (ed->items.empty()) fail(name.loc, "enum '" + name.text + "' must have at least one member");
+    ed->is_tagged = ed->is_generic || any_parens;
+    if (ed->is_tagged) {
+        if (ed->type_node) fail(name.loc, "tagged enum '" + ed->name + "' cannot have an integer underlying type");
+        for (auto& item : ed->items) {
+            if (item.has_value) fail(item.loc, "tagged enum variant '" + item.name + "' cannot have an explicit value");
+        }
+    } else if (ed->is_generic) {
+        fail(name.loc, "generic enum '" + ed->name + "' must be tagged");
+    }
     if (prog.struct_map.count(ed->name) || prog.generic_struct_map.count(ed->name) || prog.alias_map.count(ed->name) || prog.generic_alias_map.count(ed->name) || prog.enum_map.count(ed->name)) {
         fail(name.loc, "duplicate type name '" + ed->name + "'");
     }

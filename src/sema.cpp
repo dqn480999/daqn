@@ -99,6 +99,136 @@ static std::string method_short_name(const std::string& full) {
     return dot == std::string::npos ? full : full.substr(dot + 1);
 }
 
+EnumDef* Sema::instantiate_enum(EnumDef* gen, const std::vector<Type*>& args, SourceLoc loc) {
+    if (args.size() != gen->type_params.size()) {
+        fail(loc, "generic enum '" + gen->name + "' expects " + std::to_string(gen->type_params.size()) + " type arguments, got " + std::to_string(args.size()));
+    }
+    std::string key = gen->name;
+    for (Type* a : args) key += "$" + mangle_type(a);
+    auto cit = enum_inst_cache.find(key);
+    if (cit != enum_inst_cache.end()) return cit->second;
+    auto up = std::make_unique<EnumDef>();
+    EnumDef* inst = up.get();
+    inst->name = key;
+    inst->loc = gen->loc;
+    inst->is_tagged = true;
+    inst->is_generic = false;
+    inst->type_params = gen->type_params;
+    inst->generic_origin = gen;
+    inst->type_args = args;
+    for (size_t i = 0; i < args.size(); i++) inst->subst[gen->type_params[i]] = args[i];
+    for (const auto& it : gen->items) {
+        EnumDef::Item ni;
+        ni.name = it.name;
+        ni.loc = it.loc;
+        ni.has_parens = it.has_parens;
+        ni.field_tns = it.field_tns;
+        inst->items.push_back(ni);
+    }
+    enum_inst_cache[key] = inst;
+    prog.enum_insts.push_back(std::move(up));
+    resolve_tagged_enum(inst, inst->subst, loc);
+    return inst;
+}
+
+void Sema::resolve_tagged_enum(EnumDef* ed, const std::unordered_map<std::string, Type*>& subst, SourceLoc loc) {
+    if (ed->sdef && ed->resolved) return;
+    auto saved_subst = type_subst;
+    type_subst = subst;
+    if (!ed->sdef) {
+        auto sd = std::make_unique<StructDef>();
+        sd->name = ed->name;
+        sd->loc = ed->loc;
+        sd->enum_def = ed;
+        sd->resolved = true;
+        sd->align = 8;
+        sd->size = 8;
+        prog.structs.push_back(std::move(sd));
+        ed->sdef = prog.structs.back().get();
+        auto t = std::make_unique<Type>();
+        t->kind = TypeKind::Struct;
+        t->sdef = ed->sdef;
+        ed->sdef->ty = t.get();
+        owned_struct_types.push_back(std::move(t));
+        ed->ty = ed->sdef->ty;
+    }
+    if (ed->sdef->resolving) {
+        type_subst = saved_subst;
+        fail(loc, "tagged enum '" + ed->name + "' contains itself by value");
+    }
+    ed->sdef->resolving = true;
+    int64_t max_payload = 0;
+    int64_t max_align = 1;
+    for (auto& item : ed->items) {
+        item.field_tys.clear();
+        item.field_offsets.clear();
+        int64_t off = 0;
+        for (TypeNode* tn : item.field_tns) {
+            Type* ft = resolve_type(tn);
+            if (ft->kind == TypeKind::Void) {
+                type_subst = saved_subst;
+                fail(tn->loc, "variant '" + item.name + "' field cannot have type void");
+            }
+            int64_t fa = type_align(ft);
+            int64_t fs = type_size(ft);
+            off = (off + fa - 1) / fa * fa;
+            item.field_tys.push_back(ft);
+            item.field_offsets.push_back(off);
+            off += fs;
+            if (fa > max_align) max_align = fa;
+        }
+        if (off > max_payload) max_payload = off;
+    }
+    type_subst = saved_subst;
+    int64_t align = max_align > 8 ? max_align : 8;
+    int64_t size = 8 + max_payload;
+    size = (size + align - 1) / align * align;
+    StructDef* sd = ed->sdef;
+    sd->fields.clear();
+    Field tagf;
+    tagf.name = "$tag";
+    tagf.loc = ed->loc;
+    tagf.ty = ty_int(true, 64);
+    tagf.offset = 0;
+    sd->fields.push_back(tagf);
+    if (max_payload > 0) {
+        Field pf;
+        pf.name = "$payload";
+        pf.loc = ed->loc;
+        pf.ty = make_array(ty_int(false, 8), max_payload);
+        pf.offset = 8;
+        sd->fields.push_back(pf);
+    }
+    sd->align = align;
+    sd->size = size;
+    sd->resolved = true;
+    sd->resolving = false;
+    ed->resolved = true;
+    ed->ty = sd->ty;
+}
+
+EnumDef* Sema::resolve_enum_ref(const std::string& name, const std::vector<TypeNode*>& type_args, SourceLoc loc) {
+    auto it = prog.enum_map.find(name);
+    if (it == prog.enum_map.end()) fail(loc, "unknown enum '" + name + "'");
+    EnumDef* ed = it->second;
+    if (ed->is_generic) {
+        if (type_args.empty()) fail(loc, "generic enum '" + name + "' requires type arguments, use " + name + "<...>");
+        if (type_args.size() != ed->type_params.size()) {
+            fail(loc, "generic enum '" + name + "' expects " + std::to_string(ed->type_params.size()) + " type arguments, got " + std::to_string(type_args.size()));
+        }
+        std::vector<Type*> args;
+        for (TypeNode* at : type_args) {
+            Type* aty = resolve_type(at);
+            if (aty->kind == TypeKind::Void) fail(at->loc, "generic enum argument cannot be void");
+            args.push_back(aty);
+        }
+        return instantiate_enum(ed, args, loc);
+    }
+    if (!type_args.empty()) fail(loc, "enum '" + name + "' is not generic");
+    if (ed->is_tagged) resolve_tagged_enum(ed, {}, ed->loc);
+    return ed;
+}
+
 Type* Sema::resolve_struct(StructDef* sd) {
     if (sd->resolved) return sd->ty;
     if (!sd->ty) {
@@ -618,6 +748,11 @@ Type* Sema::resolve_type(TypeNode* tn) {
                     if (sit != prog.struct_map.end() && sit->second->resolving && sit->second->ty) {
                         return make_ptr(sit->second->ty);
                     }
+                    auto eit = prog.enum_map.find(bn);
+                    if (eit != prog.enum_map.end() && eit->second->is_tagged && eit->second->sdef &&
+                        eit->second->sdef->resolving && eit->second->ty) {
+                        return make_ptr(eit->second->ty);
+                    }
                 }
             }
             Type* b = resolve_type(tn->base);
@@ -667,6 +802,11 @@ Type* Sema::resolve_type(TypeNode* tn) {
             if (n == "u32") return ty_int(false, 32);
             if (n == "u64") return ty_int(false, 64);
             if (!tn->type_args.empty()) {
+                auto geit = prog.enum_map.find(n);
+                if (geit != prog.enum_map.end() && geit->second->is_generic) {
+                    EnumDef* ed = resolve_enum_ref(n, tn->type_args, tn->loc);
+                    return ed->ty;
+                }
                 auto git = prog.generic_struct_map.find(n);
                 if (git == prog.generic_struct_map.end()) {
                     auto agit = prog.generic_alias_map.find(n);
@@ -723,8 +863,14 @@ Type* Sema::resolve_type(TypeNode* tn) {
             if (sit != prog.struct_map.end()) return resolve_struct(sit->second);
             auto eit = prog.enum_map.find(n);
             if (eit != prog.enum_map.end()) {
-                if (!eit->second->ty) fail(tn->loc, "enum '" + n + "' is not resolved");
-                return eit->second->ty;
+                EnumDef* ed = eit->second;
+                if (ed->is_generic) fail(tn->loc, "generic enum '" + n + "' requires type arguments, use " + n + "<...>");
+                if (ed->is_tagged) {
+                    resolve_tagged_enum(ed, {}, ed->loc);
+                    return ed->ty;
+                }
+                if (!ed->ty) fail(tn->loc, "enum '" + n + "' is not resolved");
+                return ed->ty;
             }
             auto ait = prog.alias_map.find(n);
             if (ait != prog.alias_map.end()) {
@@ -767,16 +913,21 @@ void Sema::resolve_enum_values(EnumDef* ed) {
 
 void Sema::register_structs_and_aliases() {
     for (auto& it : prog.items) {
-        if (it.kind == ItemKind::Struct && !it.sdef->is_generic) resolve_struct(it.sdef);
-    }
-    for (auto& it : prog.items) {
         if (it.kind == ItemKind::Enum) {
             EnumDef* ed = it.edef;
+            if (ed->is_generic) continue;
+            if (ed->is_tagged) {
+                resolve_tagged_enum(ed, {}, ed->loc);
+                continue;
+            }
             ed->ty = ed->type_node ? resolve_type(ed->type_node) : ty_int(true, 64);
             if (ed->ty->kind != TypeKind::Int) {
                 fail(ed->loc, "enum '" + ed->name + "' must have an integer underlying type, got " + type_name(ed->ty));
             }
         }
+    }
+    for (auto& it : prog.items) {
+        if (it.kind == ItemKind::Struct && !it.sdef->is_generic) resolve_struct(it.sdef);
     }
     for (auto& it : prog.items) {
         if (it.kind == ItemKind::Alias) {
@@ -896,7 +1047,11 @@ void Sema::collect_toplevel() {
             v->resolved = true;
             prog.consts.push_back(v);
         } else if (it.kind == ItemKind::Enum) {
-            resolve_enum_values(it.edef);
+            if (it.edef->is_tagged || it.edef->is_generic) {
+                // tagged enums have no integer member values
+            } else {
+                resolve_enum_values(it.edef);
+            }
         } else if (it.kind == ItemKind::Global) {
             Var* v = it.var;
             if (v->is_extern) {
@@ -1484,11 +1639,22 @@ bool Sema::unify_type(TypeNode* tn, Type* actual, Func* gen, std::unordered_map<
             return true;
         }
         if (!tn->type_args.empty()) {
-            if (actual->kind != TypeKind::Struct || !actual->sdef || !actual->sdef->generic_origin) return false;
-            if (actual->sdef->generic_origin->name != tn->name) return false;
-            if (actual->sdef->type_args.size() != tn->type_args.size()) return false;
+            if (actual->kind != TypeKind::Struct || !actual->sdef) return false;
+            std::string origin_name;
+            const std::vector<Type*>* actual_args = nullptr;
+            if (actual->sdef->generic_origin) {
+                origin_name = actual->sdef->generic_origin->name;
+                actual_args = &actual->sdef->type_args;
+            } else if (actual->sdef->enum_def && actual->sdef->enum_def->generic_origin) {
+                origin_name = actual->sdef->enum_def->generic_origin->name;
+                actual_args = &actual->sdef->enum_def->type_args;
+            } else {
+                return false;
+            }
+            if (origin_name != tn->name) return false;
+            if (actual_args->size() != tn->type_args.size()) return false;
             for (size_t i = 0; i < tn->type_args.size(); i++) {
-                if (!unify_type(tn->type_args[i], actual->sdef->type_args[i], gen, subst, loc, fill_only)) return false;
+                if (!unify_type(tn->type_args[i], (*actual_args)[i], gen, subst, loc, fill_only)) return false;
             }
             return true;
         }
@@ -1763,6 +1929,37 @@ void Sema::check_call(Expr* e) {
     if (e->lhs->kind == ExprKind::Member) {
         Expr* m = e->lhs;
         if (m->lhs->kind == ExprKind::Ident && !lookup_var(m->lhs->name)) {
+            auto teit = prog.enum_map.find(m->lhs->name);
+            if (teit != prog.enum_map.end() && teit->second->is_tagged) {
+                EnumDef* ed = resolve_enum_ref(m->lhs->name, m->type_args, m->loc);
+                if (!e->type_args.empty()) fail(e->loc, "variant constructor cannot take type arguments");
+                for (const auto& nm : e->arg_names) {
+                    if (!nm.empty()) fail(e->loc, "named arguments are not supported for variant constructors");
+                }
+                int idx = -1;
+                for (size_t i = 0; i < ed->items.size(); i++) {
+                    if (ed->items[i].name == m->name) { idx = (int)i; break; }
+                }
+                std::string ename = ed->generic_origin ? ed->generic_origin->name : ed->name;
+                if (idx < 0) fail(m->loc, "enum '" + ename + "' has no variant '" + m->name + "'");
+                EnumDef::Item& item = ed->items[idx];
+                if (e->args.size() != item.field_tys.size()) {
+                    fail(e->loc, "variant '" + ename + "." + item.name + "' expects " + std::to_string(item.field_tys.size()) +
+                                     " payload field(s), got " + std::to_string(e->args.size()));
+                }
+                for (size_t k = 0; k < e->args.size(); k++) {
+                    check_expr(e->args[k], item.field_tys[k], "variant field");
+                }
+                e->edef = ed;
+                e->variant = idx;
+                e->ty = ed->ty;
+                e->func = nullptr;
+                e->indirect = false;
+                e->recv = nullptr;
+                e->recv_mode = 0;
+                e->lvalue = false;
+                return;
+            }
             StructDef* sd = nullptr;
             if (!m->type_args.empty()) {
                 auto git = prog.generic_struct_map.find(m->lhs->name);
@@ -2247,6 +2444,25 @@ Type* Sema::check_expr_raw(Expr* e) {
         case ExprKind::Member: {
             if (e->lhs->kind == ExprKind::Ident && !lookup_var(e->lhs->name)) {
                 auto eit = prog.enum_map.find(e->lhs->name);
+                if (eit != prog.enum_map.end() && eit->second->is_tagged) {
+                    EnumDef* ed = resolve_enum_ref(e->lhs->name, e->type_args, e->loc);
+                    int idx = -1;
+                    for (size_t i = 0; i < ed->items.size(); i++) {
+                        if (ed->items[i].name == e->name) { idx = (int)i; break; }
+                    }
+                    std::string ename = ed->generic_origin ? ed->generic_origin->name : ed->name;
+                    if (idx < 0) fail(e->loc, "enum '" + ename + "' has no variant '" + e->name + "'");
+                    EnumDef::Item& item = ed->items[idx];
+                    if (!item.field_tys.empty()) {
+                        fail(e->loc, "variant '" + ename + "." + item.name + "' requires " + std::to_string(item.field_tys.size()) +
+                                         " payload field(s); construct it as " + ename + "." + item.name + "(...)");
+                    }
+                    e->edef = ed;
+                    e->variant = idx;
+                    e->ty = ed->ty;
+                    e->lvalue = false;
+                    return e->ty;
+                }
                 if (eit != prog.enum_map.end()) {
                     EnumDef* ed = eit->second;
                     if (!ed->resolved && ed != cur_enum) fail(e->loc, "values of enum '" + ed->name + "' are not available here; enums are evaluated in declaration order");
@@ -2882,6 +3098,11 @@ bool Sema::stmt_returns(Stmt* s) {
         case StmtKind::If:
             return s->then_s && s->else_s && stmt_returns(s->then_s) && stmt_returns(s->else_s);
         case StmtKind::Match: {
+            if (!s->tagged_arms.empty()) {
+                if (s->else_body && !stmt_returns(s->else_body)) return false;
+                for (Stmt* b : s->bodies) if (!stmt_returns(b)) return false;
+                return true;
+            }
             if (!s->else_body) return false;
             if (!stmt_returns(s->else_body)) return false;
             for (Stmt* b : s->bodies) if (!stmt_returns(b)) return false;
@@ -2894,6 +3115,104 @@ bool Sema::stmt_returns(Stmt* s) {
             return false;
         default:
             return false;
+    }
+}
+
+void Sema::check_tagged_match(Stmt* s, Type* st) {
+    EnumDef* ed = st->sdef->enum_def;
+    std::string ename = ed->generic_origin ? ed->generic_origin->name : ed->name;
+    s->tagged_arms.assign(s->patterns.size(), TaggedArm{});
+    std::vector<bool> covered(ed->items.size(), false);
+    bool has_wildcard = false;
+    auto pattern_enum_matches = [&](const std::string& nm, const std::vector<TypeNode*>& targs, SourceLoc loc) -> bool {
+        if (nm == ed->name) {
+            if (!targs.empty()) fail(loc, "enum '" + nm + "' is not generic");
+            return true;
+        }
+        if (ed->generic_origin && nm == ed->generic_origin->name) {
+            if (targs.empty()) return true;
+            EnumDef* ped = resolve_enum_ref(nm, targs, loc);
+            if (!type_eq(ped->ty, st)) {
+                fail(loc, "match pattern enum '" + nm + "' does not match matched enum type " + type_name(st));
+            }
+            return true;
+        }
+        return false;
+    };
+    for (size_t i = 0; i < s->patterns.size(); i++) {
+        if (s->patterns[i].size() != 1 || (i < s->ranges.size() && !s->ranges[i].empty())) {
+            fail(s->bodies[i]->loc, "tagged enum match arm must have exactly one variant pattern");
+        }
+        if (i < s->ranges.size() && !s->ranges[i].empty()) {
+            fail(s->ranges[i][0].first->loc, "range patterns are not supported for tagged enums");
+        }
+        Expr* pat = s->patterns[i][0];
+        TaggedArm& arm = s->tagged_arms[i];
+        arm.edef = ed;
+        if (pat->kind == ExprKind::Ident && pat->name == "_" && !lookup_var("_")) {
+            arm.tagged = true;
+            arm.wildcard = true;
+            has_wildcard = true;
+            push_scope();
+            check_block(s->bodies[i]);
+            pop_scope();
+            continue;
+        }
+        Expr* base = nullptr;
+        Expr* member = nullptr;
+        std::vector<Expr*> binder_exprs;
+        if (pat->kind == ExprKind::Member && pat->lhs->kind == ExprKind::Ident) {
+            base = pat->lhs;
+            member = pat;
+        } else if (pat->kind == ExprKind::Call && pat->lhs->kind == ExprKind::Member && pat->lhs->lhs->kind == ExprKind::Ident) {
+            base = pat->lhs->lhs;
+            member = pat->lhs;
+            binder_exprs = pat->args;
+            if (!pat->type_args.empty()) fail(pat->loc, "unexpected type arguments on variant pattern");
+        } else {
+            fail(pat->loc, "invalid pattern for tagged enum '" + ename + "': expected Enum.Variant, Enum.Variant(...) or '_'");
+        }
+        if (!pattern_enum_matches(base->name, member->type_args, pat->loc)) {
+            fail(pat->loc, "pattern enum '" + base->name + "' does not match matched enum type '" + ename + "'");
+        }
+        int idx = -1;
+        for (size_t j = 0; j < ed->items.size(); j++) {
+            if (ed->items[j].name == member->name) { idx = (int)j; break; }
+        }
+        if (idx < 0) fail(member->loc, "enum '" + ename + "' has no variant '" + member->name + "'");
+        if (covered[idx]) fail(member->loc, "duplicate match variant '" + ename + "." + member->name + "'");
+        covered[idx] = true;
+        EnumDef::Item& item = ed->items[idx];
+        if (binder_exprs.size() != item.field_tys.size()) {
+            fail(member->loc, "variant '" + ename + "." + item.name + "' expects " + std::to_string(item.field_tys.size()) +
+                                  " binding(s), got " + std::to_string(binder_exprs.size()));
+        }
+        arm.tagged = true;
+        arm.variant = idx;
+        arm.binder_offsets = item.field_offsets;
+        push_scope();
+        for (size_t k = 0; k < binder_exprs.size(); k++) {
+            Expr* be = binder_exprs[k];
+            if (be->kind != ExprKind::Ident) fail(be->loc, "variant binding must be an identifier or '_'");
+            if (be->name == "_" && !lookup_var("_")) {
+                arm.binders.push_back(nullptr);
+                continue;
+            }
+            if (scopes.back().count(be->name)) fail(be->loc, "duplicate binding '" + be->name + "' in match arm");
+            Var* v = new_local("$m_" + be->name, item.field_tys[k], false, be->loc, false, ConstValue{});
+            scopes.back()[be->name] = v;
+            arm.binders.push_back(v);
+        }
+        check_block(s->bodies[i]);
+        pop_scope();
+    }
+    if (s->else_body) check_block(s->else_body);
+    if (!has_wildcard && !s->else_body) {
+        for (size_t j = 0; j < ed->items.size(); j++) {
+            if (!covered[j]) {
+                fail(s->loc, "non-exhaustive match on enum '" + ename + "': missing variant '" + ed->items[j].name + "'");
+            }
+        }
     }
 }
 
@@ -2979,8 +3298,12 @@ void Sema::check_stmt(Stmt* s) {
                 coerce_untyped(s->expr, ty_int(true, 64));
                 st = s->expr->ty;
             }
+            if (st->kind == TypeKind::Struct && st->sdef && st->sdef->enum_def && st->sdef->enum_def->is_tagged) {
+                check_tagged_match(s, st);
+                return;
+            }
             if (st->kind != TypeKind::Int && st->kind != TypeKind::Bool) {
-                fail(s->expr->loc, "match requires an integer or bool value, got " + type_name(st));
+                fail(s->expr->loc, "match requires an integer, bool or tagged enum value, got " + type_name(st));
             }
             for (size_t i = 0; i < s->patterns.size(); i++) {
                 for (Expr* pat : s->patterns[i]) {

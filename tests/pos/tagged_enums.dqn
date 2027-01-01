@@ -1,0 +1,176 @@
+import "std/io.dqn";
+
+type Point = struct {
+    x: i64,
+    y: i64,
+};
+
+class Boxed {
+    label: i64,
+    value: Expr,
+
+    fn make(label: i64, value: Expr) -> Boxed {
+        return Boxed { label: label, value: value };
+    }
+
+    fn eval(self) const -> i64 {
+        match self.value {
+            Expr.Int(x) => { return self.label + x; }
+            Expr.Pair(a, b) => { return self.label + a * b; }
+            Expr.Unit => { return self.label; }
+        }
+    }
+}
+
+enum Expr {
+    Int(i64),
+    Pair(i64, i64),
+    Unit
+}
+
+enum Val {
+    Num(i64),
+    Point(Point),
+    Arr([i64; 3]),
+    Slice([]i64),
+    Empty
+}
+
+enum Color { Red, Green = 5, Blue }
+
+enum Either<A, B> {
+    Left(A),
+    Right(B)
+}
+
+enum Opt<T> {
+    None,
+    Some(T)
+}
+
+enum Tree {
+    Leaf(i64),
+    Node(*Tree, *Tree),
+    Nil
+}
+
+fn eval_expr(e: Expr) -> i64 {
+    match e {
+        Expr.Int(x) => { return x * 2; }
+        Expr.Pair(a, b) => { return a + b; }
+        Expr.Unit => { return 7; }
+    }
+}
+
+fn eval_val(v: Val) -> i64 {
+    match v {
+        Val.Num(n) => { return n; }
+        Val.Point(p) => { return p.x * 10 + p.y; }
+        Val.Arr(a) => { return a[0] + a[1] + a[2]; }
+        Val.Slice(s) => { return s[0] + s[1]; }
+        Val.Empty => { return 0; }
+    }
+}
+
+fn show_either(e: Either<i64, i64>) -> i64 {
+    match e {
+        Either.Left(x) => { return x; }
+        Either.Right(y) => { return y * 10; }
+    }
+}
+
+fn unwrap_opt<T>(o: Opt<T>, fallback: T) -> T {
+    match o {
+        Opt.Some(v) => { return v; }
+        Opt.None => { return fallback; }
+    }
+}
+
+fn sum_tree(t: Tree) -> i64 {
+    match t {
+        Tree.Leaf(v) => { return v; }
+        Tree.Node(l, r) => { return sum_tree(*l) + sum_tree(*r); }
+        Tree.Nil => { return 0; }
+    }
+}
+
+fn make_side() -> Expr {
+    println("once");
+    return Expr.Pair(4, 5);
+}
+
+fn main() -> i32 {
+    let a = Expr.Int(21);
+    let b = Expr.Pair(10, 20);
+    let c = Expr.Unit();
+    let d = Expr.Unit;
+    println_i64(eval_expr(a));
+    println_i64(eval_expr(b));
+    println_i64(eval_expr(c));
+    println_i64(eval_expr(d));
+
+    match make_side() {
+        Expr.Pair(x, y) => { println_i64(x + y); }
+        _ => { println("bad"); }
+    }
+    match a {
+        Expr.Int(x) => { println_i64(x); }
+        else => { println("bad"); }
+    }
+
+    let arr: [Expr; 3] = [Expr.Int(1), Expr.Pair(2, 3), Expr.Unit];
+    let mut total: i64 = 0;
+    for i in 0..3 {
+        match arr[i] {
+            Expr.Int(x) => { total += x; }
+            Expr.Pair(x, y) => { total += x + y; }
+            Expr.Unit => { total += 100; }
+        }
+    }
+    println_i64(total);
+
+    let p: Point = Point { x: 3, y: 4 };
+    println_i64(eval_val(Val.Point(p)));
+    let nums: [i64; 3] = [1, 2, 3];
+    println_i64(eval_val(Val.Arr(nums)));
+    let mut data: [i64; 4] = [10, 20, 30, 40];
+    println_i64(eval_val(Val.Slice(data[1..4])));
+    println_i64(eval_val(Val.Num(99)));
+    println_i64(eval_val(Val.Empty));
+
+    let bx = Boxed.make(100, Expr.Pair(3, 4));
+    println_i64(bx.eval());
+    let b2 = Boxed.make(5, Expr.Unit);
+    println_i64(b2.eval());
+
+    let l1 = Tree.Leaf(10);
+    let l2 = Tree.Leaf(20);
+    let n = Tree.Node(&l1, &l2);
+    println_i64(sum_tree(n));
+    println_i64(sum_tree(Tree.Nil));
+
+    let e1: Either<i64, i64> = Either<i64, i64>.Left(5);
+    let e2: Either<i64, i64> = Either<i64, i64>.Right(7);
+    println_i64(show_either(e1));
+    println_i64(show_either(e2));
+    let o: Opt<i64> = Opt<i64>.Some(9);
+    match o {
+        Opt.Some(v) => { println_i64(v); }
+        Opt.None => { println("none"); }
+    }
+    println_i64(unwrap_opt(Opt<i64>.Some(11), 0));
+    println_i64(unwrap_opt(Opt<i64>.None, 12));
+
+    let col: Color = Color.Blue;
+    println_i64(col as i64);
+    match col {
+        Color.Red => { println("red"); }
+        Color.Green => { println("green"); }
+        Color.Blue => { println("blue"); }
+    }
+
+    println_i64(sizeof(Expr) as i64);
+    println_i64(sizeof(Val) as i64);
+    println_i64(sizeof(Either<i64, i64>) as i64);
+    return 0;
+}
