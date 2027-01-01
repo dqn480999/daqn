@@ -261,6 +261,17 @@ Type* Sema::resolve_struct(StructDef* sd) {
         sd->size = sd->packed ? offset : (offset + max_align - 1) / max_align * max_align;
         if (sd->size == 0) sd->size = 1;
     }
+    if (sd->has_vtable) {
+        if (base) sd->abstract_methods = base->abstract_methods;
+        StructDef* msrc = (sd->is_instantiation && sd->generic_origin) ? sd->generic_origin : sd;
+        for (const auto& kv : msrc->methods) {
+            Func* m = kv.second;
+            if (!m->is_instance) continue;
+            if (!m->body) sd->abstract_methods.insert(kv.first);
+            else sd->abstract_methods.erase(kv.first);
+        }
+        sd->is_abstract = !sd->abstract_methods.empty();
+    }
     sd->resolved = true;
     sd->resolving = false;
     if (sd->has_vtable) prepare_vtable(sd);
@@ -851,7 +862,7 @@ void Sema::collect_toplevel() {
         }
     }
     for (auto& f : prog.funcs) {
-        f->ret_agg = f->is_defined && type_is_aggregate(f->ret);
+        f->ret_agg = type_is_aggregate(f->ret);
         f->has_agg_param = false;
         if (f->is_defined) {
             for (auto& p : f->params) {
@@ -1834,6 +1845,9 @@ void Sema::check_call(Expr* e) {
                 e->func = f;
                 e->recv_mode = e->recv ? e->recv_mode : 0;
                 bool from_super = m->lhs && m->lhs->kind == ExprKind::Cast && m->lhs->super_recv;
+                if (from_super && !f->body) {
+                    fail(m->loc, "cannot call abstract method '" + m->name + "' directly through super");
+                }
                 if (!from_super && sd->has_vtable) {
                     auto vit = sd->vtable_index.find(m->name);
                     if (vit != sd->vtable_index.end()) {
@@ -2275,6 +2289,7 @@ Type* Sema::check_expr_raw(Expr* e) {
             }
             resolve_struct(sd);
             if (sd->is_interface) fail(e->loc, "cannot create a literal of interface type '" + sd->name + "'");
+            if (sd->is_class && sd->is_abstract) fail(e->loc, "cannot create a literal of abstract class '" + sd->name + "'");
             bool any_default = false;
             for (const auto& fld : sd->fields) if (fld.default_expr) any_default = true;
             if ((!any_default && e->args.size() != sd->fields.size()) || e->args.size() > sd->fields.size()) {
@@ -3457,21 +3472,44 @@ void Sema::finalize_vtables() {
         for (size_t i = 0; i < sd->vtable_names.size(); i++) {
             const std::string& name = sd->vtable_names[i];
             Func* own = nullptr;
+            Func* decl = nullptr;
             auto mit = src->methods.find(name);
             if (mit != src->methods.end()) {
-                if (sd->is_instantiation && sd->generic_origin) own = instantiate_class_method(sd, name);
-                else own = mit->second;
+                decl = mit->second;
+                if (decl->body) {
+                    if (sd->is_instantiation && sd->generic_origin) own = instantiate_class_method(sd, name);
+                    else own = decl;
+                }
             }
             if (own) {
-                if (sd->base && sd->base->has_vtable && i < sd->base->vtable_funcs.size() && sd->base->vtable_funcs[i]) {
-                    if (!virtual_signature_matches(sd->base->vtable_funcs[i], own)) {
+                if (sd->base) {
+                    Func* bcheck = nullptr;
+                    if (sd->base->has_vtable && i < sd->base->vtable_funcs.size() && sd->base->vtable_funcs[i]) {
+                        bcheck = sd->base->vtable_funcs[i];
+                    } else {
+                        StructDef* btarget = nullptr;
+                        bcheck = lookup_method_template(sd->base, name, &btarget);
+                    }
+                    if (bcheck && !virtual_signature_matches(bcheck, own)) {
                         fail(own->loc, "method '" + name + "' of class '" + sd->name + "' overrides a virtual method with an incompatible signature");
                     }
                 }
                 sd->vtable_funcs[i] = own;
+            } else if (mit != src->methods.end()) {
+                if (decl && sd->base) {
+                    StructDef* btarget = nullptr;
+                    Func* bdecl = lookup_method_template(sd->base, name, &btarget);
+                    if (bdecl && !virtual_signature_matches(bdecl, decl)) {
+                        fail(decl->loc, "method '" + name + "' of class '" + sd->name + "' overrides a virtual method with an incompatible signature");
+                    }
+                }
+                sd->vtable_funcs[i] = nullptr;
             } else if (sd->base && sd->base->has_vtable && i < sd->base->vtable_funcs.size() && sd->base->vtable_funcs[i]) {
                 sd->vtable_funcs[i] = sd->base->vtable_funcs[i];
             } else {
+                sd->vtable_funcs[i] = nullptr;
+            }
+            if (!sd->vtable_funcs[i] && !sd->abstract_methods.count(name)) {
                 fail(sd->loc, "virtual method '" + name + "' of class '" + sd->name + "' has no implementation");
             }
         }
@@ -3482,7 +3520,7 @@ void Sema::finalize_vtables() {
     }
     int next_id = 0;
     for (auto& up : prog.structs) {
-        if (up->is_class && !up->is_generic && up->has_vtable && up->vtable_finalized) up->vtable_id = next_id++;
+        if (up->is_class && !up->is_generic && up->has_vtable && up->vtable_finalized && !up->is_abstract) up->vtable_id = next_id++;
     }
 }
 
@@ -3500,7 +3538,7 @@ void Sema::finalize_interfaces() {
                 size_t dot = mname.find('.');
                 if (dot != std::string::npos) mname = mname.substr(dot + 1);
                 Func* f = find_concrete_method(sd, mname);
-                if (!f) fail(sd->loc, "class '" + sd->name + "' does not implement method '" + mname + "' of interface '" + impl.iface->name + "'");
+                if (!f || !f->body) fail(sd->loc, "class '" + sd->name + "' does not implement method '" + mname + "' of interface '" + impl.iface->name + "'");
                 if (!f->is_instance) fail(f->loc, "method '" + mname + "' of class '" + sd->name + "' must be an instance method to implement interface '" + impl.iface->name + "'");
                 if (!virtual_signature_matches(im, f)) {
                     fail(f->loc, "method '" + mname + "' of class '" + sd->name + "' has an incompatible signature for interface '" + impl.iface->name + "'");

@@ -1,0 +1,48 @@
+import "std/io.dqn";
+
+class Shape {
+    virtual fn area(self) const -> i64;
+    virtual fn name(self) const -> *u8 { return "shape"; }
+}
+
+class Rect : Shape {
+    w: i64,
+    h: i64,
+
+    fn new(w: i64, h: i64) -> Rect {
+        return Rect { w: w, h: h };
+    }
+
+    override fn area(self) const -> i64 { return self.w * self.h; }
+    override fn name(self) const -> *u8 { return "rect"; }
+}
+
+class Square : Rect {
+    override fn area(self) const -> i64 { return super.area(); }
+}
+
+class Named {
+    virtual fn label(self) const -> *u8;
+}
+
+class Tagged : Named {
+    tag: i64,
+    override fn label(self) const -> *u8 { return "tagged"; }
+}
+
+fn show(s: *Shape) -> void {
+    println(s.name());
+    println_i64(s.area());
+}
+
+fn main() -> i32 {
+    let mut r: Rect = Rect.new(3, 4);
+    let mut q: Square = Square { w: 5, h: 5 };
+    let mut t: Tagged = Tagged { tag: 9 };
+    show(&r);
+    show(&q);
+    let n: *Named = &t;
+    println(n.label());
+    println_i64(t.tag);
+    return 0;
+}

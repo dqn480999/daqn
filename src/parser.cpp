@@ -449,7 +449,14 @@ void Parser::parse_class(SourceLoc loc) {
             }
             if ((mvirt || mover) && !f->is_instance) fail(mname.loc, "'virtual' and 'override' are only allowed on instance methods");
             if (accept(TokKind::Arrow)) f->ret_tn = parse_type();
-            f->body = parse_block();
+            if (accept(TokKind::Semi)) {
+                if (!f->is_virtual) fail(mname.loc, "method without body must be declared 'virtual'");
+                if (sd->is_generic) fail(mname.loc, "abstract methods are not supported in generic classes");
+                f->is_defined = false;
+                f->body = nullptr;
+            } else {
+                f->body = parse_block();
+            }
             Func* fp = f.get();
             sd->methods[mname.text] = fp;
             prog.funcs.push_back(std::move(f));

@@ -269,6 +269,8 @@ struct StructDef {
     bool declares_virtual = false;
     bool declares_override = false;
     bool has_vtable = false;
+    bool is_abstract = false;
+    std::unordered_set<std::string> abstract_methods;
     bool vtable_ready = false;
     bool vtable_finalized = false;
     int vtable_id = -1;

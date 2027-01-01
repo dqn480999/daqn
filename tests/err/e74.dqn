@@ -1,0 +1,11 @@
+class A {
+    virtual fn f(self) -> i64;
+}
+
+class B : A {
+}
+
+fn main() -> i32 {
+    let b: B = B {};
+    return 0;
+}

@@ -1,0 +1,13 @@
+class A {
+    virtual fn f(self) -> i64;
+}
+
+class B : A {
+    fn g(self) -> i64 {
+        return super.f();
+    }
+}
+
+fn main() -> i32 {
+    return 0;
+}

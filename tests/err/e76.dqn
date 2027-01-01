@@ -1,0 +1,7 @@
+class A<T> {
+    virtual fn f(self) -> T;
+}
+
+fn main() -> i32 {
+    return 0;
+}
