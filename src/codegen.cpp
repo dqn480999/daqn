@@ -78,10 +78,14 @@ static std::string protect_ident(const std::string& prefix, const std::string& n
     return std::string(buf);
 }
 
-static uint64_t protect_string_state(const std::string& label, size_t index) {
-    uint64_t h = protect_hash(label, 0x243F6A8885A308D3ULL ^ (uint64_t)index * 0x9E3779B97F4A7C15ULL);
-    if (h == 0) h = 0xD1B54A32D192ED03ULL;
+static uint64_t protect_pool_state() {
+    uint64_t h = protect_hash("protect-string-pool", 0x243F6A8885A308D3ULL);
+    if (h == 0) h = 0x9E3779B97F4A7C15ULL;
     return h;
+}
+
+static int protect_decoy_len(const std::string& label) {
+    return 9 + (int)(protect_hash("pool-decoy:" + label, 0x3C6EF372FE94F82BULL) % 53);
 }
 
 static uint64_t protect_next_state(uint64_t s) {
@@ -93,6 +97,10 @@ static uint64_t protect_next_state(uint64_t s) {
 
 static uint32_t protect_call_mask(Func* f) {
     return (uint32_t)protect_hash(std::string("call:") + (f ? f->name : ""), 0x6A09E667F3BCC909ULL);
+}
+
+static bool protect_call_neg(Func* f) {
+    return (protect_hash(std::string("callneg:") + (f ? f->name : ""), 0x1F83D9ABFB41BD6BULL) & 1) != 0;
 }
 
 static uint32_t protect_slot_mask(const char* tag, int slot) {
@@ -1004,9 +1012,15 @@ void Codegen::gen_call(Expr* e) {
             emit_ins("movq 8(%r11), %r11");
             if (protect) {
                 uint32_t m = protect_slot_mask("itable", e->iface_slot);
-                int32_t sm = (int32_t)m;
                 emit_ins("movl " + std::to_string(e->iface_slot * 4) + "(%r11), %r10d");
-                emit_ins("xorl $" + std::to_string((int64_t)sm) + ", %r10d");
+                if (protect_slot_mask("split-itable", e->iface_slot) & 1) {
+                    uint32_t m1 = protect_slot_mask("imix", e->iface_slot);
+                    uint32_t m2 = m ^ m1;
+                    emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m1) + ", %r10d");
+                    emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m2) + ", %r10d");
+                } else {
+                    emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m) + ", %r10d");
+                }
                 emit_ins("movslq %r10d, %r10");
                 emit_ins("addq %r10, %r11");
             } else {
@@ -1018,9 +1032,15 @@ void Codegen::gen_call(Expr* e) {
             emit_ins("movq (%r11), %r11");
             if (protect) {
                 uint32_t m = protect_slot_mask("vtable", e->virtual_slot);
-                int32_t sm = (int32_t)m;
                 emit_ins("movl " + std::to_string(e->virtual_slot * 4) + "(%r11), %r10d");
-                emit_ins("xorl $" + std::to_string((int64_t)sm) + ", %r10d");
+                if (protect_slot_mask("split-vtable", e->virtual_slot) & 1) {
+                    uint32_t m1 = protect_slot_mask("vmix", e->virtual_slot);
+                    uint32_t m2 = m ^ m1;
+                    emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m1) + ", %r10d");
+                    emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m2) + ", %r10d");
+                } else {
+                    emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m) + ", %r10d");
+                }
                 emit_ins("movslq %r10d, %r10");
                 emit_ins("addq %r10, %r11");
             } else {
@@ -1035,15 +1055,7 @@ void Codegen::gen_call(Expr* e) {
         } else {
             auto cit = f ? protect_call_slots.find(f) : protect_call_slots.end();
             if (protect && f && cit != protect_call_slots.end()) {
-                int slot = cit->second;
-                uint32_t m = protect_call_mask(f);
-                int32_t sm = (int32_t)m;
-                emit_ins("leaq " + protect_call_table_label + "(%rip), %r11");
-                emit_ins("movl " + std::to_string(slot * 4) + "(%r11), %r10d");
-                emit_ins("xorl $" + std::to_string((int64_t)sm) + ", %r10d");
-                emit_ins("movslq %r10d, %r10");
-                emit_ins("addq %r10, %r11");
-                emit_ins("call *%r11");
+                emit_protected_call(f, false);
             } else {
                 emit_ins("call " + cname);
             }
@@ -2350,15 +2362,7 @@ bool Codegen::gen_tail_call(Expr* call) {
     } else {
         auto cit = f ? protect_call_slots.find(f) : protect_call_slots.end();
         if (protect && f && cit != protect_call_slots.end()) {
-            int slot = cit->second;
-            uint32_t m = protect_call_mask(f);
-            int32_t sm = (int32_t)m;
-            emit_ins("leaq " + protect_call_table_label + "(%rip), %r11");
-            emit_ins("movl " + std::to_string(slot * 4) + "(%r11), %r10d");
-            emit_ins("xorl $" + std::to_string((int64_t)sm) + ", %r10d");
-            emit_ins("movslq %r10d, %r10");
-            emit_ins("addq %r10, %r11");
-            emit_ins("jmp *%r11");
+            emit_protected_call(f, true);
         } else {
             emit_ins("jmp " + sym_of(f));
         }
@@ -3464,36 +3468,119 @@ void Codegen::emit_itable(StructDef* cls, IfaceImpl& impl) {
     }
 }
 
+void Codegen::emit_protected_call(Func* f, bool as_jmp) {
+    auto it = protect_call_slots.find(f);
+    if (it == protect_call_slots.end()) return;
+    int slot = it->second;
+    uint32_t mask = protect_call_mask(f);
+    bool neg = protect_call_neg(f);
+    uint64_t h = protect_hash(std::string("callsite:") + f->name, 0x5BE0CD19137E2179ULL);
+    static const char* r64[3] = {"%r10", "%r11", "%rax"};
+    static const char* r32[3] = {"%r10d", "%r11d", "%eax"};
+    int base_i = (int)(h % 3);
+    int tmp_i = (base_i + 1 + (int)((h >> 8) % 2)) % 3;
+    if (tmp_i == base_i) tmp_i = (tmp_i + 1) % 3;
+    const char* base = r64[base_i];
+    const char* tmp = r64[tmp_i];
+    const char* tmp32 = r32[tmp_i];
+    emit_ins("leaq " + protect_call_table_label + "(%rip), " + base);
+    emit_ins("movl " + std::to_string(slot * 4) + "(" + base + "), " + tmp32);
+    if ((h >> 16) & 1) {
+        uint32_t m1 = (uint32_t)protect_hash(std::string("split:") + f->name, 0x9B05688C2B3E6C1FULL);
+        uint32_t m2 = mask ^ m1;
+        emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m1) + ", " + tmp32);
+        emit_ins("xorl $" + std::to_string((int64_t)(int32_t)m2) + ", " + tmp32);
+    } else {
+        emit_ins("xorl $" + std::to_string((int64_t)(int32_t)mask) + ", " + tmp32);
+    }
+    emit_ins(std::string("movslq ") + tmp32 + ", " + tmp);
+    emit_ins(std::string(neg ? "subq " : "addq ") + tmp + ", " + base);
+    emit_ins(std::string(as_jmp ? "jmp *" : "call *") + base);
+}
+
 void Codegen::emit_protect_call_table() {
     x64.select(X64::SEC_TEXT);
     x64.align_to(8);
     x64.define_label(protect_call_table_label);
     for (Func* f : protect_call_funcs) {
-        x64.rel_diff32(map_symbol_name(sym_of(f)), protect_call_table_label, protect_call_mask(f));
+        x64.rel_diff32(map_symbol_name(sym_of(f)), protect_call_table_label, protect_call_mask(f), protect_call_neg(f));
+    }
+}
+
+void Codegen::emit_protect_decoys() {
+    if (!protect || protect_call_funcs.empty()) return;
+    x64.select(X64::SEC_TEXT);
+    uint64_t seed = protect_hash("decoy-functions", 0x7137449123EF65CDULL);
+    int count = 7 + (int)(seed % 6);
+    static const char* jregs[6] = {"%rax", "%rcx", "%rdx", "%r8", "%r9", "%r10"};
+    for (int di = 0; di < count; di++) {
+        seed = protect_next_state(seed);
+        std::string a = ".Ldaqn_df_" + std::to_string(di) + ":\n";
+        a += "\tpushq %rbp\n\tmovq %rsp, %rbp\n\tsubq $32, %rsp\n";
+        int n = 4 + (int)(seed % 7);
+        for (int j = 0; j < n; j++) {
+            seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+            int k = (int)((seed >> 8) % 9);
+            const char* r = jregs[(seed >> 16) % 6];
+            const char* r2 = jregs[(seed >> 20) % 6];
+            int imm = 1 + (int)((seed >> 24) % 47);
+            if (k == 0) a += "\txorq " + std::string(r) + ", " + r + "\n";
+            else if (k == 1) a += "\tmovq $" + std::to_string(imm) + ", " + r + "\n";
+            else if (k == 2) a += "\taddq $" + std::to_string(imm) + ", " + r + "\n";
+            else if (k == 3) a += "\timulq $" + std::to_string(imm) + ", " + r + "\n";
+            else if (k == 4) a += "\trolq $" + std::to_string(imm) + ", " + r + "\n";
+            else if (k == 5) a += "\trorq $" + std::to_string(imm) + ", " + r + "\n";
+            else if (k == 6) a += "\tsubq $" + std::to_string(imm) + ", " + r + "\n";
+            else if (k == 7) a += "\txorq " + std::string(r) + ", " + r2 + "\n";
+            else a += "\taddq " + std::string(r) + ", " + r2 + "\n";
+        }
+        seed = protect_next_state(seed);
+        int slot = (int)(seed % protect_call_funcs.size());
+        Func* tf = protect_call_funcs[slot];
+        uint32_t mask = protect_call_mask(tf);
+        bool neg = protect_call_neg(tf);
+        a += "\tleaq " + protect_call_table_label + "(%rip), %r11\n";
+        a += "\tmovl " + std::to_string(slot * 4) + "(%r11), %r10d\n";
+        a += "\txorl $" + std::to_string((int64_t)(int32_t)mask) + ", %r10d\n";
+        a += "\tmovslq %r10d, %r10\n";
+        a += std::string(neg ? "\tsubq " : "\taddq ") + "%r10, %r11\n";
+        a += "\tcall *%r11\n";
+        a += "\tleave\n\tret\n";
+        x64.assemble(a);
     }
 }
 
 void Codegen::emit_global_data() {
     x64.select(protect_strings ? X64::SEC_DATA : X64::SEC_RODATA);
-    for (size_t si = 0; si < prog.string_list.size(); si++) {
-        auto& sp = prog.string_list[si];
-        x64.define_label(sp.first);
-        const std::string& s = sp.second;
-        if (protect_strings) {
-            uint64_t st = protect_string_state(sp.first, si);
+    if (protect_strings) {
+        x64.align_to(8);
+        x64.define_label(protect_string_pool_label);
+        uint64_t st = protect_pool_state();
+        for (size_t si = 0; si < prog.string_list.size(); si++) {
+            auto& sp = prog.string_list[si];
+            x64.define_label(sp.first);
+            const std::string& s = sp.second;
             for (size_t i = 0; i <= s.size(); i++) {
                 unsigned char c = i < s.size() ? (unsigned char)s[i] : 0;
                 uint8_t key = (uint8_t)((st >> 32) & 0xFF);
                 x64.emit8((uint8_t)(c ^ key));
                 st = protect_next_state(st);
             }
-            uint64_t ds = protect_hash("decoy:" + sp.first, 0x082EFA98EC4E6C89ULL);
-            int dlen = 7 + (int)(ds % 41);
+            int dlen = protect_decoy_len(sp.first);
+            uint64_t dp = protect_hash("pool-fill:" + sp.first, 0x510E527FADE682D1ULL);
             for (int j = 0; j < dlen; j++) {
-                ds = protect_next_state(ds);
-                x64.emit8((uint8_t)(ds >> 24));
+                dp = protect_next_state(dp);
+                unsigned char c = (unsigned char)(dp >> 24);
+                uint8_t key = (uint8_t)((st >> 32) & 0xFF);
+                x64.emit8((uint8_t)(c ^ key));
+                st = protect_next_state(st);
             }
-        } else {
+        }
+    } else {
+        for (size_t si = 0; si < prog.string_list.size(); si++) {
+            auto& sp = prog.string_list[si];
+            x64.define_label(sp.first);
+            const std::string& s = sp.second;
             for (size_t i = 0; i <= s.size(); i++) {
                 unsigned char c = i < s.size() ? (unsigned char)s[i] : 0;
                 x64.emit8(c);
@@ -3548,14 +3635,16 @@ void Codegen::emit_protect_decoder() {
     a += "\tje " + lwait + "\n";
     a += "\tret\n";
     a += ldecode + ":\n";
-    for (size_t si = 0; si < prog.string_list.size(); si++) {
-        auto& sp = prog.string_list[si];
-        uint64_t len = (uint64_t)sp.second.size() + 1;
-        uint64_t st = protect_string_state(sp.first, si);
-        std::string loop = ".Ldaqn_pd_" + std::to_string(si);
-        a += "\tleaq " + sp.first + "(%rip), %rdx\n";
+    if (protect_strings) {
+        uint64_t total = 0;
+        for (auto& sp : prog.string_list) {
+            total += (uint64_t)sp.second.size() + 1 + (uint64_t)protect_decoy_len(sp.first);
+        }
+        uint64_t st = protect_pool_state();
+        std::string loop = ".Ldaqn_pd";
+        a += "\tleaq " + protect_string_pool_label + "(%rip), %rdx\n";
         a += "\tmovabsq $" + std::to_string((int64_t)st) + ", %r8\n";
-        a += "\tmovq $" + std::to_string(len) + ", %rcx\n";
+        a += "\tmovq $" + std::to_string(total) + ", %rcx\n";
         a += loop + ":\n";
         a += "\tmovq %r8, %rax\n";
         a += "\tshrq $32, %rax\n";
@@ -3585,6 +3674,7 @@ std::string Codegen::run() {
         protect_flag_label = protect_ident("_dqn_d", "flag");
         protect_junk_label = protect_ident("_dqn_d", "junk");
         protect_call_table_label = protect_ident("_dqn_ct", "table");
+        protect_string_pool_label = protect_ident("_dqn_sp", "pool");
         protect_strings = !prog.string_list.empty();
         for (auto& up : prog.funcs) {
             Func* f = up.get();
@@ -3609,6 +3699,7 @@ std::string Codegen::run() {
     for (auto& f : prog.funcs) {
         if (f->is_defined) gen_func(f.get());
     }
+    if (protect) emit_protect_decoys();
     emit_global_data();
     if (protect) {
         emit_protect_decoder();

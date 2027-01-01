@@ -1229,7 +1229,7 @@ void X64::quad_ref(const std::string& sym, int64_t addend) {
     emit64(0);
 }
 
-void X64::rel_diff32(const std::string& sym, const std::string& base, uint32_t mask) {
+void X64::rel_diff32(const std::string& sym, const std::string& base, uint32_t mask, bool negate) {
     ObjFixup f;
     f.offset = sections[cur].data.size();
     f.kind = 6;
@@ -1237,6 +1237,7 @@ void X64::rel_diff32(const std::string& sym, const std::string& base, uint32_t m
     f.symbol = sym;
     f.base_symbol = base;
     f.xor_mask = mask;
+    f.negate = negate;
     fixups.push_back(f);
     emit32(0);
 }
@@ -1494,6 +1495,7 @@ static std::string build_flat(X64& x, uint64_t base) {
                 fail(SourceLoc{}, "internal error: invalid relative reference in flat binary image");
             }
             int32_t diff = (int32_t)((int64_t)it1->second.offset - (int64_t)it2->second.offset);
+            if (f.negate) diff = -diff;
             uint32_t enc = (uint32_t)diff ^ f.xor_mask;
             uint8_t* d = x.sections[f.section].data.data() + f.offset;
             for (int i = 0; i < 4; i++) d[i] = (uint8_t)((enc >> (8 * i)) & 0xff);
@@ -1558,6 +1560,7 @@ static std::string build_standalone(X64& x, uint64_t base, bool multiboot1) {
                 fail(SourceLoc{}, "internal error: invalid relative reference in freestanding executable");
             }
             int32_t diff = (int32_t)((int64_t)it1->second.offset - (int64_t)it2->second.offset);
+            if (f.negate) diff = -diff;
             uint32_t enc = (uint32_t)diff ^ f.xor_mask;
             uint8_t* d = x.sections[f.section].data.data() + f.offset;
             for (int i = 0; i < 4; i++) d[i] = (uint8_t)((enc >> (8 * i)) & 0xff);
@@ -1712,6 +1715,7 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
                 fail(SourceLoc{}, "internal error: cannot resolve relative reference");
             }
             int32_t diff = (int32_t)((int64_t)rec->value - (int64_t)bit->second.value);
+            if (f.negate) diff = -diff;
             uint32_t enc = (uint32_t)diff ^ f.xor_mask;
             d[f.offset] = (uint8_t)(enc & 0xff);
             d[f.offset + 1] = (uint8_t)((enc >> 8) & 0xff);

@@ -595,6 +595,7 @@ struct ObjFixup {
     std::string symbol;
     std::string base_symbol;
     uint32_t xor_mask = 0;
+    bool negate = false;
     int64_t addend = 0;
 };
 
@@ -656,7 +657,7 @@ public:
     void adjust_last_rip(int extra);
     void quad_ref(const std::string& sym, int64_t addend);
     void abs_ref(int bytes, const std::string& sym, int64_t addend);
-    void rel_diff32(const std::string& sym, const std::string& base, uint32_t mask);
+    void rel_diff32(const std::string& sym, const std::string& base, uint32_t mask, bool negate = false);
     void mark_hidden(const std::string& name);
     void mark_weak(const std::string& name);
     std::string finalize(bool standalone = false, uint64_t base = 0x400000, bool flat_bin = false, bool multiboot1 = false);
@@ -688,6 +689,7 @@ struct Codegen {
     std::string protect_flag_label;
     std::string protect_junk_label;
     std::string protect_call_table_label;
+    std::string protect_string_pool_label;
     std::vector<Func*> protect_call_funcs;
     std::unordered_map<Func*, int> protect_call_slots;
     std::vector<std::pair<Var*, std::string>> array_base_regs;
@@ -742,7 +744,9 @@ struct Codegen {
     void emit_vtable(StructDef* sd);
     std::string itable_label(StructDef* cls, StructDef* iface);
     void emit_itable(StructDef* cls, IfaceImpl& impl);
+    void emit_protected_call(Func* f, bool as_jmp);
     void emit_protect_call_table();
+    void emit_protect_decoys();
     std::string map_symbol_name(const std::string& raw);
     void emit_protect_decoder();
     std::string simple_operand(Expr* e, bool* is_imm = nullptr);
