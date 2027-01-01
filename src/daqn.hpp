@@ -690,6 +690,8 @@ struct Codegen {
     std::string protect_junk_label;
     std::string protect_call_table_label;
     std::string protect_string_pool_label;
+    std::string protect_main_body_sym;
+    uint64_t obfuscation_counter = 0;
     std::vector<Func*> protect_call_funcs;
     std::unordered_map<Func*, int> protect_call_slots;
     std::vector<std::pair<Var*, std::string>> array_base_regs;
@@ -740,6 +742,8 @@ struct Codegen {
     std::string global_addr(Var* v);
     std::string sym_of(Func* f);
     std::string sym_of(Var* v);
+    std::string func_asm_symbol(Func* f);
+    void emit_obfuscation_stub();
     std::string vtable_label(StructDef* sd);
     void emit_vtable(StructDef* sd);
     std::string itable_label(StructDef* cls, StructDef* iface);

@@ -130,6 +130,41 @@ std::string Codegen::sym_of(Var* v) {
     return sym;
 }
 
+std::string Codegen::func_asm_symbol(Func* f) {
+    if (protect && f && !f->is_lambda && f->name == "main") return protect_main_body_sym;
+    return sym_of(f);
+}
+
+void Codegen::emit_obfuscation_stub() {
+    if (!protect) return;
+    uint64_t h = protect_hash("stub:" + std::to_string(obfuscation_counter++), 0x3C6EF372FE94F82BULL);
+    static const char* jregs[7] = {"%rax", "%rcx", "%rdx", "%r8", "%r9", "%r10", "%r11"};
+    std::string skip = new_label("obfskip");
+    int k = 3 + (int)((h >> 12) % 250);
+    emit_ins("cmpl $" + std::to_string(k) + ", " + protect_flag_label + "(%rip)");
+    emit_ins("jne " + skip);
+    int n = 3 + (int)((h >> 24) % 5);
+    for (int i = 0; i < n; i++) {
+        h = h * 6364136223846793005ULL + 1442695040888963407ULL;
+        int kind = (int)((h >> 8) % 11);
+        const char* rn = jregs[(h >> 16) % 7];
+        const char* rm = jregs[(h >> 19) % 7];
+        int imm = 1 + (int)((h >> 24) % 61);
+        if (kind == 0) emit_ins(std::string("xorq ") + rn + ", " + rn);
+        else if (kind == 1) emit_ins("movq $" + std::to_string(imm) + ", " + rn);
+        else if (kind == 2) emit_ins("addq $" + std::to_string(imm) + ", " + rn);
+        else if (kind == 3) emit_ins("imulq $" + std::to_string(imm) + ", " + rn);
+        else if (kind == 4) emit_ins("rolq $" + std::to_string(imm) + ", " + rn);
+        else if (kind == 5) emit_ins("rorq $" + std::to_string(imm) + ", " + rn);
+        else if (kind == 6) emit_ins("subq $" + std::to_string(imm) + ", " + rn);
+        else if (kind == 7) emit_ins("negq " + std::string(rn));
+        else if (kind == 8) emit_ins("notq " + std::string(rn));
+        else if (kind == 9) emit_ins(std::string("xorq ") + rn + ", " + rm);
+        else emit_ins(std::string("addq ") + rn + ", " + rm);
+    }
+    emit(skip + ":");
+}
+
 std::string Codegen::map_symbol_name(const std::string& raw) {
     if (!protect) return raw;
     auto it = name_syms.find(raw);
@@ -2445,6 +2480,10 @@ void Codegen::gen_branch(Expr* e, bool jump_if_true, const std::string& label) {
 }
 
 void Codegen::gen_stmt(Stmt* s) {
+    if (protect && s->kind != StmtKind::Block && s->kind != StmtKind::Defer &&
+        s->kind != StmtKind::StaticAssert && s->kind != StmtKind::Asm) {
+        emit_obfuscation_stub();
+    }
     switch (s->kind) {
         case StmtKind::Block: {
             defer_stack.push_back({});
@@ -2793,7 +2832,7 @@ void Codegen::gen_stmt(Stmt* s) {
             }
             if (s->expr && !cur_func->naked && s->expr->kind == ExprKind::Call && !s->expr->is_syscall && !cur_ret_agg && defer_mode == DeferModeNone) {
                 if (gen_tail_call(s->expr)) {
-                    emit_ins("jmp .Ldaqn_ret_" + sym_of(cur_func));
+                    emit_ins("jmp .Ldaqn_ret_" + func_asm_symbol(cur_func));
                     return;
                 }
             }
@@ -2827,7 +2866,7 @@ void Codegen::gen_stmt(Stmt* s) {
                     }
                 }
             }
-            emit_ins("jmp .Ldaqn_ret_" + sym_of(cur_func));
+            emit_ins("jmp .Ldaqn_ret_" + func_asm_symbol(cur_func));
             return;
         }
     }
@@ -3276,7 +3315,7 @@ void Codegen::gen_func(Func* f) {
         }
         gen_stmt(f->body);
         if (f->ret->kind == TypeKind::Void) emit_ins("xorl %eax, %eax");
-        emit(".Ldaqn_ret_" + sym_of(f) + ":");
+        emit(".Ldaqn_ret_" + func_asm_symbol(f) + ":");
         emit_epilogue();
         emit_ins("ret");
         fn_framed = out.find("%rbp") != std::string::npos;
@@ -3303,10 +3342,15 @@ void Codegen::gen_func(Func* f) {
     int64_t frame = align_up(frame_max - saved_bytes, 16);
     if (saved_regs.size() % 2 == 1) frame += 8;
     std::string fn;
-    std::string fsym = sym_of(f);
+    bool protect_main_body = protect && !f->is_lambda && f->name == "main";
+    std::string fsym = func_asm_symbol(f);
     if (!f->is_lambda) {
-        fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + fsym + "\n";
-        fn += ".type " + fsym + ", @function\n";
+        if (protect_main_body) {
+            fn += ".type " + fsym + ", @function\n";
+        } else {
+            fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + fsym + "\n";
+            fn += ".type " + fsym + ", @function\n";
+        }
     }
     fn += fsym + ":\n";
     if (fn_framed) {
@@ -3322,6 +3366,24 @@ void Codegen::gen_func(Func* f) {
     fn += ".size " + fsym + ", .-" + fsym + "\n\n";
     listing += fn;
     x64.assemble(fn);
+    if (protect_main_body) {
+        auto it = protect_call_slots.find(f);
+        if (it != protect_call_slots.end()) {
+            int slot = it->second;
+            uint32_t mask = protect_call_mask(f);
+            bool neg = protect_call_neg(f);
+            std::string wr = ".text\n.globl main\n.type main, @function\nmain:\n";
+            wr += "\tleaq " + protect_call_table_label + "(%rip), %r11\n";
+            wr += "\tmovl " + std::to_string(slot * 4) + "(%r11), %r10d\n";
+            wr += "\txorl $" + std::to_string((int64_t)(int32_t)mask) + ", %r10d\n";
+            wr += "\tmovslq %r10d, %r10\n";
+            wr += std::string(neg ? "\tsubq " : "\taddq ") + "%r10, %r11\n";
+            wr += "\tjmp *%r11\n";
+            wr += ".size main, .-main\n\n";
+            listing += wr;
+            x64.assemble(wr);
+        }
+    }
     cur_func = nullptr;
 }
 
@@ -3503,7 +3565,8 @@ void Codegen::emit_protect_call_table() {
     x64.align_to(8);
     x64.define_label(protect_call_table_label);
     for (Func* f : protect_call_funcs) {
-        x64.rel_diff32(map_symbol_name(sym_of(f)), protect_call_table_label, protect_call_mask(f), protect_call_neg(f));
+        std::string target = (protect && !f->is_lambda && f->name == "main") ? protect_main_body_sym : map_symbol_name(sym_of(f));
+        x64.rel_diff32(target, protect_call_table_label, protect_call_mask(f), protect_call_neg(f));
     }
 }
 
@@ -3675,6 +3738,7 @@ std::string Codegen::run() {
         protect_junk_label = protect_ident("_dqn_d", "junk");
         protect_call_table_label = protect_ident("_dqn_ct", "table");
         protect_string_pool_label = protect_ident("_dqn_sp", "pool");
+        protect_main_body_sym = protect_ident("_dqn_b", "main");
         protect_strings = !prog.string_list.empty();
         for (auto& up : prog.funcs) {
             Func* f = up.get();
@@ -3689,7 +3753,7 @@ std::string Codegen::run() {
         for (auto& up : prog.funcs) {
             Func* f = up.get();
             if (f->is_extern || (!f->is_defined && !f->is_lambda)) continue;
-            if (f->name == "main" || f->name == "_start") continue;
+            if (f->name == "_start") continue;
             if (protect_call_slots.count(f)) continue;
             int id = (int)protect_call_funcs.size();
             protect_call_slots[f] = id;
