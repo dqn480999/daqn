@@ -1,0 +1,131 @@
+import "std/io.dqn";
+
+class Shape {
+    virtual fn area(self) const -> i64 { return 0; }
+    virtual fn name(self) const -> *u8 { return "shape"; }
+    fn id(self) const -> i64 { return 100; }
+}
+
+class Rect : Shape {
+    w: i64,
+    h: i64,
+
+    fn new(w: i64, h: i64) -> Rect {
+        return Rect { w: w, h: h };
+    }
+
+    override fn area(self) const -> i64 { return self.w * self.h; }
+    fn name(self) const -> *u8 { return "rect"; }
+    fn id(self) const -> i64 { return 200; }
+    fn base_area(self) const -> i64 { return super.area(); }
+}
+
+class Square : Rect {
+    side: i64,
+
+    fn new(s: i64) -> Square {
+        return Square { w: s, h: s, side: s };
+    }
+
+    override fn area(self) const -> i64 { return self.side * self.side + 1; }
+    fn parent_area(self) const -> i64 { return super.area(); }
+}
+
+class A {
+    virtual fn x(self) const -> i64 { return 1; }
+    virtual fn sum(self, a: i64, b: i64) const -> i64 { return a + b; }
+}
+
+class B : A {
+    virtual fn y(self) const -> i64 { return 2; }
+}
+
+class C : B {
+    override fn x(self) const -> i64 { return 11; }
+    override fn y(self) const -> i64 { return 22; }
+}
+
+class Base<T> {
+    first: T,
+    virtual fn value(self) const -> T { return self.first; }
+    virtual fn add(self, x: T) const -> T { return self.first + x; }
+}
+
+class Child<T> : Base<T> {
+    second: T,
+    override fn value(self) const -> T { return self.second; }
+}
+
+type Pair = struct {
+    a: i64,
+    b: i64,
+};
+
+class V {
+    virtual fn scale(self, x: f64) const -> f64 { return x; }
+    virtual fn pair(self, x: i64) const -> Pair { return Pair { a: x, b: 0 }; }
+}
+
+class W : V {
+    override fn scale(self, x: f64) const -> f64 { return x * 2.5; }
+    override fn pair(self, x: i64) const -> Pair { return Pair { a: x, b: 7 }; }
+}
+
+let g_shape: Shape = Shape {};
+
+fn area_of(s: *Shape) -> i64 {
+    return s.area();
+}
+
+fn name_of(s: *Shape) -> *u8 {
+    return s.name();
+}
+
+fn main() -> i32 {
+    let mut r: Rect = Rect.new(3, 4);
+    let mut q: Square = Square.new(5);
+    let s0: Shape = Shape {};
+    let shapes: [*Shape; 3] = [&r as *Shape, &q as *Shape, &s0 as *Shape];
+    for i in 0..3 {
+        println(name_of(shapes[i]));
+        println_i64(area_of(shapes[i]));
+    }
+    println_i64(r.base_area());
+    println_i64(q.parent_area());
+    println_i64(r.area());
+    println_i64(q.area());
+    let b: *Shape = &r;
+    println_i64(b.id());
+    println_i64(r.id());
+    println_i64(g_shape.area());
+    println(g_shape.name());
+
+    let mut cc: C = C {};
+    let ca: *A = &cc;
+    let cb: *B = &cc;
+    println_i64(ca.x());
+    println_i64(cb.y());
+    println_i64(ca.sum(3, 4));
+
+    let mut b0: Base<i64> = Base<i64> { first: 10 };
+    let mut ch: Child<i64> = Child<i64> { first: 10, second: 20 };
+    let pb: *Base<i64> = &ch;
+    println_i64(b0.value());
+    println_i64(b0.add(5));
+    println_i64(pb.value());
+    println_i64(pb.add(5));
+
+    let mut w: W = W {};
+    let mut v: V = V {};
+    let pv: *V = &w;
+    let pv0: *V = &v;
+    println_f64(pv.scale(2.0));
+    println_f64(pv0.scale(2.0));
+    let p1: Pair = pv.pair(3);
+    println_i64(p1.a);
+    println_i64(p1.b);
+    let p2: Pair = pv0.pair(4);
+    println_i64(p2.a);
+    println_i64(p2.b);
+    return 0;
+}

@@ -113,6 +113,13 @@ Type* Sema::resolve_struct(StructDef* sd) {
         if (base->resolving) fail(sd->loc, "cyclic inheritance involving class '" + sd->name + "'");
         resolve_struct(base);
         sd->base = base;
+        if (sd->declares_virtual && !base->has_vtable) {
+            fail(sd->loc, "class '" + sd->name + "' cannot declare virtual methods because base class '" + base->name + "' has no virtual methods");
+        }
+        if (sd->declares_override && !base->has_vtable) {
+            fail(sd->loc, "class '" + sd->name + "' has override methods but base class '" + base->name + "' has no virtual methods");
+        }
+        sd->has_vtable = base->has_vtable || sd->declares_virtual;
         for (const auto& own : sd->fields) {
             for (const auto& bf : base->fields) {
                 if (bf.name == own.name) {
@@ -141,8 +148,10 @@ Type* Sema::resolve_struct(StructDef* sd) {
         sd->size = (offset + max_align - 1) / max_align * max_align;
         if (sd->size == 0) sd->size = 1;
     } else {
-        int64_t offset = 0;
-        int64_t max_align = 1;
+        if (sd->declares_override) fail(sd->loc, "class '" + sd->name + "' has override methods but no base class");
+        sd->has_vtable = sd->declares_virtual;
+        int64_t offset = sd->has_vtable ? 8 : 0;
+        int64_t max_align = sd->has_vtable ? 8 : 1;
         for (auto& f : sd->fields) {
             Type* ft = resolve_type(f.type_node);
             if (ft->kind == TypeKind::Void) fail(f.loc, "struct field '" + f.name + "' cannot have type void");
@@ -160,8 +169,40 @@ Type* Sema::resolve_struct(StructDef* sd) {
     }
     sd->resolved = true;
     sd->resolving = false;
+    if (sd->has_vtable) prepare_vtable(sd);
     type_subst = saved_subst;
     return sd->ty;
+}
+
+void Sema::prepare_vtable(StructDef* sd) {
+    if (!sd || !sd->has_vtable || sd->vtable_ready) return;
+    if (sd->base && sd->base->has_vtable) {
+        prepare_vtable(sd->base);
+        sd->vtable_names = sd->base->vtable_names;
+        sd->vtable_index = sd->base->vtable_index;
+    }
+    StructDef* src = (sd->is_instantiation && sd->generic_origin) ? sd->generic_origin : sd;
+    for (const auto& kv : src->methods) {
+        Func* m = kv.second;
+        if (!m->is_instance) {
+            if (m->is_virtual || m->is_override) fail(m->loc, "associated function '" + m->name + "' cannot be virtual or override");
+            continue;
+        }
+        if (m->is_generic) {
+            if (m->is_virtual || m->is_override) fail(m->loc, "virtual and override methods cannot be generic");
+            continue;
+        }
+        auto it = sd->vtable_index.find(kv.first);
+        if (it == sd->vtable_index.end()) {
+            if (m->is_override) fail(m->loc, "method '" + kv.first + "' is marked 'override' but does not override a virtual method of a base class");
+            if (m->is_virtual) {
+                int slot = (int)sd->vtable_names.size();
+                sd->vtable_index[kv.first] = slot;
+                sd->vtable_names.push_back(kv.first);
+            }
+        }
+    }
+    sd->vtable_ready = true;
 }
 
 Func* Sema::lookup_method_template(StructDef* sd, const std::string& mname, StructDef** out_sd) {
@@ -201,6 +242,8 @@ Func* Sema::instantiate_generic_method(StructDef* sd, Func* genm, std::unordered
     f->is_method = true;
     f->is_instance = genm->is_instance;
     f->is_const_method = genm->is_const_method;
+    f->is_virtual = genm->is_virtual;
+    f->is_override = genm->is_override;
     f->naked = genm->naked;
     f->no_inline = genm->no_inline;
     std::unordered_map<std::string, Type*> combined;
@@ -308,6 +351,8 @@ Func* Sema::instantiate_class_method(StructDef* inst, const std::string& mname) 
     f->is_method = true;
     f->is_instance = genm->is_instance;
     f->is_const_method = genm->is_const_method;
+    f->is_virtual = genm->is_virtual;
+    f->is_override = genm->is_override;
     f->naked = genm->naked;
     f->no_inline = genm->no_inline;
     auto saved_subst = type_subst;
@@ -362,6 +407,8 @@ StructDef* Sema::instantiate_struct(StructDef* gen, const std::vector<Type*>& ar
     inst->loc = gen->loc;
     inst->packed = gen->packed;
     inst->is_class = gen->is_class;
+    inst->declares_virtual = gen->declares_virtual;
+    inst->declares_override = gen->declares_override;
     inst->is_instantiation = true;
     inst->generic_origin = gen;
     inst->base_tn = gen->base_tn;
@@ -1610,6 +1657,14 @@ void Sema::check_call(Expr* e) {
                 }
                 e->func = f;
                 e->recv_mode = e->recv ? e->recv_mode : 0;
+                bool from_super = m->lhs && m->lhs->kind == ExprKind::Cast && m->lhs->super_recv;
+                if (!from_super && sd->has_vtable) {
+                    auto vit = sd->vtable_index.find(m->name);
+                    if (vit != sd->vtable_index.end()) {
+                        e->virtual_call = true;
+                        e->virtual_slot = vit->second;
+                    }
+                }
                 check_call_args(e, f);
                 e->ty = f->ret;
                 return;
@@ -1783,6 +1838,7 @@ Type* Sema::check_expr_raw(Expr* e) {
                 se->mutable_ = true;
                 e->kind = ExprKind::Cast;
                 e->lhs = se;
+                e->super_recv = true;
                 e->ty = make_ptr(cur_func->owner->base->ty);
                 return e->ty;
             }
@@ -3103,7 +3159,7 @@ void Sema::refold(Expr* e) {
 
 void Sema::inline_expr(Expr* e, int depth) {
     if (!e) return;
-    if (e->kind == ExprKind::Call && e->func && !e->is_syscall && !e->indirect && depth < 4) {
+    if (e->kind == ExprKind::Call && e->func && !e->is_syscall && !e->indirect && !e->virtual_call && depth < 4) {
         auto it = inline_candidates.find(e->func);
         if (it != inline_candidates.end()) {
             InlineInfo& info = it->second;
@@ -3195,6 +3251,57 @@ void Sema::run_inline() {
     }
 }
 
+static bool virtual_signature_matches(Func* base, Func* over) {
+    if (!base || !over) return false;
+    if (base->is_instance != over->is_instance) return false;
+    if (base->is_const_method != over->is_const_method) return false;
+    if (!type_eq(base->ret, over->ret)) return false;
+    if (base->params.size() != over->params.size()) return false;
+    for (size_t i = 1; i < base->params.size(); i++) {
+        if (!type_eq(base->params[i].ty, over->params[i].ty)) return false;
+    }
+    return true;
+}
+
+void Sema::finalize_vtables() {
+    std::function<void(StructDef*)> fin = [&](StructDef* sd) {
+        if (!sd || !sd->has_vtable || sd->vtable_finalized || sd->is_generic) return;
+        if (sd->base && sd->base->has_vtable) fin(sd->base);
+        prepare_vtable(sd);
+        StructDef* src = (sd->is_instantiation && sd->generic_origin) ? sd->generic_origin : sd;
+        sd->vtable_funcs.assign(sd->vtable_names.size(), nullptr);
+        for (size_t i = 0; i < sd->vtable_names.size(); i++) {
+            const std::string& name = sd->vtable_names[i];
+            Func* own = nullptr;
+            auto mit = src->methods.find(name);
+            if (mit != src->methods.end()) {
+                if (sd->is_instantiation && sd->generic_origin) own = instantiate_class_method(sd, name);
+                else own = mit->second;
+            }
+            if (own) {
+                if (sd->base && sd->base->has_vtable && i < sd->base->vtable_funcs.size() && sd->base->vtable_funcs[i]) {
+                    if (!virtual_signature_matches(sd->base->vtable_funcs[i], own)) {
+                        fail(own->loc, "method '" + name + "' of class '" + sd->name + "' overrides a virtual method with an incompatible signature");
+                    }
+                }
+                sd->vtable_funcs[i] = own;
+            } else if (sd->base && sd->base->has_vtable && i < sd->base->vtable_funcs.size() && sd->base->vtable_funcs[i]) {
+                sd->vtable_funcs[i] = sd->base->vtable_funcs[i];
+            } else {
+                fail(sd->loc, "virtual method '" + name + "' of class '" + sd->name + "' has no implementation");
+            }
+        }
+        sd->vtable_finalized = true;
+    };
+    for (auto& up : prog.structs) {
+        if (up->is_class && !up->is_generic && up->has_vtable) fin(up.get());
+    }
+    int next_id = 0;
+    for (auto& up : prog.structs) {
+        if (up->is_class && !up->is_generic && up->has_vtable && up->vtable_finalized) up->vtable_id = next_id++;
+    }
+}
+
 void Sema::run() {
     register_structs_and_aliases();
     collect_toplevel();
@@ -3204,5 +3311,6 @@ void Sema::run() {
         Func* f = prog.funcs[i].get();
         if (f->is_defined) check_func(f);
     }
+    finalize_vtables();
     run_inline();
 }

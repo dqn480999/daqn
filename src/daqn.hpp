@@ -165,6 +165,9 @@ struct Expr {
     int recv_mode = 0;
     bool need_got = false;
     bool indirect = false;
+    bool virtual_call = false;
+    int virtual_slot = -1;
+    bool super_recv = false;
     bool lvalue = false;
     bool mutable_ = false;
     Var* var = nullptr;
@@ -251,6 +254,15 @@ struct StructDef {
     StructDef* generic_origin = nullptr;
     std::vector<Type*> type_args;
     std::unordered_map<std::string, Type*> subst;
+    bool declares_virtual = false;
+    bool declares_override = false;
+    bool has_vtable = false;
+    bool vtable_ready = false;
+    bool vtable_finalized = false;
+    int vtable_id = -1;
+    std::vector<std::string> vtable_names;
+    std::unordered_map<std::string, int> vtable_index;
+    std::vector<Func*> vtable_funcs;
 };
 
 struct Var {
@@ -309,6 +321,9 @@ struct Func {
     bool is_method = false;
     bool is_instance = false;
     bool is_const_method = false;
+    bool is_virtual = false;
+    bool is_override = false;
+    int virtual_slot = -1;
     bool sema_checked = false;
 };
 
@@ -498,6 +513,8 @@ struct Sema {
     StructDef* instantiate_struct(StructDef* gen, const std::vector<Type*>& args, SourceLoc loc);
     Func* instantiate_class_method(StructDef* inst, const std::string& mname);
     Func* lookup_method_template(StructDef* sd, const std::string& mname, StructDef** out_sd = nullptr);
+    void prepare_vtable(StructDef* sd);
+    void finalize_vtables();
     Func* resolve_generic_method(StructDef* sd, Func* genm, Expr* call, size_t first_param, SourceLoc loc);
     Func* instantiate_generic_method(StructDef* sd, Func* genm, std::unordered_map<std::string, Type*>& msubst, SourceLoc loc);
     std::vector<std::unique_ptr<Type>> owned_struct_types;
@@ -699,6 +716,8 @@ struct Codegen {
     std::string global_addr(Var* v);
     std::string sym_of(Func* f);
     std::string sym_of(Var* v);
+    std::string vtable_label(StructDef* sd);
+    void emit_vtable(StructDef* sd);
     std::string map_symbol_name(const std::string& raw);
     void emit_protect_decoder();
     std::string simple_operand(Expr* e, bool* is_imm = nullptr);

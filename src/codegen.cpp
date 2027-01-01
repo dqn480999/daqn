@@ -99,6 +99,12 @@ std::string Codegen::map_symbol_name(const std::string& raw) {
     return raw;
 }
 
+std::string Codegen::vtable_label(StructDef* sd) {
+    if (!sd || sd->vtable_id < 0) return "";
+    if (protect) return protect_ident("_dqn_vt", sd->name);
+    return ".Ldaqn_vt_" + std::to_string(sd->vtable_id);
+}
+
 static std::string array_base_of(Codegen& cg, Var* v) {
     for (const auto& kv : cg.array_base_regs) {
         if (kv.first == v) return kv.second;
@@ -924,6 +930,13 @@ void Codegen::gen_call(Expr* e) {
         gen_expr(e->lhs);
         emit_ins("movq %rax, " + std::to_string(-target_slot) + "(%rbp)");
     }
+    int vrecv_slot = 0;
+    if (e->virtual_call) {
+        vrecv_slot = alloc_temp(8, 8);
+        if (e->recv_mode == 2) gen_addr(e->recv);
+        else gen_expr(e->recv);
+        emit_ins("movq %rax, " + std::to_string(-vrecv_slot) + "(%rbp)");
+    }
     auto spill_xmm = [&]() {
         if (!cur_func) return;
         for (Var* v : cur_func->vars) {
@@ -937,7 +950,12 @@ void Codegen::gen_call(Expr* e) {
         }
     };
     auto emit_call = [&]() {
-        if (e->indirect) {
+        if (e->virtual_call) {
+            emit_ins("movq " + std::to_string(-vrecv_slot) + "(%rbp), %r11");
+            emit_ins("movq (%r11), %r11");
+            emit_ins("movq " + std::to_string(e->virtual_slot * 8) + "(%r11), %r11");
+            emit_ins("call *%r11");
+        } else if (e->indirect) {
             emit_ins("movq " + std::to_string(-target_slot) + "(%rbp), %r11");
             emit_ins("call *%r11");
         } else if (is_extern) {
@@ -959,7 +977,8 @@ void Codegen::gen_call(Expr* e) {
         }
         size_t k = j - (size_t)hidden;
         if (recv_extra && k == 0) {
-            if (e->recv_mode == 2) gen_addr(e->recv);
+            if (e->virtual_call) emit_ins("movq " + std::to_string(-vrecv_slot) + "(%rbp), %rax");
+            else if (e->recv_mode == 2) gen_addr(e->recv);
             else gen_expr(e->recv);
             return;
         }
@@ -1665,6 +1684,12 @@ void Codegen::gen_store_to(Type* t, Expr* value) {
             }
             if (fv->kind == ExprKind::StructLit) {
                 StructDef* sd = ft->sdef;
+                if (sd->has_vtable) {
+                    emit_ins("movq " + base + ", %rax");
+                    if (add != 0) emit_ins("addq $" + std::to_string(add) + ", %rax");
+                    emit_ins("leaq " + vtable_label(sd) + "(%rip), %rcx");
+                    emit_ins("movq %rcx, (%rax)");
+                }
                 for (size_t i = 0; i < fv->args.size(); i++) {
                     emit_leaf(add + sd->fields[i].offset, sd->fields[i].ty, fv->args[i]);
                 }
@@ -2166,7 +2191,7 @@ static bool tail_arg_safe(Expr* e) {
 }
 
 bool Codegen::gen_tail_call(Expr* call) {
-    if (!cur_can_tco) return false;
+    if (!cur_can_tco || call->virtual_call) return false;
     for (const auto& d : defer_stack) {
         if (!d.empty()) return false;
     }
@@ -3180,6 +3205,10 @@ void Codegen::emit_data_value(Type* t, Expr* e) {
     if (t->kind == TypeKind::Struct) {
         StructDef* sd = t->sdef;
         int64_t cur = 0;
+        if (sd->has_vtable) {
+            x64.quad_ref(vtable_label(sd), 0);
+            cur = 8;
+        }
         for (size_t i = 0; i < sd->fields.size(); i++) {
             Field& f = sd->fields[i];
             if (f.offset > cur) x64.zero(f.offset - cur);
@@ -3224,6 +3253,7 @@ static bool is_zero_value(Expr* e) {
             return true;
         }
         if (e->kind == ExprKind::StructLit) {
+            if (e->sdef && e->sdef->has_vtable) return false;
             for (Expr* a : e->args) if (!is_zero_value(a)) return false;
             return true;
         }
@@ -3257,6 +3287,15 @@ void Codegen::emit_global_var(Var* v) {
     emit_data_value(v->ty, v->init);
 }
 
+void Codegen::emit_vtable(StructDef* sd) {
+    x64.select(X64::SEC_DATA_RELRO);
+    x64.align_to(8);
+    x64.define_label(vtable_label(sd));
+    for (Func* f : sd->vtable_funcs) {
+        x64.quad_ref(map_symbol_name(sym_of(f)), 0);
+    }
+}
+
 void Codegen::emit_global_data() {
     x64.select(protect_strings ? X64::SEC_DATA : X64::SEC_RODATA);
     for (size_t si = 0; si < prog.string_list.size(); si++) {
@@ -3268,6 +3307,10 @@ void Codegen::emit_global_data() {
             unsigned char c = i < s.size() ? (unsigned char)s[i] : 0;
             x64.emit8((uint8_t)(c ^ key));
         }
+    }
+    for (auto& up : prog.structs) {
+        StructDef* sd = up.get();
+        if (sd->is_class && !sd->is_generic && sd->has_vtable && sd->vtable_id >= 0) emit_vtable(sd);
     }
     for (Var* v : prog.globals) {
         if (!v->mutable_) emit_global_var(v);

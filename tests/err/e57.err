@@ -1,0 +1,1 @@
+cannot declare virtual methods because base class 'A' has no virtual methods

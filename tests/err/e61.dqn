@@ -1,0 +1,11 @@
+class A {
+    virtual fn f(self) -> i64 { return 1; }
+}
+
+class B : A {
+    override fn g(self) -> i64 { return 2; }
+}
+
+fn main() -> i32 {
+    return 0;
+}

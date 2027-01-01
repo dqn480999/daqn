@@ -369,8 +369,21 @@ void Parser::parse_class(SourceLoc loc) {
         sd->base_tn = parse_type();
     }
     expect(TokKind::LBrace, "'{' to open class body");
+    auto method_mods_ahead = [&]() {
+        size_t i = pos;
+        while (i < toks.size() && toks[i].kind == TokKind::Ident && (toks[i].text == "virtual" || toks[i].text == "override")) i++;
+        return i < toks.size() && toks[i].kind == TokKind::Ident && toks[i].text == "fn";
+    };
     while (!at(TokKind::RBrace)) {
         if (at(TokKind::End)) error_here("unterminated class definition");
+        bool mvirt = false;
+        bool mover = false;
+        if (method_mods_ahead()) {
+            while (at_ident("virtual") || at_ident("override")) {
+                if (accept_ident("virtual")) mvirt = true;
+                else if (accept_ident("override")) mover = true;
+            }
+        }
         if (accept_ident("fn")) {
             Token mname = expect(TokKind::Ident, "method name");
             for (const auto& f : sd->fields) {
@@ -383,6 +396,10 @@ void Parser::parse_class(SourceLoc loc) {
             f->is_defined = true;
             f->owner = sd.get();
             f->is_method = true;
+            f->is_virtual = mvirt;
+            f->is_override = mover;
+            if (mvirt) sd->declares_virtual = true;
+            if (mover) sd->declares_override = true;
             if (at(TokKind::Lt)) {
                 next();
                 for (;;) {
@@ -398,6 +415,7 @@ void Parser::parse_class(SourceLoc loc) {
                 if (f->type_params.empty()) fail(mname.loc, "empty type parameter list");
                 f->is_generic = true;
             }
+            if ((mvirt || mover) && f->is_generic) fail(mname.loc, "virtual and override methods cannot be generic");
             f->naked = accept_ident("naked");
             expect(TokKind::LParen, "'(' after method name");
             if (!at(TokKind::RParen)) {
@@ -428,6 +446,7 @@ void Parser::parse_class(SourceLoc loc) {
                 if (!f->is_instance) fail(mname.loc, "'const' qualifier is only allowed on instance methods");
                 f->is_const_method = true;
             }
+            if ((mvirt || mover) && !f->is_instance) fail(mname.loc, "'virtual' and 'override' are only allowed on instance methods");
             if (accept(TokKind::Arrow)) f->ret_tn = parse_type();
             f->body = parse_block();
             Func* fp = f.get();
