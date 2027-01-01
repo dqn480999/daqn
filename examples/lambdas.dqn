@@ -1,0 +1,27 @@
+import "std/io.dqn";
+import "std/func.dqn";
+
+fn main() -> i32 {
+    let nums: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut squares: [i64; 8] = [0; 8];
+    let n: i64 = map_i64(nums[0..8], squares[0..8], fn(x: i64) -> i64 { return x * x; });
+    print("squares: ");
+    for i in 0..n {
+        print_i64(squares[i]);
+        print(" ");
+    }
+    println("");
+    println_i64(fold_i64(nums[0..8], 0, fn(acc: i64, x: i64) -> i64 { return acc + x; }));
+    let mut evens: [i64; 8] = [0; 8];
+    let m: i64 = filter_i64(nums[0..8], evens[0..8], fn(x: i64) -> bool { return x % 2 == 0; });
+    print("evens: ");
+    for i in 0..m {
+        print_i64(evens[i]);
+        print(" ");
+    }
+    println("");
+    let idx: i64 = find_i64(nums[0..8], fn(x: i64) -> bool { return x * x > 30; });
+    println_i64(idx);
+    println_i64(any_i64(nums[0..8], fn(x: i64) -> bool { return x == 7; }) as i64);
+    return 0;
+}

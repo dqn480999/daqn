@@ -1,0 +1,18 @@
+import "std/io.dqn";
+
+fn main() -> i32 {
+    let mut flags: [bool; 1000000] = [true; 1000000];
+    let mut count: i64 = 0;
+    for i in 2..1000000 {
+        if flags[i] {
+            count += 1;
+            let mut j: i64 = i * i;
+            while j < 1000000 {
+                flags[j] = false;
+                j += i;
+            }
+        }
+    }
+    println_i64(count);
+    return 0;
+}

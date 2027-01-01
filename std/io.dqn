@@ -1,0 +1,95 @@
+extern fn write(fd: i32, buf: *u8, count: u64) -> i64;
+extern fn read(fd: i32, buf: *u8, count: u64) -> i64;
+extern fn printf(fmt: *u8, ...) -> i32;
+extern fn puts(s: *u8) -> i32;
+extern fn putchar(c: i32) -> i32;
+extern fn strlen(s: *u8) -> u64;
+extern fn exit(code: i32) -> void;
+extern fn open(path: *u8, flags: i32, mode: i32) -> i32;
+extern fn close(fd: i32) -> i32;
+
+fn print(s: *u8) -> void {
+    printf("%s", s);
+}
+
+fn println(s: *u8) -> void {
+    printf("%s\n", s);
+}
+
+fn print_i64(x: i64) -> void {
+    printf("%ld", x);
+}
+
+fn print_u64(x: u64) -> void {
+    printf("%lu", x);
+}
+
+fn println_i64(x: i64) -> void {
+    printf("%ld\n", x);
+}
+
+fn println_u64(x: u64) -> void {
+    printf("%lu\n", x);
+}
+
+fn print_f64(x: f64) -> void {
+    printf("%g", x);
+}
+
+fn println_f64(x: f64) -> void {
+    printf("%g\n", x);
+}
+
+fn print_f32(x: f32) -> void {
+    printf("%g", x as f64);
+}
+
+fn println_f32(x: f32) -> void {
+    printf("%g\n", x as f64);
+}
+
+fn print_bool(b: bool) -> void {
+    if b {
+        printf("true");
+    } else {
+        printf("false");
+    }
+}
+
+fn eprint(s: *u8) -> void {
+    write(2, s, strlen(s));
+}
+
+fn eprintln(s: *u8) -> void {
+    write(2, s, strlen(s));
+    write(2, "\n", 1);
+}
+
+fn panic(msg: *u8) -> void {
+    eprintln(msg);
+    exit(1);
+}
+
+fn write_slice(fd: i32, s: []u8) -> i64 {
+    if s.len <= 0 {
+        return 0;
+    }
+    return write(fd, s.ptr, s.len as u64);
+}
+
+fn print_slice(s: []u8) -> void {
+    printf("%.*s", s.len as i32, s.ptr);
+}
+
+fn println_slice(s: []u8) -> void {
+    printf("%.*s\n", s.len as i32, s.ptr);
+}
+
+fn eprint_slice(s: []u8) -> void {
+    write_slice(2, s);
+}
+
+fn eprintln_slice(s: []u8) -> void {
+    write_slice(2, s);
+    write(2, "\n", 1);
+}

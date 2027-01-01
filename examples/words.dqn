@@ -1,0 +1,48 @@
+import "std/io.dqn";
+import "std/hash.dqn";
+import "std/str.dqn";
+
+const TEXT: *u8 = "the quick brown fox jumps over the lazy dog the fox sleeps and the dog sleeps";
+
+fn hash_slice(w: []u8) -> i64 {
+    let mut h: u64 = 1469598103934665603;
+    for i in 0..w.len {
+        h = h ^ (w[i] as u64);
+        h = h * 1099511628211;
+    }
+    return h as i64;
+}
+
+fn main() -> i32 {
+    let n: i64 = str_length(TEXT) as i64;
+    let mut counts: HashMap = HashMap.new();
+    let mut start: i64 = 0;
+    while start < n {
+        while start < n && TEXT[start] == 32 {
+            start += 1;
+        }
+        let mut end: i64 = start;
+        while end < n && TEXT[end] != 32 {
+            end += 1;
+        }
+        if end > start {
+            let word: []u8 = TEXT[start..end];
+            let key: i64 = hash_slice(word);
+            counts.put(key, counts.get_or(key, 0) + 1);
+        }
+        start = end;
+    }
+    print("unique words: ");
+    println_u64(counts.size());
+    let the: []u8 = str_slice("the", 0, 3);
+    let fox: []u8 = "fox"[0..3];
+    let dog: []u8 = "dog"[0..3];
+    print("the=");
+    print_i64(counts.get_or(hash_slice(the), 0));
+    print(" fox=");
+    print_i64(counts.get_or(hash_slice(fox), 0));
+    print(" dog=");
+    println_i64(counts.get_or(hash_slice(dog), 0));
+    counts.free();
+    return 0;
+}

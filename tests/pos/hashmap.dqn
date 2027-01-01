@@ -1,0 +1,79 @@
+import "std/io.dqn";
+import "std/hash.dqn";
+
+fn main() -> i32 {
+    let mut m: HashMap = HashMap.new();
+    let mut added: i64 = 0;
+    for i in 0..1000 {
+        if m.put(i * 37 - 5000, i * i) {
+            added += 1;
+        }
+    }
+    println_i64(added);
+    println_u64(m.size());
+    println_u64(m.capacity());
+    let mut out: i64 = 0;
+    println_i64(m.get(0 - 5000, &out) as i64);
+    println_i64(out);
+    println_i64(m.get(999 * 37 - 5000, &out) as i64);
+    println_i64(out);
+    println_i64(m.get(123456, &out) as i64);
+    println_i64(m.get_or(-5000, -1));
+    println_i64(m.get_or(777, -1));
+    println_i64(m.put(999 * 37 - 5000, 4242) as i64);
+    println_i64(m.get_or(999 * 37 - 5000, -1));
+    println_u64(m.size());
+    let mut removed: i64 = 0;
+    for i in 0..1000 {
+        if i % 3 == 0 {
+            if m.remove(i * 37 - 5000) {
+                removed += 1;
+            }
+        }
+    }
+    println_i64(removed);
+    println_u64(m.size());
+    println_i64(m.has(0 - 5000) as i64);
+    println_i64(m.has(3 * 37 - 5000) as i64);
+    println_i64(m.get_or(3 * 37 - 5000, -77));
+    println_i64(m.has(999 * 37 - 5000) as i64);
+    let mut sum: i64 = 0;
+    let mut found: i64 = 0;
+    for i in 0..1000 {
+        let key: i64 = i * 37 - 5000;
+        if m.get(key, &out) {
+            found += 1;
+            sum += out;
+        }
+    }
+    println_i64(found);
+    println_i64(sum);
+    for i in 0..5000 {
+        m.put(i, i * 2);
+    }
+    println_u64(m.size());
+    let mut ok: i64 = 0;
+    for i in 0..1000 {
+        if i % 3 != 0 && i != 999 {
+            if m.get(i * 37 - 5000, &out) && out == i * i {
+                ok += 1;
+            }
+        }
+    }
+    println_i64(ok);
+    println_i64(m.get_or(4999, -1));
+    println_i64(m.get_or(0, -1));
+    m.clear();
+    println_u64(m.size());
+    println_i64(m.has(4999) as i64);
+    m.free();
+    println_u64(m.capacity());
+    let mut h: HashMap = HashMap.with_capacity(3);
+    println_u64(h.capacity());
+    h.put(-9223372036854775807 - 1, 11);
+    h.put(9223372036854775807, 22);
+    h.put(0, 33);
+    println_i64(h.get_or(-9223372036854775807 - 1, 0) + h.get_or(9223372036854775807, 0) + h.get_or(0, 0));
+    h.free();
+    return 0;
+}

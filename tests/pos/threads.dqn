@@ -1,0 +1,41 @@
+import "std/io.dqn";
+import "std/atomic.dqn";
+
+extern fn pthread_create(thread: *u64, attr: *u8, start: fn(*u8) -> *u8, arg: *u8) -> i32;
+extern fn pthread_join(thread: u64, retval: *u8) -> i32;
+
+let mut counter: i64 = 0;
+let mut done: i64 = 0;
+
+fn worker(arg: *u8) -> *u8 {
+    let iters: i64 = arg as i64;
+    let mut i: i64 = 0;
+    while i < iters {
+        atomic_add(&counter, 1);
+        i += 1;
+    }
+    atomic_add(&done, 1);
+    return null;
+}
+
+fn main() -> i32 {
+    let mut tids: [u64; 4] = [0; 4];
+    let iters: i64 = 250000;
+    let mut created: i64 = 0;
+    for i in 0..4 {
+        let rc: i32 = pthread_create(&tids[i], null, &worker, iters as *u8);
+        if rc != 0 {
+            println("pthread_create failed");
+            return 1;
+        }
+        created += 1;
+    }
+    for i in 0..4 {
+        pthread_join(tids[i], null);
+    }
+    println_i64(created);
+    println_i64(counter);
+    println_i64(done);
+    println_i64((counter == iters * 4) as i64);
+    return 0;
+}

@@ -1,0 +1,2576 @@
+#include "daqn.hpp"
+#include <sstream>
+
+static const char* ARG_REGS[6] = {"%rdi", "%rsi", "%rdx", "%rcx", "%r8", "%r9"};
+
+static int64_t align_up(int64_t v, int64_t a) {
+    if (a <= 1) return v;
+    return (v + a - 1) / a * a;
+}
+
+static bool is_pow2(int64_t v) {
+    return v > 0 && (v & (v - 1)) == 0;
+}
+
+static int log2i(int64_t v) {
+    int k = 0;
+    while ((1LL << k) < v) k++;
+    return k;
+}
+
+std::string Codegen::new_label(const char* tag) {
+    return std::string(".Ldaqn_") + tag + "_" + std::to_string(label_counter++);
+}
+
+void Codegen::emit(const std::string& s) {
+    out += s;
+    out += "\n";
+}
+
+void Codegen::emit_ins(const std::string& s) {
+    out += "\t";
+    out += s;
+    out += "\n";
+}
+
+void Codegen::push_rax() {
+    emit_ins("pushq %rax");
+    depth++;
+}
+
+void Codegen::pop_reg(const char* reg) {
+    emit_ins(std::string("popq ") + reg);
+    depth--;
+}
+
+std::string Codegen::local_addr(Var* v) {
+    return std::to_string(-v->offset) + "(%rbp)";
+}
+
+std::string Codegen::global_addr(Var* v) {
+    return v->label + "(%rip)";
+}
+
+static std::string sized_suffix(int64_t size) {
+    if (size == 1) return "b";
+    if (size == 2) return "w";
+    if (size == 4) return "l";
+    return "q";
+}
+
+static bool is_aggregate_type(Type* t) {
+    return t && (t->kind == TypeKind::Struct || t->kind == TypeKind::Array || t->kind == TypeKind::Slice);
+}
+
+static bool is_ftype(Type* t) {
+    return t && t->kind == TypeKind::Float;
+}
+
+static const char* fsfx(Type* t) {
+    return t->bits == 32 ? "ss" : "sd";
+}
+
+static uint64_t double_bits(double v) {
+    uint64_t b = 0;
+    std::memcpy(&b, &v, 8);
+    return b;
+}
+
+static uint32_t float_bits(float v) {
+    uint32_t b = 0;
+    std::memcpy(&b, &v, 4);
+    return b;
+}
+
+void Codegen::normalize(Type* t) {
+    if (!t || t->kind != TypeKind::Int) return;
+    if (t->bits >= 64) return;
+    if (t->bits == 8) emit_ins(t->is_signed ? "movsbq %al, %rax" : "movzbq %al, %rax");
+    else if (t->bits == 16) emit_ins(t->is_signed ? "movswq %ax, %rax" : "movzwq %ax, %rax");
+    else if (t->bits == 32) emit_ins(t->is_signed ? "movslq %eax, %rax" : "movl %eax, %eax");
+}
+
+void Codegen::load_from_rax(Type* t) {
+    if (is_aggregate_type(t)) return;
+    if (is_ftype(t)) {
+        emit_ins(std::string("mov") + fsfx(t) + " (%rax), %xmm0");
+        return;
+    }
+    int64_t size = type_size(t);
+    if (size == 1) emit_ins((t->kind == TypeKind::Int && t->is_signed) ? "movsbq (%rax), %rax" : "movzbq (%rax), %rax");
+    else if (size == 2) emit_ins((t->kind == TypeKind::Int && t->is_signed) ? "movswq (%rax), %rax" : "movzwq (%rax), %rax");
+    else if (size == 4) emit_ins((t->kind == TypeKind::Int && t->is_signed) ? "movslq (%rax), %rax" : "movl (%rax), %eax");
+    else emit_ins("movq (%rax), %rax");
+}
+
+static void emit_load_mem_ins(std::string& dst, Type* t, const std::string& mem) {
+    if (t->kind == TypeKind::Float) {
+        dst += std::string("\tmov") + (t->bits == 32 ? "ss " : "sd ") + mem + ", %xmm0\n";
+        return;
+    }
+    if (t->kind == TypeKind::Int && t->is_signed) {
+        if (t->bits == 8) dst += "\tmovsbq " + mem + ", %rax\n";
+        else if (t->bits == 16) dst += "\tmovswq " + mem + ", %rax\n";
+        else if (t->bits == 32) dst += "\tmovslq " + mem + ", %rax\n";
+        else dst += "\tmovq " + mem + ", %rax\n";
+    } else {
+        if (t->kind == TypeKind::Bool || (t->kind == TypeKind::Int && t->bits == 8)) dst += "\tmovzbq " + mem + ", %rax\n";
+        else if (t->kind == TypeKind::Int && t->bits == 16) dst += "\tmovzwq " + mem + ", %rax\n";
+        else if (t->kind == TypeKind::Int && t->bits == 32) dst += "\tmovl " + mem + ", %eax\n";
+        else dst += "\tmovq " + mem + ", %rax\n";
+    }
+}
+
+void Codegen::store_to_rcx(Type* t) {
+    if (is_ftype(t)) {
+        emit_ins(std::string("mov") + fsfx(t) + " %xmm0, (%rcx)");
+        return;
+    }
+    int64_t size = type_size(t);
+    if (size == 1) emit_ins("movb %al, (%rcx)");
+    else if (size == 2) emit_ins("movw %ax, (%rcx)");
+    else if (size == 4) emit_ins("movl %eax, (%rcx)");
+    else emit_ins("movq %rax, (%rcx)");
+}
+
+static void store_to_reg(Codegen& cg, Type* t, const char* reg) {
+    int64_t size = type_size(t);
+    std::string suffix = sized_suffix(size);
+    const char* val = size == 1 ? "%al" : size == 2 ? "%ax" : size == 4 ? "%eax" : "%rax";
+    cg.emit_ins(std::string("mov") + suffix + " " + val + ", (" + reg + ")");
+}
+
+int64_t Codegen::alloc_temp(int64_t size, int64_t align) {
+    frame_used = align_up(frame_used + size, align);
+    if (frame_used > frame_max) frame_max = frame_used;
+    return frame_used;
+}
+
+std::string Codegen::simple_operand(Expr* e, bool* is_imm) {
+    if (is_imm) *is_imm = false;
+    if (e->cval.kind == ConstValue::Kind::Int) {
+        int64_t v = (int64_t)e->cval.val;
+        if (v >= INT32_MIN && v <= INT32_MAX) {
+            if (is_imm) *is_imm = true;
+            return "$" + std::to_string(v);
+        }
+        return "";
+    }
+    if (e->kind == ExprKind::Ident && e->var && !e->var->is_const) {
+        Var* v = e->var;
+        if (v->is_extern) return "";
+        if (is_ftype(v->ty)) return "";
+        if (!v->reg.empty()) return v->reg;
+        if (type_size(v->ty) == 8 && !is_aggregate_type(v->ty)) {
+            return v->is_global ? global_addr(v) : local_addr(v);
+        }
+    }
+    return "";
+}
+
+bool Codegen::is_simple(Expr* e) {
+    return !simple_operand(e).empty();
+}
+
+void Codegen::emit_op_rax_operand(BinOp op, const std::string& operand, bool is_imm, Type* t) {
+    (void)is_imm;
+    (void)t;
+    switch (op) {
+        case BinOp::Add: emit_ins("addq " + operand + ", %rax"); break;
+        case BinOp::Sub: emit_ins("subq " + operand + ", %rax"); break;
+        case BinOp::Mul: emit_ins("imulq " + operand + ", %rax"); break;
+        case BinOp::BitAnd: emit_ins("andq " + operand + ", %rax"); break;
+        case BinOp::BitOr: emit_ins("orq " + operand + ", %rax"); break;
+        case BinOp::BitXor: emit_ins("xorq " + operand + ", %rax"); break;
+        default: break;
+    }
+}
+
+void Codegen::emit_op_rax_rcx(BinOp op, Type* t) {
+    (void)t;
+    switch (op) {
+        case BinOp::Add: emit_ins("addq %rcx, %rax"); break;
+        case BinOp::Sub: emit_ins("subq %rcx, %rax"); break;
+        case BinOp::Mul: emit_ins("imulq %rcx, %rax"); break;
+        case BinOp::BitAnd: emit_ins("andq %rcx, %rax"); break;
+        case BinOp::BitOr: emit_ins("orq %rcx, %rax"); break;
+        case BinOp::BitXor: emit_ins("xorq %rcx, %rax"); break;
+        default: break;
+    }
+}
+
+void Codegen::emit_cmp_set(BinOp op, Type* operand_ty) {
+    bool sgn = operand_ty && operand_ty->kind == TypeKind::Int && operand_ty->is_signed;
+    const char* cc = "e";
+    switch (op) {
+        case BinOp::Eq: cc = "e"; break;
+        case BinOp::Ne: cc = "ne"; break;
+        case BinOp::Lt: cc = sgn ? "l" : "b"; break;
+        case BinOp::Le: cc = sgn ? "le" : "be"; break;
+        case BinOp::Gt: cc = sgn ? "g" : "a"; break;
+        case BinOp::Ge: cc = sgn ? "ge" : "ae"; break;
+        default: cc = "e"; break;
+    }
+    emit_ins(std::string("set") + cc + " %al");
+    emit_ins("movzbq %al, %rax");
+}
+
+void Codegen::gen_logical(Expr* e) {
+    std::string lfalse = new_label("logic_false");
+    std::string lend = new_label("logic_end");
+    gen_branch(e, false, lfalse);
+    emit_ins("movl $1, %eax");
+    emit_ins("jmp " + lend);
+    emit(lfalse + ":");
+    emit_ins("xorl %eax, %eax");
+    emit(lend + ":");
+}
+
+static void scale_rax(Codegen& cg, int64_t size) {
+    if (size <= 1) return;
+    if (is_pow2(size)) cg.emit_ins("shlq $" + std::to_string(log2i(size)) + ", %rax");
+    else cg.emit_ins("imulq $" + std::to_string(size) + ", %rax, %rax");
+}
+
+static void gen_ptr_arith(Codegen& cg, Expr* e) {
+    BinOp op = e->bop;
+    Expr* l = e->lhs;
+    Expr* r = e->rhs;
+    bool lp = l->ty->kind == TypeKind::Ptr;
+    bool rp = r->ty->kind == TypeKind::Ptr;
+    if (op == BinOp::Sub && lp && rp) {
+        int64_t size = type_size(l->ty->base);
+        cg.gen_expr(l);
+        cg.push_rax();
+        cg.gen_expr(r);
+        cg.emit_ins("movq %rax, %rcx");
+        cg.pop_reg("%rax");
+        cg.emit_ins("subq %rcx, %rax");
+        if (size > 1) {
+            if (is_pow2(size)) {
+                cg.emit_ins("sarq $" + std::to_string(log2i(size)) + ", %rax");
+            } else {
+                cg.emit_ins("cqto");
+                cg.emit_ins("movq $" + std::to_string(size) + ", %rcx");
+                cg.emit_ins("idivq %rcx");
+            }
+        }
+        return;
+    }
+    int64_t size = type_size(lp ? l->ty->base : r->ty->base);
+    if (lp) {
+        cg.gen_expr(l);
+        cg.push_rax();
+        cg.gen_expr(r);
+        scale_rax(cg, size);
+        cg.emit_ins("movq %rax, %rcx");
+        cg.pop_reg("%rax");
+        cg.emit_ins(std::string(op == BinOp::Add ? "addq" : "subq") + " %rcx, %rax");
+    } else {
+        cg.gen_expr(l);
+        scale_rax(cg, size);
+        cg.push_rax();
+        cg.gen_expr(r);
+        cg.emit_ins("movq %rax, %rcx");
+        cg.pop_reg("%rax");
+        cg.emit_ins("addq %rcx, %rax");
+    }
+}
+
+static bool expr_simple_leaf(Expr* e) {
+    if (e->cval.kind == ConstValue::Kind::Int) {
+        int64_t v = (int64_t)e->cval.val;
+        return v >= INT32_MIN && v <= INT32_MAX;
+    }
+    if (e->kind == ExprKind::Ident && e->var && !e->var->is_const) {
+        Var* v = e->var;
+        if (v->is_extern) return false;
+        if (is_ftype(v->ty)) return false;
+        if (!v->reg.empty()) return true;
+        if (type_size(v->ty) == 8 && v->ty->kind != TypeKind::Struct && v->ty->kind != TypeKind::Array) return true;
+    }
+    return false;
+}
+
+static bool expr_has_call(Expr* e) {
+    if (!e) return false;
+    if (e->kind == ExprKind::Call) return true;
+    if (expr_has_call(e->recv)) return true;
+    if (expr_has_call(e->lhs)) return true;
+    if (expr_has_call(e->rhs)) return true;
+    if (expr_has_call(e->rhs2)) return true;
+    for (Expr* a : e->args) if (expr_has_call(a)) return true;
+    return false;
+}
+
+static int expr_scratch(Expr* e) {
+    if (!e) return 0;
+    switch (e->kind) {
+        case ExprKind::Binary: {
+            int l = expr_scratch(e->lhs);
+            int r = expr_scratch(e->rhs);
+            if (expr_has_call(e->rhs) && !expr_simple_leaf(e->lhs)) {
+                return std::max(l, 1 + r);
+            }
+            return std::max(l, r);
+        }
+        case ExprKind::Unary:
+        case ExprKind::Cast:
+        case ExprKind::Deref:
+        case ExprKind::AddrOf:
+            return expr_scratch(e->lhs);
+        case ExprKind::Assign:
+            return std::max(expr_scratch(e->lhs), std::max(expr_scratch(e->rhs), expr_scratch(e->rhs2)));
+        case ExprKind::Index:
+            return std::max(expr_scratch(e->lhs), expr_scratch(e->rhs));
+        case ExprKind::SliceExpr:
+            return std::max(expr_scratch(e->lhs), std::max(expr_scratch(e->rhs), expr_scratch(e->rhs2)));
+        case ExprKind::Member:
+            return expr_scratch(e->lhs);
+        case ExprKind::Call: {
+            int m = expr_scratch(e->recv);
+            for (Expr* a : e->args) m = std::max(m, expr_scratch(a));
+            return m;
+        }
+        case ExprKind::StructLit:
+        case ExprKind::ArrayLit: {
+            int m = 0;
+            for (Expr* a : e->args) m = std::max(m, expr_scratch(a));
+            m = std::max(m, expr_scratch(e->lhs));
+            m = std::max(m, expr_scratch(e->rhs));
+            m = std::max(m, expr_scratch(e->rhs2));
+            return m;
+        }
+        default:
+            return 0;
+    }
+}
+
+static void gen_float_compare(Codegen& cg, BinOp op, Type* t) {
+    const char* sfx = fsfx(t);
+    bool swap = (op == BinOp::Lt || op == BinOp::Le);
+    if (swap) cg.emit_ins(std::string("ucomi") + sfx + " %xmm0, %xmm1");
+    else cg.emit_ins(std::string("ucomi") + sfx + " %xmm1, %xmm0");
+    switch (op) {
+        case BinOp::Eq:
+            cg.emit_ins("sete %al");
+            cg.emit_ins("setnp %cl");
+            cg.emit_ins("andb %cl, %al");
+            cg.emit_ins("movzbq %al, %rax");
+            break;
+        case BinOp::Ne:
+            cg.emit_ins("setne %al");
+            cg.emit_ins("setp %cl");
+            cg.emit_ins("orb %cl, %al");
+            cg.emit_ins("movzbq %al, %rax");
+            break;
+        case BinOp::Gt:
+        case BinOp::Lt:
+            cg.emit_ins("seta %al");
+            cg.emit_ins("movzbq %al, %rax");
+            break;
+        case BinOp::Ge:
+        case BinOp::Le:
+            cg.emit_ins("setae %al");
+            cg.emit_ins("movzbq %al, %rax");
+            break;
+        default:
+            break;
+    }
+}
+
+static void gen_float_binary(Codegen& cg, Expr* e) {
+    Type* ft = e->lhs->ty;
+    const char* sfx = fsfx(ft);
+    cg.gen_expr(e->lhs);
+    cg.emit_ins("subq $8, %rsp");
+    cg.emit_ins("movsd %xmm0, (%rsp)");
+    cg.depth++;
+    cg.gen_expr(e->rhs);
+    cg.emit_ins(std::string("mov") + sfx + " %xmm0, %xmm1");
+    cg.emit_ins("movsd (%rsp), %xmm0");
+    cg.emit_ins("addq $8, %rsp");
+    cg.depth--;
+    BinOp op = e->bop;
+    if (op == BinOp::Eq || op == BinOp::Ne || op == BinOp::Lt || op == BinOp::Le || op == BinOp::Gt || op == BinOp::Ge) {
+        gen_float_compare(cg, op, ft);
+        return;
+    }
+    const char* mn = "add";
+    if (op == BinOp::Sub) mn = "sub";
+    else if (op == BinOp::Mul) mn = "mul";
+    else if (op == BinOp::Div) mn = "div";
+    cg.emit_ins(std::string(mn) + sfx + " %xmm1, %xmm0");
+}
+
+void Codegen::gen_binary(Expr* e) {
+    BinOp op = e->bop;
+    if (op == BinOp::LAnd || op == BinOp::LOr) {
+        gen_logical(e);
+        return;
+    }
+    Expr* l = e->lhs;
+    Expr* r = e->rhs;
+    if (is_ftype(l->ty)) {
+        gen_float_binary(*this, e);
+        return;
+    }
+    if ((op == BinOp::Add || op == BinOp::Sub) && (l->ty->kind == TypeKind::Ptr || r->ty->kind == TypeKind::Ptr) && e->ty->kind == TypeKind::Ptr) {
+        gen_ptr_arith(*this, e);
+        return;
+    }
+    if (op == BinOp::Sub && l->ty->kind == TypeKind::Ptr && r->ty->kind == TypeKind::Ptr) {
+        gen_ptr_arith(*this, e);
+        return;
+    }
+    Type* t = e->ty;
+    if (t->kind == TypeKind::Int && !expr_has_call(l) && !expr_has_call(r)) {
+        bool lc = l->cval.kind == ConstValue::Kind::Int;
+        bool rc = r->cval.kind == ConstValue::Kind::Int;
+        uint64_t lv = lc ? l->cval.val : 0;
+        uint64_t rv = rc ? r->cval.val : 0;
+        uint64_t mask = t->bits >= 64 ? ~0ULL : ((1ULL << t->bits) - 1);
+        bool identity = false;
+        int keep = -1;
+        if (op == BinOp::Add || op == BinOp::BitOr || op == BinOp::BitXor) {
+            if (rc && rv == 0) { identity = true; keep = 0; }
+            else if (lc && lv == 0) { identity = true; keep = 1; }
+        } else if (op == BinOp::Sub || op == BinOp::Shl || op == BinOp::Shr) {
+            if (rc && rv == 0) { identity = true; keep = 0; }
+        } else if (op == BinOp::Mul || op == BinOp::Div) {
+            if (rc && rv == 1) { identity = true; keep = 0; }
+            else if (op == BinOp::Mul && lc && lv == 1) { identity = true; keep = 1; }
+        } else if (op == BinOp::BitAnd) {
+            if (rc && (rv & mask) == mask && lc == false) { identity = true; keep = 0; }
+            else if (lc && (lv & mask) == mask && rc == false) { identity = true; keep = 1; }
+        }
+        if (identity) {
+            gen_expr(keep == 0 ? l : r);
+            normalize(t);
+            return;
+        }
+    }
+    bool use_scratch = scratch_index < (int)scratch_regs.size() && !is_simple(l) && expr_has_call(r);
+    std::string sreg = use_scratch ? scratch_regs[scratch_index] : "";
+    if (op == BinOp::Eq || op == BinOp::Ne || op == BinOp::Lt || op == BinOp::Le || op == BinOp::Gt || op == BinOp::Ge) {
+        Type* ot = l->ty;
+        if (use_scratch) {
+            gen_expr(l);
+            emit_ins("movq %rax, " + sreg);
+            scratch_index++;
+            gen_expr(r);
+            scratch_index--;
+            emit_ins("cmpq %rax, " + sreg);
+        } else {
+            bool limm = false;
+            bool rimm = false;
+            std::string lop = simple_operand(l, &limm);
+            std::string rop = simple_operand(r, &rimm);
+            if (!lop.empty() && !rop.empty() && (lop[0] == '%' || (rimm && lop[0] != '$'))) {
+                emit_ins("cmpq " + rop + ", " + lop);
+            } else {
+                gen_expr(l);
+                if (!rop.empty()) {
+                    emit_ins("cmpq " + rop + ", %rax");
+                } else {
+                    push_rax();
+                    gen_expr(r);
+                    emit_ins("movq %rax, %rcx");
+                    pop_reg("%rax");
+                    emit_ins("cmpq %rcx, %rax");
+                }
+            }
+        }
+        emit_cmp_set(op, ot);
+        return;
+    }
+    if (op == BinOp::Div || op == BinOp::Mod) {
+        if (use_scratch) {
+            gen_expr(l);
+            emit_ins("movq %rax, " + sreg);
+            scratch_index++;
+            gen_expr(r);
+            scratch_index--;
+            emit_ins("movq %rax, %rcx");
+            emit_ins("movq " + sreg + ", %rax");
+        } else {
+            gen_expr(l);
+            bool imm = false;
+            std::string rop = simple_operand(r, &imm);
+            if (!rop.empty()) {
+                emit_ins("movq " + rop + ", %rcx");
+            } else {
+                push_rax();
+                gen_expr(r);
+                emit_ins("movq %rax, %rcx");
+                pop_reg("%rax");
+            }
+        }
+        if (t->is_signed) {
+            emit_ins("cqto");
+            emit_ins("idivq %rcx");
+        } else {
+            emit_ins("xorl %edx, %edx");
+            emit_ins("divq %rcx");
+        }
+        if (op == BinOp::Mod) emit_ins("movq %rdx, %rax");
+        normalize(t);
+        return;
+    }
+    if (op == BinOp::Shl || op == BinOp::Shr) {
+        bool imm = false;
+        std::string rop = simple_operand(r, &imm);
+        int64_t iv = (int64_t)r->cval.val;
+        bool count_imm = imm && r->cval.kind == ConstValue::Kind::Int && iv >= 0 && iv <= 255;
+        if (use_scratch) {
+            gen_expr(l);
+            emit_ins("movq %rax, " + sreg);
+            scratch_index++;
+            gen_expr(r);
+            scratch_index--;
+            emit_ins("movq %rax, %rcx");
+            emit_ins("movq " + sreg + ", %rax");
+        } else {
+            gen_expr(l);
+            if (count_imm) {
+                std::string mn = op == BinOp::Shl ? "shlq" : (t->is_signed ? "sarq" : "shrq");
+                emit_ins(mn + " $" + std::to_string(iv) + ", %rax");
+                normalize(t);
+                return;
+            }
+            if (!rop.empty()) {
+                emit_ins("movq " + rop + ", %rcx");
+            } else {
+                push_rax();
+                gen_expr(r);
+                emit_ins("movq %rax, %rcx");
+                pop_reg("%rax");
+            }
+        }
+        std::string mn = op == BinOp::Shl ? "salq" : (t->is_signed ? "sarq" : "shrq");
+        emit_ins(mn + " %cl, %rax");
+        normalize(t);
+        return;
+    }
+    if (use_scratch) {
+        gen_expr(l);
+        emit_ins("movq %rax, " + sreg);
+        scratch_index++;
+        gen_expr(r);
+        scratch_index--;
+        if (op == BinOp::Sub) {
+            emit_ins("movq %rax, %rcx");
+            emit_ins("movq " + sreg + ", %rax");
+            emit_ins("subq %rcx, %rax");
+        } else {
+            emit_op_rax_operand(op, sreg, false, t);
+        }
+        normalize(t);
+        return;
+    }
+    gen_expr(l);
+    bool imm = false;
+    std::string rop = simple_operand(r, &imm);
+    if (!rop.empty()) {
+        emit_op_rax_operand(op, rop, imm, t);
+    } else {
+        push_rax();
+        gen_expr(r);
+        emit_ins("movq %rax, %rcx");
+        pop_reg("%rax");
+        emit_op_rax_rcx(op, t);
+    }
+    normalize(t);
+}
+
+void Codegen::gen_cast(Expr* e) {
+    Type* target = e->ty;
+    Type* src = e->lhs->ty;
+    gen_expr(e->lhs);
+    if (target->kind == TypeKind::Bool) {
+        if (src->kind == TypeKind::Bool) return;
+        if (is_ftype(src)) {
+            emit_ins("xorps %xmm1, %xmm1");
+            emit_ins(std::string("ucomi") + fsfx(src) + " %xmm1, %xmm0");
+            emit_ins("setne %al");
+            emit_ins("setp %cl");
+            emit_ins("orb %cl, %al");
+            emit_ins("movzbq %al, %rax");
+            return;
+        }
+        emit_ins("testq %rax, %rax");
+        emit_ins("setne %al");
+        emit_ins("movzbq %al, %rax");
+        return;
+    }
+    if (target->kind == TypeKind::Float) {
+        if (src->kind == TypeKind::Float) {
+            if (src->bits == target->bits) return;
+            if (target->bits == 64) emit_ins("cvtss2sd %xmm0, %xmm0");
+            else emit_ins("cvtsd2ss %xmm0, %xmm0");
+            return;
+        }
+        const char* cvt = target->bits == 64 ? "cvtsi2sdq" : "cvtsi2ssq";
+        if (src->kind == TypeKind::Int && !src->is_signed && src->bits == 64) {
+            std::string lpos = new_label("u2f_pos");
+            std::string lend = new_label("u2f_end");
+            emit_ins("testq %rax, %rax");
+            emit_ins("jns " + lpos);
+            emit_ins("movq %rax, %rcx");
+            emit_ins("shrq $1, %rcx");
+            emit_ins("andl $1, %eax");
+            emit_ins("orq %rax, %rcx");
+            emit_ins(std::string(cvt) + " %rcx, %xmm0");
+            emit_ins(std::string(target->bits == 64 ? "addsd" : "addss") + " %xmm0, %xmm0");
+            emit_ins("jmp " + lend);
+            emit(lpos + ":");
+            emit_ins(std::string(cvt) + " %rax, %xmm0");
+            emit(lend + ":");
+            return;
+        }
+        emit_ins(std::string(cvt) + " %rax, %xmm0");
+        return;
+    }
+    if (target->kind == TypeKind::Int) {
+        if (is_ftype(src)) {
+            const char* cvt = src->bits == 64 ? "cvttsd2siq" : "cvttss2siq";
+            if (!target->is_signed && target->bits == 64) {
+                std::string lsmall = new_label("f2u_small");
+                std::string lend = new_label("f2u_end");
+                emit_ins(std::string("mov") + fsfx(src) + " %xmm0, %xmm1");
+                if (src->bits == 64) {
+                    uint64_t b = double_bits(9223372036854775808.0);
+                    emit_ins("movabsq $" + std::to_string((int64_t)b) + ", %rcx");
+                    emit_ins("movq %rcx, %xmm1");
+                } else {
+                    uint32_t b = float_bits(9223372036854775808.0f);
+                    emit_ins("movl $" + std::to_string((int64_t)b) + ", %ecx");
+                    emit_ins("movd %ecx, %xmm1");
+                }
+                emit_ins(std::string("ucomi") + fsfx(src) + " %xmm1, %xmm0");
+                emit_ins("jb " + lsmall);
+                emit_ins(std::string("sub") + fsfx(src) + " %xmm1, %xmm0");
+                emit_ins(std::string(cvt) + " %xmm0, %rax");
+                emit_ins("movabsq $-9223372036854775808, %rcx");
+                emit_ins("orq %rcx, %rax");
+                emit_ins("jmp " + lend);
+                emit(lsmall + ":");
+                emit_ins(std::string(cvt) + " %xmm0, %rax");
+                emit(lend + ":");
+                return;
+            }
+            emit_ins(std::string(cvt) + " %xmm0, %rax");
+            normalize(target);
+            return;
+        }
+        normalize(target);
+        return;
+    }
+}
+
+void Codegen::gen_syscall(Expr* e) {
+    static const char* regs[7] = {"%rax", "%rdi", "%rsi", "%rdx", "%r10", "%r8", "%r9"};
+    for (Expr* a : e->args) {
+        gen_expr(a);
+        push_rax();
+    }
+    for (int i = (int)e->args.size() - 1; i >= 0; i--) {
+        pop_reg(regs[i]);
+    }
+    emit_ins("syscall");
+}
+
+void Codegen::gen_call(Expr* e) {
+    Func* f = e->func;
+    Type* ret_ty = f ? f->ret : e->ty;
+    bool ret_agg = f ? f->ret_agg : (ret_ty && is_aggregate_type(ret_ty));
+    bool variadic = f ? f->variadic : false;
+    bool is_extern = f ? f->is_extern : false;
+    std::string cname = f ? f->name : "";
+    int target_slot = 0;
+    if (e->indirect) {
+        target_slot = alloc_temp(8, 8);
+        gen_expr(e->lhs);
+        emit_ins("movq %rax, " + std::to_string(-target_slot) + "(%rbp)");
+    }
+    auto emit_call = [&]() {
+        if (e->indirect) {
+            emit_ins("movq " + std::to_string(-target_slot) + "(%rbp), %r11");
+            emit_ins("call *%r11");
+        } else if (is_extern) {
+            emit_ins("call " + cname + (freestanding ? "" : "@PLT"));
+        } else {
+            emit_ins("call " + cname);
+        }
+    };
+    int hidden = ret_agg ? 1 : 0;
+    int recv_extra = e->recv_mode != 0 ? 1 : 0;
+    size_t n = e->args.size();
+    size_t total = n + (size_t)recv_extra + (size_t)hidden;
+    int64_t ret_temp = 0;
+    if (hidden) ret_temp = alloc_temp(type_size(ret_ty), type_align(ret_ty));
+    auto gen_arg_value = [&](size_t j) {
+        if (j == 0 && hidden) {
+            emit_ins("leaq " + std::to_string(-ret_temp) + "(%rbp), %rax");
+            return;
+        }
+        size_t k = j - (size_t)hidden;
+        if (recv_extra && k == 0) {
+            if (e->recv_mode == 2) gen_addr(e->recv);
+            else gen_expr(e->recv);
+            return;
+        }
+        gen_expr(e->args[k - (size_t)recv_extra]);
+    };
+    auto arg_type_of = [&](size_t j) -> Type* {
+        if (j == 0 && hidden) return make_ptr(ty_void());
+        size_t k = j - (size_t)hidden;
+        if (recv_extra && k == 0) return make_ptr(ty_int(true, 64));
+        return e->args[k - (size_t)recv_extra]->ty;
+    };
+    bool has_float_arg = false;
+    for (size_t j = 0; j < total; j++) {
+        if (is_ftype(arg_type_of(j))) has_float_arg = true;
+    }
+    if (has_float_arg) {
+        struct ArgPlan {
+            bool fl;
+            bool stk;
+            int slot;
+        };
+        std::vector<ArgPlan> plan(total);
+        int ni = 0;
+        int nf = 0;
+        int nstack_f = 0;
+        for (size_t j = 0; j < total; j++) {
+            bool fl = is_ftype(arg_type_of(j));
+            if (fl) {
+                if (nf < 8) {
+                    plan[j] = {true, false, nf++};
+                } else {
+                    plan[j] = {true, true, nstack_f++};
+                }
+            } else {
+                if (ni < 6) {
+                    plan[j] = {false, false, ni++};
+                } else {
+                    plan[j] = {false, true, nstack_f++};
+                }
+            }
+        }
+        int used_xmm = nf;
+        int S = nstack_f;
+        int pad = (depth + S) & 1;
+        if (pad) {
+            emit_ins("subq $8, %rsp");
+            depth++;
+        }
+        if (total > 0) {
+            emit_ins("subq $" + std::to_string(8 * total) + ", %rsp");
+            depth += (int)total;
+        }
+        int rslot = 0;
+        int sslot = 0;
+        for (size_t j = 0; j < total; j++) {
+            gen_arg_value(j);
+            int slot;
+            if (plan[j].stk) slot = (int)(total - S) + (sslot++);
+            else slot = rslot++;
+            plan[j].slot = slot;
+            if (plan[j].fl) {
+                emit_ins(std::string("mov") + fsfx(arg_type_of(j)) + " %xmm0, " + std::to_string(8 * slot) + "(%rsp)");
+            } else {
+                emit_ins("movq %rax, " + std::to_string(8 * slot) + "(%rsp)");
+            }
+        }
+        int gi = 0;
+        int fi = 0;
+        for (size_t j = 0; j < total; j++) {
+            if (plan[j].stk) continue;
+            if (plan[j].fl) {
+                emit_ins(std::string("mov") + fsfx(arg_type_of(j)) + " " + std::to_string(8 * plan[j].slot) + "(%rsp), %xmm" + std::to_string(fi));
+                fi++;
+            } else {
+                emit_ins("movq " + std::to_string(8 * plan[j].slot) + "(%rsp), " + ARG_REGS[gi]);
+                gi++;
+            }
+        }
+        if ((int)(total - S) > 0) {
+            emit_ins("addq $" + std::to_string(8 * (total - S)) + ", %rsp");
+            depth -= (int)(total - S);
+        }
+        emit_ins("movl $" + std::to_string(used_xmm) + ", %eax");
+        emit_call();
+        int cleanup = S + pad;
+        if (cleanup > 0) {
+            emit_ins("addq $" + std::to_string(8 * cleanup) + ", %rsp");
+            depth -= cleanup;
+        }
+        if (hidden) emit_ins("leaq " + std::to_string(-ret_temp) + "(%rbp), %rax");
+        else if (ret_ty->kind != TypeKind::Void) normalize(ret_ty);
+        return;
+    }
+    if (total <= 6) {
+        if (total == 1) {
+            int pad = depth & 1;
+            if (pad) {
+                emit_ins("subq $8, %rsp");
+                depth++;
+            }
+            gen_arg_value(0);
+            emit_ins("movq %rax, %rdi");
+            if (variadic) emit_ins("xorl %eax, %eax");
+            emit_call();
+            if (pad) {
+                emit_ins("addq $8, %rsp");
+                depth--;
+            }
+            if (hidden) emit_ins("leaq " + std::to_string(-ret_temp) + "(%rbp), %rax");
+            else if (ret_ty->kind != TypeKind::Void) normalize(ret_ty);
+            return;
+        }
+        size_t direct_count = 0;
+        if (!recv_extra && !e->indirect) {
+            while (direct_count < n && !simple_operand(e->args[n - 1 - direct_count]).empty()) direct_count++;
+        }
+        size_t push_count = total - direct_count;
+        int pad = depth & 1;
+        if (pad) {
+            emit_ins("subq $8, %rsp");
+            depth++;
+        }
+        for (size_t j = 0; j < total; j++) {
+            gen_arg_value(j);
+            if (j < push_count) push_rax();
+            else emit_ins("movq %rax, " + std::string(ARG_REGS[j]));
+        }
+        for (int j = (int)push_count - 1; j >= 0; j--) pop_reg(ARG_REGS[j]);
+        if (variadic) emit_ins("xorl %eax, %eax");
+        emit_call();
+        if (pad) {
+            emit_ins("addq $8, %rsp");
+            depth--;
+        }
+        if (hidden) emit_ins("leaq " + std::to_string(-ret_temp) + "(%rbp), %rax");
+        else if (ret_ty->kind != TypeKind::Void) normalize(ret_ty);
+        return;
+    }
+    size_t nreg = total < 6 ? total : 6;
+    size_t nstack = total - nreg;
+    int pad = (depth + (int)nstack) & 1;
+    if (pad) {
+        emit_ins("subq $8, %rsp");
+        depth++;
+    }
+    emit_ins("subq $" + std::to_string(8 * total) + ", %rsp");
+    depth += (int)total;
+    for (size_t j = 0; j < total; j++) {
+        gen_arg_value(j);
+        emit_ins("movq %rax, " + std::to_string(8 * (total - 1 - j)) + "(%rsp)");
+    }
+    for (size_t i = 0; i + 1 < total - i; i++) {
+        size_t j = total - 1 - i;
+        emit_ins("movq " + std::to_string(8 * i) + "(%rsp), %rax");
+        emit_ins("movq " + std::to_string(8 * j) + "(%rsp), %r10");
+        emit_ins("movq %r10, " + std::to_string(8 * i) + "(%rsp)");
+        emit_ins("movq %rax, " + std::to_string(8 * j) + "(%rsp)");
+    }
+    for (size_t i = 0; i < nreg; i++) {
+        emit_ins("movq " + std::to_string(8 * i) + "(%rsp), " + ARG_REGS[i]);
+    }
+    if (nreg > 0) {
+        emit_ins("addq $" + std::to_string(8 * nreg) + ", %rsp");
+        depth -= (int)nreg;
+    }
+    if (variadic) emit_ins("xorl %eax, %eax");
+    emit_call();
+    int cleanup = (int)(nstack + pad);
+    if (cleanup > 0) {
+        emit_ins("addq $" + std::to_string(8 * cleanup) + ", %rsp");
+        depth -= cleanup;
+    }
+    if (hidden) emit_ins("leaq " + std::to_string(-ret_temp) + "(%rbp), %rax");
+    else if (ret_ty->kind != TypeKind::Void) normalize(ret_ty);
+}
+
+static bool emit_const_rax(Codegen& cg, uint64_t val) {
+    int64_t sv = (int64_t)val;
+    if (sv >= INT32_MIN && sv <= INT32_MAX) {
+        if (sv == 0) cg.emit_ins("xorl %eax, %eax");
+        else cg.emit_ins("movq $" + std::to_string(sv) + ", %rax");
+    } else {
+        cg.emit_ins("movabsq $" + std::to_string(sv) + ", %rax");
+    }
+    return true;
+}
+
+void Codegen::gen_assign(Expr* e, bool want_value) {
+    if (e->aop != AssignOp::Assign && is_ftype(e->lhs->ty)) {
+        Type* lt = e->lhs->ty;
+        const char* sfx = fsfx(lt);
+        gen_addr(e->lhs);
+        push_rax();
+        load_from_rax(lt);
+        emit_ins("subq $8, %rsp");
+        emit_ins("movsd %xmm0, (%rsp)");
+        depth++;
+        gen_expr(e->rhs);
+        emit_ins(std::string("mov") + sfx + " %xmm0, %xmm1");
+        emit_ins("movsd (%rsp), %xmm0");
+        emit_ins("addq $8, %rsp");
+        depth--;
+        const char* mn = "add";
+        if (e->aop == AssignOp::Sub) mn = "sub";
+        else if (e->aop == AssignOp::Mul) mn = "mul";
+        else if (e->aop == AssignOp::Div) mn = "div";
+        emit_ins(std::string(mn) + sfx + " %xmm1, %xmm0");
+        pop_reg("%r8");
+        emit_ins(std::string("mov") + sfx + " %xmm0, (%r8)");
+        return;
+    }
+    if (e->aop == AssignOp::Assign && e->lhs->kind == ExprKind::Index) {
+        Expr* idx = e->lhs;
+        Expr* base = idx->lhs;
+        if (base->kind == ExprKind::Ident && base->ty->kind == TypeKind::Array && base->var &&
+            !base->var->is_global && !base->var->is_const && !is_aggregate_type(idx->ty) && !is_ftype(idx->ty)) {
+            Var* v = base->var;
+            int64_t esz = type_size(idx->ty);
+            if (esz == 1 || esz == 2 || esz == 4 || esz == 8) {
+                Expr* rhs = e->rhs;
+                std::string rop;
+                bool is_imm = false;
+                uint64_t imm_val = 0;
+                bool ok = false;
+                if (rhs->cval.kind == ConstValue::Kind::Int) {
+                    imm_val = rhs->cval.val;
+                    int64_t sv = (int64_t)imm_val;
+                    if (esz == 8) {
+                        if (sv >= INT32_MIN && sv <= INT32_MAX) {
+                            rop = "$" + std::to_string(sv);
+                            is_imm = true;
+                            ok = true;
+                        }
+                    } else {
+                        rop = "$" + std::to_string((int64_t)(int32_t)(uint32_t)imm_val);
+                        is_imm = true;
+                        ok = true;
+                    }
+                } else if (rhs->cval.kind == ConstValue::Kind::Ptr && esz == 8 && rhs->cval.sym.empty()) {
+                    int64_t sv = rhs->cval.addend;
+                    if (sv >= INT32_MIN && sv <= INT32_MAX) {
+                        imm_val = (uint64_t)sv;
+                        rop = "$" + std::to_string(sv);
+                        is_imm = true;
+                        ok = true;
+                    }
+                } else if (esz == 8) {
+                    bool imm = false;
+                    rop = simple_operand(rhs, &imm);
+                    if (!rop.empty() && !imm && rop[0] == '%') ok = true;
+                }
+                if (ok) {
+                    std::string suffix = esz == 1 ? "b" : esz == 2 ? "w" : esz == 4 ? "l" : "q";
+                    Expr* ix = idx->rhs;
+                    if (ix->cval.kind == ConstValue::Kind::Int) {
+                        int64_t disp = (int64_t)ix->cval.val * esz - v->offset;
+                        emit_ins("mov" + suffix + " " + rop + ", " + std::to_string(disp) + "(%rbp)");
+                    } else {
+                        std::string idxreg = "%rax";
+                        if (ix->kind == ExprKind::Ident && ix->var && !ix->var->reg.empty()) {
+                            idxreg = ix->var->reg;
+                        } else {
+                            gen_expr(ix);
+                        }
+                        emit_ins("mov" + suffix + " " + rop + ", " + std::to_string(-v->offset) + "(%rbp," + idxreg + "," + std::to_string(esz) + ")");
+                    }
+                    if (want_value) {
+                        if (is_imm) {
+                            emit_const_rax(*this, imm_val);
+                        } else {
+                            emit_ins("movq " + rop + ", %rax");
+                        }
+                    }
+                    return;
+                }
+            }
+        }
+    }
+    Var* rv = nullptr;
+    if (e->lhs->kind == ExprKind::Ident && e->lhs->var && !e->lhs->var->reg.empty()) rv = e->lhs->var;
+    if (rv && e->aop == AssignOp::Assign) {
+        gen_expr(e->rhs);
+        emit_ins("movq %rax, " + rv->reg);
+        return;
+    }
+    if (rv) {
+        Type* lt = rv->ty;
+        Expr* r = e->rhs;
+        if (lt->kind == TypeKind::Ptr) {
+            gen_expr(r);
+            scale_rax(*this, type_size(lt->base));
+            emit_ins("movq %rax, %rcx");
+            emit_ins("movq " + rv->reg + ", %rax");
+            emit_ins(std::string(e->aop == AssignOp::Add ? "addq" : "subq") + " %rcx, %rax");
+            emit_ins("movq %rax, " + rv->reg);
+            return;
+        }
+        if (e->aop == AssignOp::Shl || e->aop == AssignOp::Shr) {
+            bool imm = false;
+            std::string rop = simple_operand(r, &imm);
+            if (!rop.empty()) {
+                emit_ins("movq " + rop + ", %rcx");
+            } else {
+                gen_expr(r);
+                emit_ins("movq %rax, %rcx");
+            }
+            emit_ins("movq " + rv->reg + ", %rax");
+            std::string mn = e->aop == AssignOp::Shl ? "salq" : (lt->is_signed ? "sarq" : "shrq");
+            emit_ins(mn + " %cl, %rax");
+            normalize(lt);
+            emit_ins("movq %rax, " + rv->reg);
+            return;
+        }
+        int64_t lsz = type_size(lt);
+        if (lsz == 8 && (lt->kind == TypeKind::Int || lt->kind == TypeKind::Ptr) &&
+            (e->aop == AssignOp::Add || e->aop == AssignOp::Sub || e->aop == AssignOp::Mul ||
+             e->aop == AssignOp::BitAnd || e->aop == AssignOp::BitOr || e->aop == AssignOp::BitXor)) {
+            bool imm = false;
+            std::string rop = simple_operand(r, &imm);
+            if (!rop.empty()) {
+                std::string mn = "addq";
+                if (e->aop == AssignOp::Sub) mn = "subq";
+                else if (e->aop == AssignOp::Mul) mn = "imulq";
+                else if (e->aop == AssignOp::BitAnd) mn = "andq";
+                else if (e->aop == AssignOp::BitOr) mn = "orq";
+                else if (e->aop == AssignOp::BitXor) mn = "xorq";
+                emit_ins(mn + " " + rop + ", " + rv->reg);
+                if (want_value) emit_ins("movq " + rv->reg + ", %rax");
+                return;
+            }
+        }
+        gen_expr(r);
+        emit_ins("movq %rax, %rcx");
+        emit_ins("movq " + rv->reg + ", %rax");
+        if (e->aop == AssignOp::Div || e->aop == AssignOp::Mod) {
+            if (lt->is_signed) {
+                emit_ins("cqto");
+                emit_ins("idivq %rcx");
+            } else {
+                emit_ins("xorl %edx, %edx");
+                emit_ins("divq %rcx");
+            }
+            if (e->aop == AssignOp::Mod) emit_ins("movq %rdx, %rax");
+        } else {
+            BinOp bo = BinOp::Add;
+            switch (e->aop) {
+                case AssignOp::Add: bo = BinOp::Add; break;
+                case AssignOp::Sub: bo = BinOp::Sub; break;
+                case AssignOp::Mul: bo = BinOp::Mul; break;
+                case AssignOp::BitAnd: bo = BinOp::BitAnd; break;
+                case AssignOp::BitOr: bo = BinOp::BitOr; break;
+                case AssignOp::BitXor: bo = BinOp::BitXor; break;
+                default: break;
+            }
+            emit_op_rax_rcx(bo, lt);
+        }
+        normalize(lt);
+        emit_ins("movq %rax, " + rv->reg);
+        return;
+    }
+    if (e->aop == AssignOp::Assign) {
+        gen_addr(e->lhs);
+        push_rax();
+        gen_store_to(e->lhs->ty, e->rhs);
+        return;
+    }
+    Type* lt = e->lhs->ty;
+    gen_addr(e->lhs);
+    push_rax();
+    load_from_rax(lt);
+    push_rax();
+    Expr* r = e->rhs;
+    if (lt->kind == TypeKind::Ptr) {
+        gen_expr(r);
+        scale_rax(*this, type_size(lt->base));
+        emit_ins("movq %rax, %rcx");
+        pop_reg("%rax");
+        pop_reg("%r8");
+        emit_ins(std::string(e->aop == AssignOp::Add ? "addq" : "subq") + " %rcx, %rax");
+        store_to_reg(*this, lt, "%r8");
+        return;
+    }
+    if (e->aop == AssignOp::Shl || e->aop == AssignOp::Shr) {
+        bool imm = false;
+        std::string rop = simple_operand(r, &imm);
+        if (!rop.empty()) {
+            emit_ins("movq " + rop + ", %rcx");
+        } else {
+            emit_ins("pushq %rax");
+            depth++;
+            gen_expr(r);
+            emit_ins("movq %rax, %rcx");
+            pop_reg("%rax");
+        }
+        pop_reg("%r9");
+        pop_reg("%r8");
+        std::string mn = e->aop == AssignOp::Shl ? "salq" : (lt->is_signed ? "sarq" : "shrq");
+        emit_ins(mn + " %cl, %rax");
+        normalize(lt);
+        store_to_reg(*this, lt, "%r8");
+        return;
+    }
+    gen_expr(r);
+    emit_ins("movq %rax, %rcx");
+    pop_reg("%rax");
+    pop_reg("%r8");
+    if (e->aop == AssignOp::Div || e->aop == AssignOp::Mod) {
+        if (lt->is_signed) {
+            emit_ins("cqto");
+            emit_ins("idivq %rcx");
+        } else {
+            emit_ins("xorl %edx, %edx");
+            emit_ins("divq %rcx");
+        }
+        if (e->aop == AssignOp::Mod) emit_ins("movq %rdx, %rax");
+    } else {
+        BinOp bo = BinOp::Add;
+        switch (e->aop) {
+            case AssignOp::Add: bo = BinOp::Add; break;
+            case AssignOp::Sub: bo = BinOp::Sub; break;
+            case AssignOp::Mul: bo = BinOp::Mul; break;
+            case AssignOp::BitAnd: bo = BinOp::BitAnd; break;
+            case AssignOp::BitOr: bo = BinOp::BitOr; break;
+            case AssignOp::BitXor: bo = BinOp::BitXor; break;
+            default: break;
+        }
+        emit_op_rax_rcx(bo, lt);
+    }
+    normalize(lt);
+    store_to_reg(*this, lt, "%r8");
+}
+
+void Codegen::gen_aggregate_into_at(int64_t offset, Type* t, Expr* value) {
+    (void)offset;
+    (void)t;
+    (void)value;
+}
+
+void Codegen::gen_store_to(Type* t, Expr* value) {
+    if (t->kind == TypeKind::Array && value->kind == ExprKind::StrLit) {
+        int64_t n = type_size(t);
+        int64_t len = (int64_t)value->sval.size() + 1;
+        pop_reg("%rdi");
+        emit_ins("movq %rdi, %r8");
+        emit_ins("xorl %eax, %eax");
+        emit_ins("movq $" + std::to_string(n) + ", %rcx");
+        emit_ins("rep stosb");
+        emit_ins("movq %r8, %rdi");
+        emit_ins("leaq " + value->label + "(%rip), %rsi");
+        emit_ins("movq $" + std::to_string(len) + ", %rcx");
+        emit_ins("rep movsb");
+        emit_ins("movq %r8, %rax");
+        return;
+    }
+    if (!is_aggregate_type(t)) {
+        gen_expr(value);
+        pop_reg("%rcx");
+        store_to_rcx(t);
+        return;
+    }
+    if (value->kind == ExprKind::StructLit || value->kind == ExprKind::ArrayLit) {
+        pop_reg("%rax");
+        int64_t slot = alloc_temp(8, 8);
+        emit_ins("movq %rax, " + std::to_string(-slot) + "(%rbp)");
+        std::string base = std::to_string(-slot) + "(%rbp)";
+        std::function<void(int64_t, Type*, Expr*)> emit_leaf = [&](int64_t add, Type* ft, Expr* fv) {
+            if (ft->kind == TypeKind::Array && fv->kind == ExprKind::StrLit) {
+                emit_ins("movq " + base + ", %rax");
+                if (add != 0) emit_ins("addq $" + std::to_string(add) + ", %rax");
+                push_rax();
+                gen_store_to(ft, fv);
+                return;
+            }
+            if (!is_aggregate_type(ft)) {
+                emit_ins("movq " + base + ", %rax");
+                if (add != 0) emit_ins("addq $" + std::to_string(add) + ", %rax");
+                push_rax();
+                gen_store_to(ft, fv);
+                return;
+            }
+            if (fv->kind == ExprKind::StructLit) {
+                StructDef* sd = ft->sdef;
+                for (size_t i = 0; i < fv->args.size(); i++) {
+                    emit_leaf(add + sd->fields[i].offset, sd->fields[i].ty, fv->args[i]);
+                }
+                return;
+            }
+            if (fv->kind == ExprKind::ArrayLit) {
+                if (fv->repeat) {
+                    int64_t esz = type_size(ft->base);
+                    int64_t ptr_slot = alloc_temp(8, 8);
+                    int64_t ctr_slot = alloc_temp(8, 8);
+                    std::string ps = std::to_string(-ptr_slot) + "(%rbp)";
+                    std::string cs = std::to_string(-ctr_slot) + "(%rbp)";
+                    emit_ins("movq " + base + ", %rax");
+                    if (add != 0) emit_ins("addq $" + std::to_string(add) + ", %rax");
+                    emit_ins("movq %rax, " + ps);
+                    emit_ins("movq $0, " + cs);
+                    std::string lloop = new_label("rep");
+                    std::string lend = new_label("rep_end");
+                    emit(lloop + ":");
+                    emit_ins("movq " + cs + ", %rax");
+                    if (fv->repeat_count <= INT32_MAX) {
+                        emit_ins("cmpq $" + std::to_string(fv->repeat_count) + ", %rax");
+                    } else {
+                        emit_ins("movabsq $" + std::to_string(fv->repeat_count) + ", %rcx");
+                        emit_ins("cmpq %rcx, %rax");
+                    }
+                    emit_ins("jge " + lend);
+                    if (is_aggregate_type(ft->base)) {
+                        gen_expr(fv->lhs);
+                        emit_ins("movq %rax, %rsi");
+                        emit_ins("movq " + ps + ", %rdi");
+                        emit_ins("movq $" + std::to_string(esz) + ", %rcx");
+                        emit_ins("rep movsb");
+                    } else {
+                        gen_expr(fv->lhs);
+                        emit_ins("movq " + ps + ", %rcx");
+                        store_to_reg(*this, ft->base, "%rcx");
+                    }
+                    emit_ins("addq $" + std::to_string(esz) + ", " + ps);
+                    emit_ins("incq " + cs);
+                    emit_ins("jmp " + lloop);
+                    emit(lend + ":");
+                    return;
+                }
+                for (size_t i = 0; i < fv->args.size(); i++) {
+                    emit_leaf(add + (int64_t)i * type_size(ft->base), ft->base, fv->args[i]);
+                }
+                return;
+            }
+            emit_ins("movq " + base + ", %rax");
+            if (add != 0) emit_ins("addq $" + std::to_string(add) + ", %rax");
+            push_rax();
+            gen_store_to(ft, fv);
+        };
+        emit_leaf(0, t, value);
+        return;
+    }
+    gen_expr(value);
+    pop_reg("%rdi");
+    emit_ins("movq %rdi, %r8");
+    emit_ins("movq %rax, %rsi");
+    emit_ins("movq $" + std::to_string(type_size(t)) + ", %rcx");
+    emit_ins("rep movsb");
+    emit_ins("movq %r8, %rax");
+}
+
+void Codegen::gen_addr(Expr* e) {
+    switch (e->kind) {
+        case ExprKind::Ident: {
+            Var* v = e->var;
+            if (v->is_global && v->is_extern) emit_ins("movq " + v->label + "@GOTPCREL(%rip), %rax");
+            else if (v->is_global) emit_ins("leaq " + global_addr(v) + ", %rax");
+            else emit_ins("leaq " + local_addr(v) + ", %rax");
+            return;
+        }
+        case ExprKind::Deref:
+        case ExprKind::AddrOf:
+            gen_expr(e->lhs);
+            return;
+        case ExprKind::Index: {
+            Expr* base = e->lhs;
+            if (base->ty->kind == TypeKind::Slice) {
+                gen_expr(base);
+                emit_ins("movq (%rax), %rax");
+                push_rax();
+                gen_expr(e->rhs);
+                scale_rax(*this, type_size(e->ty));
+                emit_ins("popq %rcx");
+                depth--;
+                emit_ins("addq %rcx, %rax");
+                return;
+            }
+            if (base->kind == ExprKind::Ident && base->ty->kind == TypeKind::Array && base->var && !base->var->is_global && !base->var->is_const) {
+                Var* v = base->var;
+                int64_t esz = type_size(e->ty);
+                if (e->rhs->cval.kind == ConstValue::Kind::Int) {
+                    int64_t disp = (int64_t)e->rhs->cval.val * esz - v->offset;
+                    emit_ins("leaq " + std::to_string(disp) + "(%rbp), %rax");
+                    return;
+                }
+                if (esz == 1 || esz == 2 || esz == 4 || esz == 8) {
+                    gen_expr(e->rhs);
+                    emit_ins("leaq " + std::to_string(-v->offset) + "(%rbp,%rax," + std::to_string(esz) + "), %rax");
+                    return;
+                }
+            }
+            if (base->ty->kind == TypeKind::Array) {
+                if (base->lvalue) gen_addr(base);
+                else gen_expr(base);
+            } else {
+                gen_expr(base);
+            }
+            push_rax();
+            gen_expr(e->rhs);
+            scale_rax(*this, type_size(e->ty));
+            emit_ins("popq %rcx");
+            depth--;
+            emit_ins("addq %rcx, %rax");
+            return;
+        }
+        case ExprKind::Member: {
+            Expr* base = e->lhs;
+            if (base->ty->kind == TypeKind::Ptr) {
+                gen_expr(base);
+            } else if (base->lvalue) {
+                gen_addr(base);
+            } else {
+                gen_expr(base);
+            }
+            if (e->mem_offset != 0) emit_ins("addq $" + std::to_string(e->mem_offset) + ", %rax");
+            return;
+        }
+        default:
+            fail(e->loc, "internal error: expression is not addressable");
+    }
+}
+
+void Codegen::gen_expr(Expr* e) {
+    if (e->cval.kind == ConstValue::Kind::Float) {
+        if (e->ty && e->ty->kind == TypeKind::Float && e->ty->bits == 32) {
+            uint32_t b = float_bits((float)e->cval.fval);
+            emit_ins("movl $" + std::to_string((int64_t)b) + ", %eax");
+            emit_ins("movd %eax, %xmm0");
+        } else {
+            uint64_t b = double_bits(e->cval.fval);
+            emit_ins("movabsq $" + std::to_string((int64_t)b) + ", %rax");
+            emit_ins("movq %rax, %xmm0");
+        }
+        return;
+    }
+    if (e->cval.kind == ConstValue::Kind::Int) {
+        int64_t sv = (int64_t)e->cval.val;
+        if (sv >= INT32_MIN && sv <= INT32_MAX) {
+            if (sv == 0) emit_ins("xorl %eax, %eax");
+            else emit_ins("movq $" + std::to_string(sv) + ", %rax");
+        } else {
+            emit_ins("movabsq $" + std::to_string(sv) + ", %rax");
+        }
+        return;
+    }
+    if (e->cval.kind == ConstValue::Kind::Ptr) {
+        if (e->need_got && !e->cval.sym.empty()) {
+            emit_ins("movq " + e->cval.sym + "@GOTPCREL(%rip), %rax");
+            if (e->cval.addend != 0) emit_ins("addq $" + std::to_string(e->cval.addend) + ", %rax");
+            return;
+        }
+        if (e->cval.sym.empty()) {
+            int64_t a = e->cval.addend;
+            if (a == 0) emit_ins("xorl %eax, %eax");
+            else if (a >= INT32_MIN && a <= INT32_MAX) emit_ins("movq $" + std::to_string(a) + ", %rax");
+            else emit_ins("movabsq $" + std::to_string(a) + ", %rax");
+        } else {
+            emit_ins("leaq " + e->cval.sym + (e->cval.addend != 0 ? (e->cval.addend > 0 ? "+" + std::to_string(e->cval.addend) : std::to_string(e->cval.addend)) : "") + "(%rip), %rax");
+        }
+        return;
+    }
+    switch (e->kind) {
+        case ExprKind::FloatLit: {
+            if (e->ty && e->ty->bits == 32) {
+                uint32_t b = float_bits((float)e->fval);
+                emit_ins("movl $" + std::to_string((int64_t)b) + ", %eax");
+                emit_ins("movd %eax, %xmm0");
+            } else {
+                uint64_t b = double_bits(e->fval);
+                emit_ins("movabsq $" + std::to_string((int64_t)b) + ", %rax");
+                emit_ins("movq %rax, %xmm0");
+            }
+            return;
+        }
+        case ExprKind::Ident: {
+            Var* v = e->var;
+            if (is_ftype(v->ty)) {
+                if (v->is_global && v->is_extern) {
+                    gen_addr(e);
+                    emit_ins(std::string("mov") + fsfx(v->ty) + " (%rax), %xmm0");
+                } else if (v->is_global) {
+                    emit_ins(std::string("mov") + fsfx(v->ty) + " " + global_addr(v) + ", %xmm0");
+                } else {
+                    emit_ins(std::string("mov") + fsfx(v->ty) + " " + local_addr(v) + ", %xmm0");
+                }
+                return;
+            }
+            if (is_aggregate_type(v->ty)) {
+                if (v->is_global && v->is_extern) emit_ins("movq " + v->label + "@GOTPCREL(%rip), %rax");
+                else if (v->is_global) emit_ins("leaq " + global_addr(v) + ", %rax");
+                else emit_ins("leaq " + local_addr(v) + ", %rax");
+                return;
+            }
+            if (!v->reg.empty()) {
+                if (v->reg == "%rax") {
+                } else {
+                    emit_ins("movq " + v->reg + ", %rax");
+                }
+                return;
+            }
+            if (v->is_global && v->is_extern) {
+                gen_addr(e);
+                load_from_rax(v->ty);
+                return;
+            }
+            emit_load_mem_ins(out, v->ty, v->is_global ? global_addr(v) : local_addr(v));
+            return;
+        }
+        case ExprKind::Deref:
+            gen_expr(e->lhs);
+            if (e->ty->kind != TypeKind::Func) load_from_rax(e->ty);
+            return;
+        case ExprKind::Index: {
+            Expr* base = e->lhs;
+            if (base->kind == ExprKind::Ident && base->ty->kind == TypeKind::Array && base->var && !base->var->is_global && !base->var->is_const) {
+                Var* v = base->var;
+                int64_t esz = type_size(e->ty);
+                if (!is_aggregate_type(e->ty) && !is_ftype(e->ty)) {
+                    if (e->rhs->cval.kind == ConstValue::Kind::Int) {
+                        int64_t disp = (int64_t)e->rhs->cval.val * esz - v->offset;
+                        emit_load_mem_ins(out, e->ty, std::to_string(disp) + "(%rbp)");
+                        return;
+                    }
+                    if (esz == 1 || esz == 2 || esz == 4 || esz == 8) {
+                        gen_expr(e->rhs);
+                        emit_load_mem_ins(out, e->ty, std::to_string(-v->offset) + "(%rbp,%rax," + std::to_string(esz) + ")");
+                        return;
+                    }
+                }
+            }
+            gen_addr(e);
+            load_from_rax(e->ty);
+            return;
+        }
+        case ExprKind::Member:
+            gen_addr(e);
+            load_from_rax(e->ty);
+            return;
+        case ExprKind::AddrOf:
+            gen_addr(e->lhs);
+            return;
+        case ExprKind::Unary: {
+            gen_expr(e->lhs);
+            if (is_ftype(e->ty) && e->uop == UnOp::Neg) {
+                if (e->ty->bits == 32) {
+                    emit_ins("movd %xmm0, %eax");
+                    emit_ins("xorl $-2147483648, %eax");
+                    emit_ins("movd %eax, %xmm0");
+                } else {
+                    emit_ins("movq %xmm0, %rax");
+                    emit_ins("movabsq $-9223372036854775808, %rcx");
+                    emit_ins("xorq %rcx, %rax");
+                    emit_ins("movq %rax, %xmm0");
+                }
+                return;
+            }
+            if (e->uop == UnOp::Neg) {
+                emit_ins("negq %rax");
+                normalize(e->ty);
+            } else if (e->uop == UnOp::Not) {
+                emit_ins("xorq $1, %rax");
+            } else {
+                emit_ins("notq %rax");
+                normalize(e->ty);
+            }
+            return;
+        }
+        case ExprKind::Cast:
+            gen_cast(e);
+            return;
+        case ExprKind::Binary:
+            gen_binary(e);
+            return;
+        case ExprKind::Assign:
+            gen_assign(e);
+            return;
+        case ExprKind::Call:
+            if (e->is_syscall) gen_syscall(e);
+            else gen_call(e);
+            return;
+        case ExprKind::SliceExpr: {
+            Type* bt = e->lhs->ty;
+            int64_t esz = type_size(e->ty->base);
+            int64_t desc = alloc_temp(16, 8);
+            int64_t tptr = alloc_temp(8, 8);
+            int64_t tlo = alloc_temp(8, 8);
+            gen_expr(e->lhs);
+            if (bt->kind == TypeKind::Slice) emit_ins("movq (%rax), %rax");
+            emit_ins("movq %rax, " + std::to_string(-tptr) + "(%rbp)");
+            gen_expr(e->rhs);
+            emit_ins("movq %rax, " + std::to_string(-tlo) + "(%rbp)");
+            gen_expr(e->rhs2);
+            emit_ins("movq " + std::to_string(-tlo) + "(%rbp), %rcx");
+            emit_ins("subq %rcx, %rax");
+            emit_ins("movq %rax, " + std::to_string(-(desc - 8)) + "(%rbp)");
+            emit_ins("movq " + std::to_string(-tlo) + "(%rbp), %rax");
+            scale_rax(*this, esz);
+            emit_ins("addq " + std::to_string(-tptr) + "(%rbp), %rax");
+            emit_ins("movq %rax, " + std::to_string(-desc) + "(%rbp)");
+            emit_ins("leaq " + std::to_string(-desc) + "(%rbp), %rax");
+            return;
+        }
+        case ExprKind::StructLit:
+        case ExprKind::ArrayLit: {
+            int64_t off = alloc_temp(type_size(e->ty), type_align(e->ty));
+            e->temp_offset = off;
+            emit_ins("leaq " + std::to_string(-off) + "(%rbp), %rax");
+            push_rax();
+            gen_store_to(e->ty, e);
+            emit_ins("leaq " + std::to_string(-off) + "(%rbp), %rax");
+            return;
+        }
+        default:
+            fail(e->loc, "internal error: cannot generate code for expression");
+    }
+}
+
+std::string Codegen::var_operand(Var* v) {
+    if (!v->reg.empty()) return v->reg;
+    return v->is_global ? global_addr(v) : local_addr(v);
+}
+
+void Codegen::load_var_rax(Var* v) {
+    if (!v->reg.empty()) {
+        emit_ins("movq " + v->reg + ", %rax");
+        return;
+    }
+    emit_load_mem_ins(out, v->ty, v->is_global ? global_addr(v) : local_addr(v));
+}
+
+void Codegen::store_rax_var(Var* v) {
+    if (!v->reg.empty()) {
+        emit_ins("movq %rax, " + v->reg);
+        return;
+    }
+    emit_ins("movq %rax, " + (v->is_global ? global_addr(v) : local_addr(v)));
+}
+
+void Codegen::inc_var(Var* v) {
+    if (!v->reg.empty()) emit_ins("incq " + v->reg);
+    else emit_ins("incq " + local_addr(v));
+}
+
+std::string Codegen::loop_break_label() {
+    return loop_labels.back().first;
+}
+
+std::string Codegen::loop_continue_label() {
+    return loop_labels.back().second;
+}
+
+static const char* cmp_cc(BinOp op, bool sgn, bool invert) {
+    if (invert) {
+        switch (op) {
+            case BinOp::Eq: op = BinOp::Ne; break;
+            case BinOp::Ne: op = BinOp::Eq; break;
+            case BinOp::Lt: op = BinOp::Ge; break;
+            case BinOp::Le: op = BinOp::Gt; break;
+            case BinOp::Gt: op = BinOp::Le; break;
+            case BinOp::Ge: op = BinOp::Lt; break;
+            default: break;
+        }
+    }
+    switch (op) {
+        case BinOp::Eq: return "e";
+        case BinOp::Ne: return "ne";
+        case BinOp::Lt: return sgn ? "l" : "b";
+        case BinOp::Le: return sgn ? "le" : "be";
+        case BinOp::Gt: return sgn ? "g" : "a";
+        case BinOp::Ge: return sgn ? "ge" : "ae";
+        default: return "e";
+    }
+}
+
+void Codegen::gen_cmp_jump(Expr* e, bool jump_if_true, const std::string& label) {
+    Expr* l = e->lhs;
+    Expr* r = e->rhs;
+    Type* ot = l->ty;
+    bool limm = false;
+    bool rimm = false;
+    std::string lop = simple_operand(l, &limm);
+    std::string rop = simple_operand(r, &rimm);
+    bool use_scratch = scratch_index < (int)scratch_regs.size() && lop.empty() && expr_has_call(r);
+    if (use_scratch) {
+        std::string sreg = scratch_regs[scratch_index];
+        gen_expr(l);
+        emit_ins("movq %rax, " + sreg);
+        scratch_index++;
+        gen_expr(r);
+        scratch_index--;
+        emit_ins("cmpq %rax, " + sreg);
+    } else if (!lop.empty() && !rop.empty() && (lop[0] == '%' || (rimm && lop[0] != '$'))) {
+        emit_ins("cmpq " + rop + ", " + lop);
+    } else {
+        gen_expr(l);
+        if (!rop.empty()) {
+            emit_ins("cmpq " + rop + ", %rax");
+        } else {
+            push_rax();
+            gen_expr(r);
+            emit_ins("movq %rax, %rcx");
+            pop_reg("%rax");
+            emit_ins("cmpq %rcx, %rax");
+        }
+    }
+    bool sgn = ot && ot->kind == TypeKind::Int && ot->is_signed;
+    emit_ins(std::string("j") + cmp_cc(e->bop, sgn, !jump_if_true) + " " + label);
+}
+
+void Codegen::emit_defers_until(size_t depth) {
+    for (size_t i = defer_stack.size(); i > depth; i--) {
+        const auto& list = defer_stack[i - 1];
+        for (size_t j = list.size(); j > 0; j--) gen_expr(list[j - 1]);
+    }
+}
+
+void Codegen::emit_epilogue() {
+    emit("\x02EPI\x02");
+}
+
+static bool tail_arg_safe(Expr* e) {
+    if (!e) return true;
+    if (e->kind == ExprKind::AddrOf) return false;
+    if (is_aggregate_type(e->ty)) return false;
+    if (!tail_arg_safe(e->recv)) return false;
+    if (!tail_arg_safe(e->lhs)) return false;
+    if (!tail_arg_safe(e->rhs)) return false;
+    if (!tail_arg_safe(e->rhs2)) return false;
+    for (Expr* a : e->args) if (!tail_arg_safe(a)) return false;
+    return true;
+}
+
+bool Codegen::gen_tail_call(Expr* call) {
+    if (!cur_can_tco) return false;
+    for (const auto& d : defer_stack) {
+        if (!d.empty()) return false;
+    }
+    Func* f = call->func;
+    Type* ret_ty = f ? f->ret : call->ty;
+    if (ret_ty && is_aggregate_type(ret_ty)) return false;
+    int recv_extra = call->recv_mode != 0 ? 1 : 0;
+    if (call->recv_mode == 2 || call->recv_mode == 3) return false;
+    size_t n = call->args.size();
+    size_t total = n + (size_t)recv_extra;
+    if (total > 6) return false;
+    for (Expr* a : call->args) {
+        if (is_ftype(a->ty)) return false;
+        if (!tail_arg_safe(a)) return false;
+    }
+    if (call->recv && !tail_arg_safe(call->recv)) return false;
+    int target_slot = 0;
+    if (call->indirect) {
+        target_slot = alloc_temp(8, 8);
+        gen_expr(call->lhs);
+        emit_ins("movq %rax, " + std::to_string(-target_slot) + "(%rbp)");
+    }
+    auto gen_arg_value = [&](size_t j) {
+        if (recv_extra && j == 0) {
+            gen_expr(call->recv);
+            return;
+        }
+        gen_expr(call->args[j - (size_t)recv_extra]);
+    };
+    size_t direct_count = 0;
+    if (!recv_extra && !call->indirect) {
+        while (direct_count < n && !simple_operand(call->args[n - 1 - direct_count]).empty()) direct_count++;
+    }
+    size_t push_count = total - direct_count;
+    for (size_t j = 0; j < total; j++) {
+        gen_arg_value(j);
+        if (j < push_count) push_rax();
+        else emit_ins("movq %rax, " + std::string(ARG_REGS[j]));
+    }
+    for (int j = (int)push_count - 1; j >= 0; j--) pop_reg(ARG_REGS[j]);
+    if (depth != 0) return false;
+    bool variadic = f ? f->variadic : false;
+    if (variadic) emit_ins("xorl %eax, %eax");
+    if (call->indirect) emit_ins("movq " + std::to_string(-target_slot) + "(%rbp), %r11");
+    emit_epilogue();
+    if (call->indirect) {
+        emit_ins("jmp *%r11");
+    } else if (f->is_extern) {
+        emit_ins("jmp " + f->name + (freestanding ? "" : "@PLT"));
+    } else {
+        emit_ins("jmp " + f->name);
+    }
+    return true;
+}
+
+void Codegen::gen_branch(Expr* e, bool jump_if_true, const std::string& label) {
+    if (e->cval.kind == ConstValue::Kind::None) {
+        if (e->kind == ExprKind::Unary && e->uop == UnOp::Not) {
+            gen_branch(e->lhs, !jump_if_true, label);
+            return;
+        }
+        if (e->kind == ExprKind::Binary) {
+            BinOp op = e->bop;
+            if (op == BinOp::LAnd) {
+                if (!jump_if_true) {
+                    gen_branch(e->lhs, false, label);
+                    gen_branch(e->rhs, false, label);
+                } else {
+                    std::string skip = new_label("and_skip");
+                    gen_branch(e->lhs, false, skip);
+                    gen_branch(e->rhs, true, label);
+                    emit(skip + ":");
+                }
+                return;
+            }
+            if (op == BinOp::LOr) {
+                if (jump_if_true) {
+                    gen_branch(e->lhs, true, label);
+                    gen_branch(e->rhs, true, label);
+                } else {
+                    std::string skip = new_label("or_skip");
+                    gen_branch(e->lhs, true, skip);
+                    gen_branch(e->rhs, false, label);
+                    emit(skip + ":");
+                }
+                return;
+            }
+            if ((op == BinOp::Eq || op == BinOp::Ne || op == BinOp::Lt || op == BinOp::Le || op == BinOp::Gt || op == BinOp::Ge) && !is_ftype(e->lhs->ty)) {
+                gen_cmp_jump(e, jump_if_true, label);
+                return;
+            }
+        }
+    }
+    gen_expr(e);
+    emit_ins("testq %rax, %rax");
+    emit_ins(std::string(jump_if_true ? "jne " : "je ") + label);
+}
+
+void Codegen::gen_stmt(Stmt* s) {
+    switch (s->kind) {
+        case StmtKind::Block: {
+            defer_stack.push_back({});
+            for (Stmt* c : s->stmts) gen_stmt(c);
+            std::vector<Expr*> list = defer_stack.back();
+            defer_stack.pop_back();
+            for (size_t j = list.size(); j > 0; j--) gen_expr(list[j - 1]);
+            return;
+        }
+        case StmtKind::Defer:
+            defer_stack.back().push_back(s->expr);
+            return;
+        case StmtKind::StaticAssert:
+            return;
+        case StmtKind::Let: {
+            Var* v = s->var;
+            if (!v->reg.empty()) {
+                gen_expr(s->expr);
+                emit_ins("movq %rax, " + v->reg);
+                return;
+            }
+            emit_ins("leaq " + local_addr(v) + ", %rax");
+            push_rax();
+            gen_store_to(v->ty, s->expr);
+            return;
+        }
+        case StmtKind::Const:
+            return;
+        case StmtKind::ExprStmt:
+            if (s->expr->kind == ExprKind::Assign) gen_assign(s->expr, false);
+            else gen_expr(s->expr);
+            return;
+        case StmtKind::If: {
+            std::string lelse = new_label("else");
+            std::string lend = new_label("if_end");
+            gen_branch(s->expr, false, s->else_s ? lelse : lend);
+            gen_stmt(s->then_s);
+            if (s->else_s) {
+                emit_ins("jmp " + lend);
+                emit(lelse + ":");
+                gen_stmt(s->else_s);
+            }
+            emit(lend + ":");
+            return;
+        }
+        case StmtKind::While: {
+            std::string lbegin = new_label("while");
+            std::string lend = new_label("while_end");
+            emit(lbegin + ":");
+            gen_branch(s->expr, false, lend);
+            loop_labels.push_back({lend, lbegin});
+            loop_defer_depth.push_back(defer_stack.size());
+            gen_stmt(s->body);
+            loop_defer_depth.pop_back();
+            loop_labels.pop_back();
+            emit_ins("jmp " + lbegin);
+            emit(lend + ":");
+            return;
+        }
+        case StmtKind::Loop: {
+            std::string lbegin = new_label("loop");
+            std::string lend = new_label("loop_end");
+            emit(lbegin + ":");
+            loop_labels.push_back({lend, lbegin});
+            loop_defer_depth.push_back(defer_stack.size());
+            gen_stmt(s->body);
+            loop_defer_depth.pop_back();
+            loop_labels.pop_back();
+            emit_ins("jmp " + lbegin);
+            emit(lend + ":");
+            return;
+        }
+        case StmtKind::For: {
+            if (s->foreach) {
+                std::string lbegin = new_label("foreach");
+                std::string lcont = new_label("foreach_inc");
+                std::string lend = new_label("foreach_end");
+                Var* iv = s->var;
+                Var* idx = s->var2;
+                Var* ptr = s->var3;
+                Var* cnt = s->var4;
+                Type* elem = iv->ty;
+                bool is_slice = s->expr->ty->kind == TypeKind::Slice;
+                int64_t len = is_slice ? 0 : s->expr->ty->array_len;
+                int64_t esz = type_size(elem);
+                int scale = (esz == 1 || esz == 2 || esz == 4 || esz == 8) ? (int)esz : 1;
+                gen_expr(s->expr);
+                if (is_slice) {
+                    emit_ins("movq (%rax), %rcx");
+                    emit_ins("movq 8(%rax), %rdx");
+                    emit_ins("movq %rcx, %rax");
+                    store_rax_var(ptr);
+                    emit_ins("movq %rdx, %rax");
+                    store_rax_var(cnt);
+                } else {
+                    store_rax_var(ptr);
+                    if (len >= INT32_MIN && len <= INT32_MAX) {
+                        emit_ins("movq $" + std::to_string(len) + ", %rax");
+                    } else {
+                        emit_ins("movabsq $" + std::to_string(len) + ", %rax");
+                    }
+                    store_rax_var(cnt);
+                }
+                emit_ins("xorl %eax, %eax");
+                store_rax_var(idx);
+                emit(lbegin + ":");
+                load_var_rax(idx);
+                emit_ins("cmpq " + var_operand(cnt) + ", %rax");
+                emit_ins("jge " + lend);
+                load_var_rax(ptr);
+                emit_ins("movq " + var_operand(idx) + ", %rcx");
+                if (scale != 1) emit_ins("imulq $" + std::to_string(scale) + ", %rcx, %rcx");
+                std::string mem = "(%rax,%rcx)";
+                if (is_ftype(elem)) {
+                    emit_ins(std::string("mov") + fsfx(elem) + " " + mem + ", %xmm0");
+                    emit_ins(std::string("mov") + fsfx(elem) + " %xmm0, " + local_addr(iv));
+                } else {
+                    if (elem->kind == TypeKind::Int && elem->is_signed) {
+                        if (esz == 1) emit_ins("movsbq " + mem + ", %rax");
+                        else if (esz == 2) emit_ins("movswq " + mem + ", %rax");
+                        else if (esz == 4) emit_ins("movslq " + mem + ", %rax");
+                        else emit_ins("movq " + mem + ", %rax");
+                    } else {
+                        if (elem->kind == TypeKind::Bool || esz == 1) emit_ins("movzbq " + mem + ", %rax");
+                        else if (esz == 2) emit_ins("movzwq " + mem + ", %rax");
+                        else if (esz == 4) emit_ins("movl " + mem + ", %eax");
+                        else emit_ins("movq " + mem + ", %rax");
+                    }
+                    if (!iv->reg.empty()) {
+                        emit_ins("movq %rax, " + iv->reg);
+                    } else {
+                        std::string im = local_addr(iv);
+                        if (esz == 1) emit_ins("movb %al, " + im);
+                        else if (esz == 2) emit_ins("movw %ax, " + im);
+                        else if (esz == 4) emit_ins("movl %eax, " + im);
+                        else emit_ins("movq %rax, " + im);
+                    }
+                }
+                loop_labels.push_back({lend, lcont});
+                loop_defer_depth.push_back(defer_stack.size());
+                gen_stmt(s->body);
+                loop_defer_depth.pop_back();
+                loop_labels.pop_back();
+                emit(lcont + ":");
+                inc_var(idx);
+                emit_ins("jmp " + lbegin);
+                emit(lend + ":");
+                return;
+            }
+            std::string lbegin = new_label("for");
+            std::string lcont = new_label("for_inc");
+            std::string lend = new_label("for_end");
+            Var* iv = s->var;
+            Var* st = s->var2;
+            Var* en = s->var3;
+            gen_expr(s->expr);
+            store_rax_var(st);
+            gen_expr(s->expr2);
+            store_rax_var(en);
+            load_var_rax(st);
+            store_rax_var(iv);
+            emit(lbegin + ":");
+            load_var_rax(iv);
+            emit_ins("cmpq " + var_operand(en) + ", %rax");
+            emit_ins("jge " + lend);
+            loop_labels.push_back({lend, lcont});
+            loop_defer_depth.push_back(defer_stack.size());
+            gen_stmt(s->body);
+            loop_defer_depth.pop_back();
+            loop_labels.pop_back();
+            emit(lcont + ":");
+            inc_var(iv);
+            emit_ins("jmp " + lbegin);
+            emit(lend + ":");
+            return;
+        }
+        case StmtKind::Break:
+            emit_defers_until(loop_defer_depth.back());
+            emit_ins("jmp " + loop_break_label());
+            return;
+        case StmtKind::Continue:
+            emit_defers_until(loop_defer_depth.back());
+            emit_ins("jmp " + loop_continue_label());
+            return;
+        case StmtKind::Match: {
+            gen_expr(s->expr);
+            int64_t slot = alloc_temp(8, 8);
+            emit_ins("movq %rax, " + std::to_string(-slot) + "(%rbp)");
+            std::string lend = new_label("match_end");
+            std::string lelse = new_label("match_else");
+            std::vector<std::string> labels;
+            for (size_t i = 0; i < s->patterns.size(); i++) labels.push_back(new_label("match_arm"));
+            Type* stype = s->expr->ty;
+            bool ssigned = stype && stype->kind == TypeKind::Int && stype->is_signed;
+            for (size_t i = 0; i < s->patterns.size(); i++) {
+                for (Expr* pat : s->patterns[i]) {
+                    int64_t sv = (int64_t)pat->cval.val;
+                    if (sv >= INT32_MIN && sv <= INT32_MAX) {
+                        emit_ins("cmpq $" + std::to_string(sv) + ", " + std::to_string(-slot) + "(%rbp)");
+                    } else {
+                        emit_ins("movabsq $" + std::to_string(sv) + ", %rax");
+                        emit_ins("cmpq %rax, " + std::to_string(-slot) + "(%rbp)");
+                    }
+                    emit_ins("je " + labels[i]);
+                }
+                if (i < s->ranges.size()) {
+                    for (auto& rg : s->ranges[i]) {
+                        std::string skip = new_label("match_rskip");
+                        const char* lt = ssigned ? "jl " : "jb ";
+                        for (int side = 0; side < 2; side++) {
+                            uint64_t v = side == 0 ? rg.first->cval.val : rg.second->cval.val;
+                            int64_t sv = (int64_t)v;
+                            if (sv >= INT32_MIN && sv <= INT32_MAX) {
+                                emit_ins("cmpq $" + std::to_string(sv) + ", " + std::to_string(-slot) + "(%rbp)");
+                            } else {
+                                emit_ins("movabsq $" + std::to_string(sv) + ", %rax");
+                                emit_ins("cmpq %rax, " + std::to_string(-slot) + "(%rbp)");
+                            }
+                            emit_ins(std::string(lt) + (side == 0 ? skip : labels[i]));
+                        }
+                        emit(skip + ":");
+                    }
+                }
+            }
+            emit_ins("jmp " + (s->else_body ? lelse : lend));
+            for (size_t i = 0; i < s->patterns.size(); i++) {
+                emit(labels[i] + ":");
+                gen_stmt(s->bodies[i]);
+                emit_ins("jmp " + lend);
+            }
+            if (s->else_body) {
+                emit(lelse + ":");
+                gen_stmt(s->else_body);
+            }
+            emit(lend + ":");
+            return;
+        }
+        case StmtKind::Asm: {
+            const std::string& text = s->name;
+            std::string cur;
+            auto flush = [&]() {
+                size_t a = 0;
+                size_t b = cur.size();
+                while (a < b && (cur[a] == ' ' || cur[a] == '\t' || cur[a] == '\r' || cur[a] == '\n')) a++;
+                while (b > a && (cur[b - 1] == ' ' || cur[b - 1] == '\t' || cur[b - 1] == '\r' || cur[b - 1] == '\n')) b--;
+                if (b > a) {
+                    out += "\x01";
+                    out += cur.substr(a, b - a);
+                    out += "\n";
+                }
+                cur.clear();
+            };
+            for (char c : text) {
+                if (c == ';' || c == '\n') flush();
+                else cur.push_back(c);
+            }
+            flush();
+            return;
+        }
+        case StmtKind::Return: {
+            enum { DeferModeNone, DeferModeActive };
+            int defer_mode = DeferModeNone;
+            for (const auto& d : defer_stack) {
+                if (!d.empty()) defer_mode = DeferModeActive;
+            }
+            if (s->expr && !cur_func->naked && s->expr->kind == ExprKind::Call && !s->expr->is_syscall && !cur_ret_agg && defer_mode == DeferModeNone) {
+                if (gen_tail_call(s->expr)) {
+                    emit_ins("jmp .Ldaqn_ret_" + cur_func->name);
+                    return;
+                }
+            }
+            bool saved_rax = false;
+            int64_t rax_slot = 0;
+            if (s->expr) {
+                gen_expr(s->expr);
+                if (cur_ret_agg) {
+                    emit_ins("movq %rax, %rsi");
+                    emit_ins("movq " + std::to_string(-cur_sret_offset) + "(%rbp), %rdi");
+                    emit_ins("movq $" + std::to_string(type_size(cur_ret_type)) + ", %rcx");
+                    emit_ins("rep movsb");
+                }
+                if (defer_mode == DeferModeActive) {
+                    rax_slot = alloc_temp(8, 8);
+                    if (cur_ret_type && is_ftype(cur_ret_type)) {
+                        emit_ins(std::string("mov") + fsfx(cur_ret_type) + " %xmm0, " + std::to_string(-rax_slot) + "(%rbp)");
+                    } else {
+                        emit_ins("movq %rax, " + std::to_string(-rax_slot) + "(%rbp)");
+                    }
+                    saved_rax = true;
+                }
+            }
+            if (defer_mode == DeferModeActive) {
+                emit_defers_until(0);
+                if (saved_rax) {
+                    if (cur_ret_type && is_ftype(cur_ret_type)) {
+                        emit_ins(std::string("mov") + fsfx(cur_ret_type) + " " + std::to_string(-rax_slot) + "(%rbp), %xmm0");
+                    } else {
+                        emit_ins("movq " + std::to_string(-rax_slot) + "(%rbp), %rax");
+                    }
+                }
+            }
+            emit_ins("jmp .Ldaqn_ret_" + cur_func->name);
+            return;
+        }
+    }
+}
+
+static const char* ARG_REGS32[6] = {"%edi", "%esi", "%edx", "%ecx", "%r8d", "%r9d"};
+static const char* ARG_REGS16[6] = {"%di", "%si", "%dx", "%cx", "%r8w", "%r9w"};
+static const char* ARG_REGS8[6] = {"%dil", "%sil", "%dl", "%cl", "%r8b", "%r9b"};
+static const char* CS_REGS64[5] = {"%rbx", "%r12", "%r13", "%r14", "%r15"};
+static const char* CS_REGS32[5] = {"%ebx", "%r12d", "%r13d", "%r14d", "%r15d"};
+
+static bool starts_with(const std::string& s, const std::string& p) {
+    return s.size() >= p.size() && s.compare(0, p.size(), p) == 0;
+}
+
+static bool ends_with(const std::string& s, const std::string& p) {
+    return s.size() >= p.size() && s.compare(s.size() - p.size(), p.size(), p) == 0;
+}
+
+static std::string negate_imm(const std::string& k) {
+    if (!k.empty() && k[0] == '-') return k.substr(1);
+    return "-" + k;
+}
+
+static std::string peephole(const std::string& body) {
+    std::vector<std::string> lines;
+    size_t start = 0;
+    while (start <= body.size()) {
+        size_t nl = body.find('\n', start);
+        if (nl == std::string::npos) break;
+        lines.push_back(body.substr(start, nl - start));
+        start = nl + 1;
+    }
+    std::vector<std::string> outl;
+    size_t i = 0;
+    auto is_reg = [](const std::string& s) { return !s.empty() && s[0] == '%'; };
+    while (i < lines.size()) {
+        const std::string& a = lines[i];
+        if (starts_with(a, "\tmovq ") && ends_with(a, ", %rax")) {
+            std::string x = a.substr(6, a.size() - 6 - 6);
+            if (i + 1 < lines.size()) {
+                const std::string& b = lines[i + 1];
+                bool is_add = starts_with(b, "\taddq $") && ends_with(b, ", %rax");
+                bool is_sub = starts_with(b, "\tsubq $") && ends_with(b, ", %rax");
+                if ((is_add || is_sub) && is_reg(x) && x != "%rax") {
+                    std::string k = b.substr(7, b.size() - 7 - 6);
+                    std::string off = is_add ? k : negate_imm(k);
+                    if (i + 2 < lines.size() && starts_with(lines[i + 2], "\tmovq %rax, ")) {
+                        std::string dst = lines[i + 2].substr(12);
+                        if (is_reg(dst)) {
+                            outl.push_back("\tleaq " + off + "(" + x + "), " + dst);
+                            i += 3;
+                            continue;
+                        }
+                    }
+                    outl.push_back("\tleaq " + off + "(" + x + "), %rax");
+                    i += 2;
+                    continue;
+                }
+                if (starts_with(b, "\tmovq %rax, ") && is_reg(x) && x != "%rax") {
+                    std::string dst = b.substr(12);
+                    if (is_reg(dst) && dst != "%rax") {
+                        outl.push_back("\tmovq " + x + ", " + dst);
+                        i += 2;
+                        continue;
+                    }
+                }
+            }
+        }
+        if (starts_with(a, "\tjmp .L") && i + 1 < lines.size() && lines[i + 1] == a.substr(5) + ":") {
+            i++;
+            continue;
+        }
+        outl.push_back(a);
+        i++;
+    }
+    std::string r;
+    for (const auto& l : outl) {
+        if (!l.empty() && l[0] == '\x01') r += l.substr(1);
+        else r += l;
+        r += "\n";
+    }
+    return r;
+}
+
+static int stmt_scratch(Stmt* s) {
+    if (!s) return 0;
+    int m = std::max(expr_scratch(s->expr), expr_scratch(s->expr2));
+    m = std::max(m, stmt_scratch(s->then_s));
+    m = std::max(m, stmt_scratch(s->else_s));
+    m = std::max(m, stmt_scratch(s->body));
+    m = std::max(m, stmt_scratch(s->else_body));
+    for (Stmt* c : s->stmts) m = std::max(m, stmt_scratch(c));
+    for (Stmt* b : s->bodies) m = std::max(m, stmt_scratch(b));
+    return m;
+}
+
+static void emit_arg_to_cs(Codegen& cg, int i, Type* ty, const std::string& dst) {
+    int k = 0;
+    for (int j = 0; j < 5; j++) if (dst == CS_REGS64[j]) k = j;
+    int64_t sz = type_size(ty);
+    bool sgn = ty->kind == TypeKind::Int && ty->is_signed;
+    if (sz == 8) {
+        cg.emit_ins(std::string("movq ") + ARG_REGS[i] + ", " + CS_REGS64[k]);
+    } else if (sz == 1) {
+        cg.emit_ins(std::string(sgn ? "movsbq " : "movzbq ") + ARG_REGS8[i] + ", " + CS_REGS64[k]);
+    } else if (sz == 2) {
+        cg.emit_ins(std::string(sgn ? "movswq " : "movzwq ") + ARG_REGS16[i] + ", " + CS_REGS64[k]);
+    } else if (sz == 4) {
+        if (sgn) cg.emit_ins(std::string("movslq ") + ARG_REGS32[i] + ", " + CS_REGS64[k]);
+        else cg.emit_ins(std::string("movl ") + ARG_REGS32[i] + ", " + CS_REGS32[k]);
+    }
+}
+
+void Codegen::gen_func(Func* f) {
+    cur_func = f;
+    depth = 0;
+    frame_used = 0;
+    frame_max = 0;
+    out.clear();
+    loop_labels.clear();
+    defer_stack.clear();
+    loop_defer_depth.clear();
+    cur_can_tco = true;
+    for (Var* v : f->vars) {
+        if (v->addr_taken) cur_can_tco = false;
+    }
+    if (f->naked) {
+        cur_sret_offset = 0;
+        cur_ret_agg = false;
+        cur_ret_type = f->ret;
+        gen_stmt(f->body);
+        std::string body_text = peephole(out);
+        out.clear();
+        std::string fn;
+        if (!f->is_lambda) {
+            fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + f->name + "\n";
+            fn += ".type " + f->name + ", @function\n";
+        }
+        fn += f->name + ":\n";
+        fn += body_text;
+        fn += ".size " + f->name + ", .-" + f->name + "\n\n";
+        listing += fn;
+        x64.assemble(fn);
+        cur_func = nullptr;
+        return;
+    }
+    std::unordered_map<Var*, int64_t> uses;
+    std::function<void(Expr*)> count_expr = [&](Expr* e) {
+        if (!e) return;
+        if (e->kind == ExprKind::Ident && e->var) uses[e->var]++;
+        if (e->recv) count_expr(e->recv);
+        if (e->lhs) count_expr(e->lhs);
+        if (e->rhs) count_expr(e->rhs);
+        if (e->rhs2) count_expr(e->rhs2);
+        for (Expr* a : e->args) count_expr(a);
+    };
+    std::function<void(Stmt*)> count_stmt = [&](Stmt* s) {
+        if (!s) return;
+        if (s->expr) count_expr(s->expr);
+        if (s->expr2) count_expr(s->expr2);
+        if (s->then_s) count_stmt(s->then_s);
+        if (s->else_s) count_stmt(s->else_s);
+        if (s->body) count_stmt(s->body);
+        if (s->else_body) count_stmt(s->else_body);
+        for (Stmt* c : s->stmts) count_stmt(c);
+        for (Stmt* b : s->bodies) count_stmt(b);
+    };
+    count_stmt(f->body);
+    std::vector<std::pair<int64_t, Var*>> cands;
+    for (Var* v : f->vars) {
+        if (v->is_const || v->is_global) continue;
+        if (v->pinned) continue;
+        if (is_ftype(v->ty)) continue;
+        if (is_aggregate_type(v->ty)) continue;
+        if (v->ty->kind == TypeKind::Void) continue;
+        if (v->addr_taken) continue;
+        int64_t score = uses[v];
+        for (auto& p : f->params) if (p.var == v) score += 4;
+        if (v->name == "$for_start" || v->name == "$for_end" || v->name == "$for_i") score += 2;
+        if (score <= 0) continue;
+        cands.push_back({score, v});
+    }
+    std::stable_sort(cands.begin(), cands.end(), [](const std::pair<int64_t, Var*>& a, const std::pair<int64_t, Var*>& b) {
+        return a.first > b.first;
+    });
+    std::vector<std::string> pinned_regs;
+    for (Var* v : f->vars) {
+        if (v->pinned && !v->reg.empty()) pinned_regs.push_back(v->reg);
+    }
+    std::vector<std::string> available;
+    for (int i = 0; i < 5; i++) {
+        std::string r = CS_REGS64[i];
+        bool taken = false;
+        for (const auto& pr : pinned_regs) {
+            if (pr == r) taken = true;
+        }
+        if (!taken) available.push_back(r);
+    }
+    int scratch_need = stmt_scratch(f->body);
+    if (scratch_need > 3) scratch_need = 3;
+    if (scratch_need > (int)available.size()) scratch_need = (int)available.size();
+    scratch_regs.clear();
+    scratch_index = 0;
+    for (int i = (int)available.size() - scratch_need; i < (int)available.size(); i++) scratch_regs.push_back(available[i]);
+    available.resize(available.size() - scratch_need);
+    std::vector<Var*> regvars;
+    for (auto& c : cands) {
+        if (regvars.size() >= available.size()) break;
+        Var* v = c.second;
+        v->reg = available[regvars.size()];
+        regvars.push_back(v);
+    }
+    std::vector<std::string> saved_regs;
+    for (const auto& r : pinned_regs) saved_regs.push_back(r);
+    for (Var* v : regvars) saved_regs.push_back(v->reg);
+    for (const auto& r : scratch_regs) saved_regs.push_back(r);
+    cur_saved_regs = saved_regs;
+    int64_t saved_bytes = 8 * (int64_t)saved_regs.size();
+    bool hidden = f->ret_agg;
+    bool has_float_param = false;
+    for (auto& pp : f->params) {
+        if (is_ftype(pp.ty)) has_float_param = true;
+    }
+    bool need_save = f->has_agg_param || hidden || has_float_param;
+    int64_t save_base = saved_bytes;
+    int64_t save_extra = need_save ? (48 + (has_float_param ? 64 : 0)) : 0;
+    int64_t sret_off = saved_bytes + save_extra + 8;
+    cur_sret_offset = sret_off;
+    cur_ret_agg = hidden;
+    cur_ret_type = f->ret;
+    int64_t off = saved_bytes + save_extra + (hidden ? 8 : 0);
+    for (Var* v : f->vars) {
+        if (!v->reg.empty()) continue;
+        int64_t sz = type_size(v->ty);
+        int64_t al = type_align(v->ty);
+        off = align_up(off + sz, al);
+        v->offset = off;
+    }
+    frame_used = off;
+    frame_max = off;
+    bool fn_framed = true;
+    std::string body;
+    {
+        if (need_save) {
+            for (int k = 0; k < 6; k++) {
+                emit_ins(std::string("movq ") + ARG_REGS[k] + ", " + std::to_string(-(save_base + 8 * (k + 1))) + "(%rbp)");
+            }
+            if (has_float_param) {
+                for (int k = 0; k < 8; k++) {
+                    emit_ins("movsd %xmm" + std::to_string(k) + ", " + std::to_string(-(save_base + 48 + 8 * (k + 1))) + "(%rbp)");
+                }
+            }
+            if (hidden) {
+                emit_ins("movq " + std::to_string(-(save_base + 8)) + "(%rbp), %rax");
+                emit_ins("movq %rax, " + std::to_string(-sret_off) + "(%rbp)");
+            }
+            int ni = hidden ? 1 : 0;
+            int nf = 0;
+            int stack_idx = 0;
+            for (size_t i = 0; i < f->params.size(); i++) {
+                Var* v = f->params[i].var;
+                int64_t sz = type_size(v->ty);
+                if (is_ftype(v->ty)) {
+                    nf++;
+                    const char* sfx = fsfx(v->ty);
+                    if (nf <= 8) {
+                        emit_ins(std::string("mov") + sfx + " " + std::to_string(-(save_base + 48 + 8 * nf)) + "(%rbp), %xmm0");
+                    } else {
+                        int k = stack_idx++;
+                        emit_ins(std::string("mov") + sfx + " " + std::to_string(16 + 8 * k) + "(%rbp), %xmm0");
+                    }
+                    emit_ins(std::string("mov") + sfx + " %xmm0, " + local_addr(v));
+                    continue;
+                }
+                ni++;
+                std::string src;
+                if (ni <= 6) {
+                    src = std::to_string(-(save_base + 8 * ni)) + "(%rbp)";
+                } else {
+                    int k = stack_idx++;
+                    src = std::to_string(16 + 8 * k) + "(%rbp)";
+                }
+                if (is_aggregate_type(v->ty)) {
+                    emit_ins("movq " + src + ", %rsi");
+                    emit_ins("leaq " + std::to_string(-v->offset) + "(%rbp), %rdi");
+                    emit_ins("movq $" + std::to_string(sz) + ", %rcx");
+                    emit_ins("rep movsb");
+                    continue;
+                }
+                emit_ins("movq " + src + ", %rax");
+                if (!v->reg.empty()) {
+                    normalize(v->ty);
+                    emit_ins("movq %rax, " + v->reg);
+                    continue;
+                }
+                std::string mem = local_addr(v);
+                if (sz == 8) emit_ins("movq %rax, " + mem);
+                else if (sz == 4) emit_ins("movl %eax, " + mem);
+                else if (sz == 2) emit_ins("movw %ax, " + mem);
+                else emit_ins("movb %al, " + mem);
+            }
+        } else {
+            for (size_t i = 0; i < f->params.size(); i++) {
+                Var* v = f->params[i].var;
+                std::string mem = local_addr(v);
+                int64_t sz = type_size(v->ty);
+                if (!v->reg.empty()) {
+                    if (i < 6) {
+                        emit_arg_to_cs(*this, (int)i, v->ty, v->reg);
+                    } else {
+                        emit_ins("movq " + std::to_string(16 + 8 * (int64_t)(i - 6)) + "(%rbp), %rax");
+                        normalize(v->ty);
+                        emit_ins("movq %rax, " + v->reg);
+                    }
+                    continue;
+                }
+                if (i < 6) {
+                    if (sz == 8) emit_ins(std::string("movq ") + ARG_REGS[i] + ", " + mem);
+                    else if (sz == 4) emit_ins(std::string("movl ") + ARG_REGS32[i] + ", " + mem);
+                    else if (sz == 2) emit_ins(std::string("movw ") + ARG_REGS16[i] + ", " + mem);
+                    else emit_ins(std::string("movb ") + ARG_REGS8[i] + ", " + mem);
+                } else {
+                    emit_ins("movq " + std::to_string(16 + 8 * (int64_t)(i - 6)) + "(%rbp), %rax");
+                    if (sz == 8) emit_ins("movq %rax, " + mem);
+                    else if (sz == 4) emit_ins("movl %eax, " + mem);
+                    else if (sz == 2) emit_ins("movw %ax, " + mem);
+                    else emit_ins("movb %al, " + mem);
+                }
+            }
+        }
+        gen_stmt(f->body);
+        if (f->ret->kind == TypeKind::Void) emit_ins("xorl %eax, %eax");
+        emit(".Ldaqn_ret_" + f->name + ":");
+        emit_epilogue();
+        emit_ins("ret");
+        fn_framed = out.find("%rbp") != std::string::npos;
+        body = peephole(out);
+        out.clear();
+        std::string epi;
+        if (fn_framed) {
+            if (!saved_regs.empty()) {
+                epi += "\tleaq " + std::to_string(-8 * (int64_t)saved_regs.size()) + "(%rbp), %rsp\n";
+                for (int i = (int)saved_regs.size() - 1; i >= 0; i--) epi += "\tpopq " + saved_regs[i] + "\n";
+            }
+            epi += "\tleave\n";
+        } else {
+            if (saved_regs.size() % 2 == 0) epi += "\taddq $8, %rsp\n";
+            for (int i = (int)saved_regs.size() - 1; i >= 0; i--) epi += "\tpopq " + saved_regs[i] + "\n";
+        }
+        const std::string marker = "\x02EPI\x02\n";
+        size_t at = 0;
+        while ((at = body.find(marker, at)) != std::string::npos) {
+            body.replace(at, marker.size(), epi);
+            at += epi.size();
+        }
+    }
+    int64_t frame = align_up(frame_max - saved_bytes, 16);
+    if (saved_regs.size() % 2 == 1) frame += 8;
+    std::string fn;
+    if (!f->is_lambda) {
+        fn += std::string(f->is_instantiation ? ".weak " : ".globl ") + f->name + "\n";
+        fn += ".type " + f->name + ", @function\n";
+    }
+    fn += f->name + ":\n";
+    if (fn_framed) {
+        fn += "\tpushq %rbp\n";
+        fn += "\tmovq %rsp, %rbp\n";
+        for (const auto& r : saved_regs) fn += "\tpushq " + r + "\n";
+        if (frame > 0) fn += "\tsubq $" + std::to_string(frame) + ", %rsp\n";
+    } else {
+        for (const auto& r : saved_regs) fn += "\tpushq " + r + "\n";
+        if (saved_regs.size() % 2 == 0) fn += "\tsubq $8, %rsp\n";
+    }
+    fn += body;
+    fn += ".size " + f->name + ", .-" + f->name + "\n\n";
+    listing += fn;
+    x64.assemble(fn);
+    cur_func = nullptr;
+}
+
+void Codegen::emit_data_value(Type* t, Expr* e) {
+    if (t->kind == TypeKind::Array) {
+        if (e->kind == ExprKind::StrLit) {
+            size_t len = e->sval.size() + 1;
+            for (size_t i = 0; i < len; i++) {
+                unsigned char c = i < e->sval.size() ? (unsigned char)e->sval[i] : 0;
+                x64.emit8(c);
+            }
+            if ((size_t)t->array_len > len) x64.zero((int64_t)((size_t)t->array_len - len));
+            return;
+        }
+        if (e->repeat) {
+            for (int64_t i = 0; i < e->repeat_count; i++) emit_data_value(t->base, e->lhs);
+            return;
+        }
+        for (Expr* a : e->args) emit_data_value(t->base, a);
+        return;
+    }
+    if (t->kind == TypeKind::Struct) {
+        StructDef* sd = t->sdef;
+        int64_t cur = 0;
+        for (size_t i = 0; i < sd->fields.size(); i++) {
+            Field& f = sd->fields[i];
+            if (f.offset > cur) x64.zero(f.offset - cur);
+            emit_data_value(f.ty, e->args[i]);
+            cur = f.offset + type_size(f.ty);
+        }
+        if (sd->size > cur) x64.zero(sd->size - cur);
+        return;
+    }
+    if (t->kind == TypeKind::Float) {
+        Expr* lit = e;
+        bool neg = false;
+        if (lit->kind == ExprKind::Unary && lit->uop == UnOp::Neg) {
+            neg = true;
+            lit = lit->lhs;
+        }
+        double v = e->cval.kind == ConstValue::Kind::Float ? e->cval.fval
+                    : (lit->kind == ExprKind::FloatLit ? lit->fval : 0.0);
+        if (neg && e->cval.kind != ConstValue::Kind::Float) v = -v;
+        if (t->bits == 32) x64.emit32(float_bits((float)v));
+        else x64.emit64(double_bits(v));
+        return;
+    }
+    ConstValue cv = e->cval;
+    int64_t size = type_size(t);
+    if (cv.kind == ConstValue::Kind::Ptr && (t->kind == TypeKind::Ptr || t->kind == TypeKind::Func)) {
+        x64.quad_ref(cv.sym, cv.addend);
+        return;
+    }
+    uint64_t v = cv.val;
+    if (size == 1) x64.emit8((uint8_t)v);
+    else if (size == 2) x64.emit16((uint16_t)v);
+    else if (size == 4) x64.emit32((uint32_t)v);
+    else x64.emit64(v);
+}
+
+static bool is_zero_value(Expr* e) {
+    if (!e) return false;
+    if (e->ty && is_aggregate_type(e->ty)) {
+        if (e->kind == ExprKind::StrLit) {
+            for (char c : e->sval) if (c != 0) return false;
+            return true;
+        }
+        if (e->kind == ExprKind::StructLit) {
+            for (Expr* a : e->args) if (!is_zero_value(a)) return false;
+            return true;
+        }
+        if (e->kind == ExprKind::ArrayLit) {
+            if (e->repeat) return is_zero_value(e->lhs);
+            for (Expr* a : e->args) if (!is_zero_value(a)) return false;
+            return true;
+        }
+        return false;
+    }
+    if (e->cval.kind == ConstValue::Kind::Int) return e->cval.val == 0;
+    if (e->cval.kind == ConstValue::Kind::Ptr) return e->cval.sym.empty() && e->cval.addend == 0;
+    return false;
+}
+
+void Codegen::emit_global_var(Var* v) {
+    int64_t al = std::max<int64_t>(1, type_align(v->ty));
+    if (v->align_override > al) al = v->align_override;
+    if (v->mutable_ && is_zero_value(v->init)) {
+        x64.select(X64::SEC_BSS);
+        x64.align_to(al);
+        x64.define_label(v->label);
+        x64.mark_hidden(v->label);
+        x64.reserve_nobits((uint64_t)type_size(v->ty));
+        return;
+    }
+    x64.select(v->mutable_ ? X64::SEC_DATA : X64::SEC_DATA_RELRO);
+    x64.align_to(al);
+    x64.define_label(v->label);
+    x64.mark_hidden(v->label);
+    emit_data_value(v->ty, v->init);
+}
+
+void Codegen::emit_global_data() {
+    x64.select(X64::SEC_RODATA);
+    for (auto& sp : prog.string_list) {
+        x64.define_label(sp.first);
+        const std::string& s = sp.second;
+        for (size_t i = 0; i <= s.size(); i++) {
+            unsigned char c = i < s.size() ? (unsigned char)s[i] : 0;
+            x64.emit8(c);
+        }
+    }
+    for (Var* v : prog.globals) {
+        if (!v->mutable_) emit_global_var(v);
+    }
+    for (Var* v : prog.globals) {
+        if (v->mutable_) emit_global_var(v);
+    }
+}
+
+std::string Codegen::run() {
+    for (auto& f : prog.funcs) {
+        if (f->is_defined) gen_func(f.get());
+    }
+    emit_global_data();
+    bool has_user_start = false;
+    for (auto& f : prog.funcs) {
+        if (f->is_defined && f->name == "_start") has_user_start = true;
+    }
+    if (freestanding && !has_user_start) {
+        std::string start;
+        start += ".globl _start\n";
+        start += "\t.text\n";
+        start += ".type _start, @function\n";
+        start += "_start:\n";
+        start += "\txorl %ebp, %ebp\n";
+        start += "\tmovq (%rsp), %rdi\n";
+        start += "\tleaq 8(%rsp), %rsi\n";
+        start += "\tandq $-16, %rsp\n";
+        start += "\tcall main\n";
+        start += "\tmovl %eax, %edi\n";
+        start += "\tmovl $60, %eax\n";
+        start += "\tsyscall\n";
+        x64.select(X64::SEC_TEXT);
+        x64.assemble(start);
+    }
+    return x64.finalize(freestanding, image_base);
+}

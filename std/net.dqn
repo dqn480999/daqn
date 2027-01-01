@@ -1,0 +1,250 @@
+extern fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
+extern fn bind(fd: i32, addr: *u8, len: u32) -> i32;
+extern fn listen(fd: i32, backlog: i32) -> i32;
+extern fn accept(fd: i32, addr: *u8, len: *u32) -> i32;
+extern fn connect(fd: i32, addr: *u8, len: u32) -> i32;
+extern fn send(fd: i32, buf: *u8, len: u64, flags: i32) -> i64;
+extern fn recv(fd: i32, buf: *u8, len: u64, flags: i32) -> i64;
+extern fn setsockopt(fd: i32, level: i32, optname: i32, optval: *u8, optlen: u32) -> i32;
+extern fn getsockname(fd: i32, addr: *u8, len: *u32) -> i32;
+extern fn inet_pton(family: i32, src: *u8, dst: *u8) -> i32;
+extern fn inet_ntop(family: i32, src: *u8, dst: *u8, size: u32) -> *u8;
+extern fn close(fd: i32) -> i32;
+extern fn getaddrinfo(node: *u8, service: *u8, hints: *u8, res: *u8) -> i32;
+extern fn freeaddrinfo(res: *u8) -> void;
+extern fn sendto(fd: i32, buf: *u8, len: u64, flags: i32, addr: *u8, addrlen: u32) -> i64;
+extern fn recvfrom(fd: i32, buf: *u8, len: u64, flags: i32, addr: *u8, addrlen: *u32) -> i64;
+
+const NET_AF_INET: i32 = 2;
+const NET_SOCK_STREAM: i32 = 1;
+const NET_SOL_SOCKET: i32 = 1;
+const NET_SO_REUSEADDR: i32 = 2;
+
+type SockAddrIn = packed struct {
+    family: u16,
+    port: u16,
+    addr: u32,
+    zero: [u8; 8],
+};
+
+type AddrInfo = struct {
+    flags: i32,
+    family: i32,
+    socktype: i32,
+    protocol: i32,
+    addrlen: u32,
+    addr: *u8,
+    canonname: *u8,
+    next: *AddrInfo,
+};
+
+fn htons(x: u16) -> u16 {
+    return (x >> 8) | (x << 8);
+}
+
+fn ntohs(x: u16) -> u16 {
+    return (x >> 8) | (x << 8);
+}
+
+fn ntohl(x: u32) -> u32 {
+    return ((x >> 24) & 0xFF) | ((x >> 8) & 0xFF00) | ((x << 8) & 0xFF0000) | (x << 24);
+}
+
+fn htonl(x: u32) -> u32 {
+    return ntohl(x);
+}
+
+fn net_resolve(host: *u8, out_addr: *u32) -> bool {
+    let mut hints: AddrInfo = AddrInfo {
+        flags: 0,
+        family: NET_AF_INET,
+        socktype: NET_SOCK_STREAM,
+        protocol: 0,
+        addrlen: 0,
+        addr: null,
+        canonname: null,
+        next: null,
+    };
+    let mut res: *AddrInfo = null;
+    if getaddrinfo(host, null, &hints as *u8, &res as *u8) != 0 {
+        return false;
+    }
+    if res == null {
+        return false;
+    }
+    let addr_ptr: *u32 = (res.addr + 4) as *u32;
+    *out_addr = *addr_ptr;
+    freeaddrinfo(res as *u8);
+    return true;
+}
+
+fn net_listen(port: u16, backlog: i32 = 16) -> i32 {
+    let fd: i32 = socket(NET_AF_INET, NET_SOCK_STREAM, 0);
+    if fd < 0 {
+        return -1;
+    }
+    let one: i32 = 1;
+    setsockopt(fd, NET_SOL_SOCKET, NET_SO_REUSEADDR, &one as *u8, 4);
+    let sa: SockAddrIn = SockAddrIn { family: NET_AF_INET as u16, port: htons(port), addr: 0, zero: [0; 8] };
+    if bind(fd, &sa as *u8, 16) != 0 {
+        close(fd);
+        return -1;
+    }
+    if listen(fd, backlog) != 0 {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+fn net_listen_ephemeral(out_port: *u16, backlog: i32 = 16) -> i32 {
+    let fd: i32 = net_listen(0, backlog);
+    if fd < 0 {
+        return -1;
+    }
+    let mut sa: SockAddrIn = SockAddrIn { family: 0, port: 0, addr: 0, zero: [0; 8] };
+    let mut len: u32 = 16;
+    if getsockname(fd, &sa as *u8, &len) != 0 {
+        close(fd);
+        return -1;
+    }
+    *out_port = htons(sa.port);
+    return fd;
+}
+
+fn net_accept(listener: i32) -> i32 {
+    return accept(listener, null, null);
+}
+
+fn net_connect(host: *u8, port: u16) -> i32 {
+    let fd: i32 = socket(NET_AF_INET, NET_SOCK_STREAM, 0);
+    if fd < 0 {
+        return -1;
+    }
+    let mut sa: SockAddrIn = SockAddrIn { family: NET_AF_INET as u16, port: htons(port), addr: 0, zero: [0; 8] };
+    if inet_pton(NET_AF_INET, host, &sa.addr as *u8) != 1 {
+        close(fd);
+        return -1;
+    }
+    if connect(fd, &sa as *u8, 16) != 0 {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+fn net_connect_addr(addr: u32, port: u16) -> i32 {
+    let fd: i32 = socket(NET_AF_INET, NET_SOCK_STREAM, 0);
+    if fd < 0 {
+        return -1;
+    }
+    let sa: SockAddrIn = SockAddrIn { family: NET_AF_INET as u16, port: htons(port), addr: addr, zero: [0; 8] };
+    if connect(fd, &sa as *u8, 16) != 0 {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+fn net_connect_host(host: *u8, port: u16) -> i32 {
+    let mut addr: u32 = 0;
+    if !net_resolve(host, &addr) {
+        return -1;
+    }
+    return net_connect_addr(addr, port);
+}
+
+fn net_write(fd: i32, buf: *u8, count: u64) -> i64 {
+    let mut done: u64 = 0;
+    while done < count {
+        let n: i64 = send(fd, buf + done, count - done, 0);
+        if n <= 0 {
+            return done as i64;
+        }
+        done += n as u64;
+    }
+    return done as i64;
+}
+
+fn net_read(fd: i32, buf: *u8, cap: u64) -> i64 {
+    return recv(fd, buf, cap, 0);
+}
+
+fn net_read_exact(fd: i32, buf: *u8, count: u64) -> i64 {
+    let mut got: u64 = 0;
+    while got < count {
+        let n: i64 = recv(fd, buf + got, count - got, 0);
+        if n <= 0 {
+            return got as i64;
+        }
+        got += n as u64;
+    }
+    return got as i64;
+}
+
+fn net_close(fd: i32) -> void {
+    if fd >= 0 {
+        close(fd);
+    }
+}
+
+fn net_addr_to_str(addr: u32, buf: *u8, cap: u32) -> bool {
+    return inet_ntop(NET_AF_INET, &addr as *u8, buf, cap) != null;
+}
+
+fn net_udp_socket() -> i32 {
+    return socket(NET_AF_INET, 2, 0);
+}
+
+fn net_udp_bind(port: u16, out_port: *u16) -> i32 {
+    let fd: i32 = socket(NET_AF_INET, 2, 0);
+    if fd < 0 {
+        return -1;
+    }
+    let one: i32 = 1;
+    setsockopt(fd, NET_SOL_SOCKET, NET_SO_REUSEADDR, &one as *u8, 4);
+    let sa: SockAddrIn = SockAddrIn { family: NET_AF_INET as u16, port: htons(port), addr: 0, zero: [0; 8] };
+    if bind(fd, &sa as *u8, 16) != 0 {
+        close(fd);
+        return -1;
+    }
+    let mut got: SockAddrIn = SockAddrIn { family: 0, port: 0, addr: 0, zero: [0; 8] };
+    let mut len: u32 = 16;
+    if getsockname(fd, &got as *u8, &len) != 0 {
+        close(fd);
+        return -1;
+    }
+    if out_port != null {
+        *out_port = ntohs(got.port);
+    }
+    return fd;
+}
+
+fn net_udp_sendto(fd: i32, buf: *u8, count: u64, host: *u8, port: u16) -> i64 {
+    let mut addr: u32 = 0;
+    if !net_resolve(host, &addr) {
+        return -1;
+    }
+    let sa: SockAddrIn = SockAddrIn { family: NET_AF_INET as u16, port: htons(port), addr: addr, zero: [0; 8] };
+    return sendto(fd, buf, count, 0, &sa as *u8, 16);
+}
+
+fn net_udp_recvfrom(fd: i32, buf: *u8, cap: u64, out_addr: *u32, out_port: *u16) -> i64 {
+    let mut sa: SockAddrIn = SockAddrIn { family: 0, port: 0, addr: 0, zero: [0; 8] };
+    let mut len: u32 = 16;
+    let n: i64 = recvfrom(fd, buf, cap, 0, &sa as *u8, &len);
+    if n >= 0 {
+        if out_addr != null {
+            *out_addr = sa.addr;
+        }
+        if out_port != null {
+            *out_port = ntohs(sa.port);
+        }
+    }
+    return n;
+}
+
+fn net_udp_reply_to(fd: i32, buf: *u8, count: u64, addr: u32, port: u16) -> i64 {
+    let sa: SockAddrIn = SockAddrIn { family: NET_AF_INET as u16, port: htons(port), addr: addr, zero: [0; 8] };
+    return sendto(fd, buf, count, 0, &sa as *u8, 16);
+}

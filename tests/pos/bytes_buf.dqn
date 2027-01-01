@@ -1,0 +1,50 @@
+import "std/io.dqn";
+import "std/bytes.dqn";
+
+fn main() -> i32 {
+    let mut b: ByteBuf = ByteBuf.new();
+    b.append_u8(0xAA);
+    b.append_u16_le(0x1234);
+    b.append_u32_le(0xDEADBEEF);
+    b.append_u64_le(0x0123456789ABCDEF);
+    b.append("hello", 5);
+    let part: []u8 = " world"[0..6];
+    b.append_slice(part);
+    println_i64(b.len());
+    println_u64(b.read_u16_le(1) as u64);
+    println_u64(b.read_u32_le(3) as u64);
+    println_u64(b.read_u64_le(7));
+    println_slice(b.slice(15, 26));
+    println_i64(b.slice(15, 26).len);
+    b.set(15, 72);
+    println_slice(b.slice(15, 26));
+    println_i64((b.capacity() >= b.len()) as i64);
+    println_i64(b.at(0) as i64);
+    b.clear();
+    println_i64(b.len());
+    b.append("abc", 3);
+    println_slice(b.slice(0, 3));
+    b.free();
+    println_i64(b.capacity());
+
+    let mut bb: ByteBuf = ByteBuf.with_capacity(4);
+    for i in 0..100 {
+        bb.append_u32_le(i as u32);
+    }
+    println_i64(bb.len());
+    println_i64((bb.capacity() >= 400) as i64);
+    println_u64(bb.read_u32_le(4 * 77) as u64);
+    let tail: []u8 = bb.slice(392, 400);
+    println_u64(tail.len as u64);
+    println_u64(tail[0] as u64);
+    println_u64(tail[4] as u64);
+    println_u64(bb.read_u64_le(392));
+    bb.free();
+
+    let mut empty: ByteBuf = ByteBuf.new();
+    empty.append(null, 0);
+    empty.append_slice(empty.slice(0, 0));
+    println_i64(empty.len());
+    empty.free();
+    return 0;
+}

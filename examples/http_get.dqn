@@ -1,0 +1,31 @@
+import "std/io.dqn";
+import "std/http.dqn";
+import "std/bytes.dqn";
+import "std/str.dqn";
+
+fn main(argc: i64, argv: **u8) -> i32 {
+    if argc < 3 {
+        eprintln("usage: http_get <host> <path> [port]");
+        return 1;
+    }
+    let mut port: i64 = 80;
+    if argc >= 4 {
+        port = parse_i64(argv[3]);
+    }
+    let mut resp: ByteBuf = ByteBuf.new();
+    let status: i32 = http_get(argv[1], port as u16, argv[2], &resp);
+    if status < 0 {
+        eprintln("http_get: request failed");
+        resp.free();
+        return 1;
+    }
+    println_i64(status as i64);
+    let body: []u8 = http_body(resp.slice(0, resp.len()));
+    let mut limit: i64 = body.len;
+    if limit > 4000 {
+        limit = 4000;
+    }
+    println_slice(body[0..limit]);
+    resp.free();
+    return 0;
+}

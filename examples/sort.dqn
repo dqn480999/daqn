@@ -1,0 +1,46 @@
+import "std/io.dqn";
+
+const N: i64 = 12;
+
+fn swap(a: *i64, b: *i64) -> void {
+    let t: i64 = *a;
+    *a = *b;
+    *b = t;
+}
+
+fn partition(a: *i64, lo: i64, hi: i64) -> i64 {
+    let pivot: i64 = a[hi];
+    let mut i: i64 = lo - 1;
+    for j in lo..hi {
+        if a[j] < pivot {
+            i += 1;
+            swap(&a[i], &a[j]);
+        }
+    }
+    swap(&a[i + 1], &a[hi]);
+    return i + 1;
+}
+
+fn quicksort(a: *i64, lo: i64, hi: i64) -> void {
+    if lo >= hi {
+        return;
+    }
+    let p: i64 = partition(a, lo, hi);
+    quicksort(a, lo, p - 1);
+    quicksort(a, p + 1, hi);
+}
+
+fn print_array(a: *i64, n: i64) -> void {
+    for i in 0..n {
+        print_i64(a[i]);
+        print(" ");
+    }
+    print("\n");
+}
+
+fn main() -> i32 {
+    let mut data: [i64; N] = [42, -7, 13, 0, 99, 13, -100, 7, 256, 1, 2, 3];
+    quicksort(&data[0], 0, N - 1);
+    print_array(&data[0], N);
+    return 0;
+}

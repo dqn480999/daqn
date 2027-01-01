@@ -1,0 +1,30 @@
+import "std/io.dqn";
+
+naked fn asm_add(a: i64, b: i64) -> i64 {
+    asm("movq %rdi, %rax");
+    asm("addq %rsi, %rax; ret");
+}
+
+naked fn asm_mul3(x: i64) -> i64 {
+    asm("imulq $3, %rdi, %rax; ret");
+}
+
+fn fence() -> void {
+    asm("mfence; lfence; sfence; pause; nop");
+}
+
+fn main() -> i32 {
+    println_i64(asm_add(20, 22));
+    println_i64(asm_mul3(14));
+    fence();
+    let a: u8 = 0x5A;
+    let b: u8 = 0xC3;
+    let mut t: u64 = 0;
+    asm("rdtsc");
+    asm("shlq $32, %rdx");
+    asm("orq %rdx, %rax");
+    t = 1;
+    println_i64((a ^ b) as i64);
+    println_u64(t + 1);
+    return 0;
+}

@@ -1,0 +1,54 @@
+import "std/io.dqn";
+import "std/atomic.dqn";
+import "std/bits.dqn";
+
+let mut counter: i64 = 0;
+
+fn main() -> i32 {
+    println_i64(atomic_add(&counter, 5));
+    println_i64(atomic_add(&counter, 7));
+    println_i64(atomic_sub(&counter, 2));
+    println_i64(counter);
+    println_i64(atomic_xchg(&counter, 10));
+    println_i64(counter);
+    println_i64(atomic_cas(&counter, 10, 42));
+    println_i64(counter);
+    println_i64(atomic_cas(&counter, 10, 99));
+    println_i64(counter);
+    println_i64(atomic_or(&counter, 0x100));
+    println_i64(atomic_and(&counter, 0x3F));
+    println_i64(atomic_xor(&counter, 0x0F));
+    println_i64(counter);
+    atomic_store(&counter, -5);
+    println_i64(atomic_load(&counter));
+    fence_seq_cst();
+    fence_acquire();
+    fence_release();
+    cpu_pause();
+
+    println_u64(popcount64(0));
+    println_u64(popcount64(0xFFFFFFFFFFFFFFFF));
+    println_u64(popcount64(0xDEADBEEF));
+    println_u64(clz64(0));
+    println_u64(clz64(1));
+    println_u64(clz64(0x8000000000000000));
+    println_u64(clz64(0x0001000000000000));
+    println_u64(ctz64(0));
+    println_u64(ctz64(1));
+    println_u64(ctz64(0x8000000000000000));
+    println_u64(ctz64(0x0001000000000000));
+    println_u64(rotl64(0x8000000000000001, 1));
+    println_u64(rotr64(0x8000000000000001, 1));
+    println_u64(rotl64(0x123456789ABCDEF0, 0));
+    println_u64(rotl64(0x123456789ABCDEF0, 68));
+    println_u64(bswap64(0x0123456789ABCDEF));
+    println_u64(bswap32(0x12345678) as u64);
+    println_i64(is_pow2_u64(1) as i64 * 100 + is_pow2_u64(64) as i64 * 10 + is_pow2_u64(0) as i64 + is_pow2_u64(63) as i64);
+    println_u64(next_pow2_u64(0));
+    println_u64(next_pow2_u64(1));
+    println_u64(next_pow2_u64(5));
+    println_u64(next_pow2_u64(1024));
+    println_u64(next_pow2_u64(1025));
+    println_u64(next_pow2_u64(0x8000000000000000));
+    return 0;
+}

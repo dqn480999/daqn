@@ -1,0 +1,2 @@
+type Node = struct { next: Node };
+fn main() -> i32 { return 0; }

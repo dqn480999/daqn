@@ -1,0 +1,82 @@
+import "std/io.dqn";
+import "std/strbuf.dqn";
+import "std/rand.dqn";
+import "std/sort.dqn";
+
+fn main() -> i32 {
+    let mut sb: StrBuf = StrBuf.new();
+    sb.append("daqn");
+    sb.push(32);
+    sb.append("strbuf");
+    sb.append(" [");
+    sb.append_i64(-9223372036854775807 - 1);
+    sb.append("] 0x");
+    sb.append_hex(48879, true);
+    sb.append(" ");
+    sb.append_u64(18446744073709551615);
+    println(sb.cstr());
+    println_u64(sb.len());
+    println_i64((sb.capacity() >= sb.len() + 1) as i64);
+    sb.clear();
+    println_u64(sb.len());
+    println(sb.cstr());
+    sb.append_n("abcdef", 3);
+    println(sb.cstr());
+    sb.free();
+    let mut empty: StrBuf = StrBuf.new();
+    println(empty.cstr());
+    println_u64(empty.len());
+    println_u64(empty.capacity());
+    empty.free();
+    let big: StrBuf = StrBuf.with_capacity(4);
+    let mut sb2: StrBuf = big;
+    for i in 0..50 {
+        sb2.append_i64(i);
+        sb2.push(44);
+    }
+    println_u64(sb2.len());
+    println_u64(sb2.capacity());
+    sb2.free();
+
+    let mut rng: Rng = Rng.new(42);
+    for i in 0..6 {
+        println_u64(rng.next_u64());
+    }
+    let mut rng2: Rng = Rng.new(42);
+    let mut hits: i64 = 0;
+    for i in 0..1000 {
+        if rng2.next_bool() {
+            hits += 1;
+        }
+    }
+    println_i64(hits);
+    let mut inrange: bool = true;
+    for i in 0..1000 {
+        let v: i64 = rng2.next_range(-5, 7);
+        if v < -5 || v >= 7 {
+            inrange = false;
+        }
+    }
+    println_i64(inrange as i64);
+
+    let mut deck: [i64; 20] = [0; 20];
+    for i in 0..20 {
+        deck[i] = i;
+    }
+    let mut rng3: Rng = Rng.new(123456789);
+    rng3.shuffle_i64(&deck[0], 20);
+    let mut sum: i64 = 0;
+    let mut changed: i64 = 0;
+    for i in 0..20 {
+        sum += deck[i];
+        if deck[i] != i {
+            changed += 1;
+        }
+    }
+    println_i64(sum);
+    println_i64((changed > 5) as i64);
+    sort_i64(&deck[0], 20);
+    println_i64(is_sorted_i64(&deck[0], 20) as i64);
+    println_i64(deck[0] * 100 + deck[19]);
+    return 0;
+}

@@ -1,0 +1,120 @@
+import "std/io.dqn";
+
+type Small = struct { a: i64, b: i64, c: i64 };
+type Tiny = packed struct { x: u8, y: u16, z: u32 };
+enum Mode { Off, Slow = 3, Fast }
+
+static_assert(sizeof(Small) == 24);
+static_assert(sizeof(Tiny) == 7);
+static_assert(offset_of(Tiny, z) == 3);
+static_assert(Mode.Fast == 4);
+static_assert(1 << 10 == 1024);
+
+aligned(64) let mut big_zero: [u64; 4096] = [0; 4096];
+
+naked fn swap16(x: u16) -> u16 {
+    asm("movq %rdi, %rax; rolw $8, %ax; ret");
+}
+
+naked fn rotl64(x: u64, n: u64) -> u64 {
+    asm("movq %rdi, %rax; movq %rsi, %rcx; rolq %cl, %rax; ret");
+}
+
+naked fn bswap32(x: u32) -> u32 {
+    asm("movl %edi, %eax; bswapl %eax; ret");
+}
+
+fn tc(n: i64, acc: i64) -> i64 {
+    if n == 0 {
+        return acc;
+    }
+    return tc(n - 1, acc + 2);
+}
+
+fn add(a: i64 = 1, b: i64 = 2) -> i64 {
+    return a * 100 + b;
+}
+
+fn test_i16(a: i16, b: i16) -> i64 {
+    let mut r: i64 = 0;
+    if a < b {
+        r += 1;
+    }
+    if a > b {
+        r += 2;
+    }
+    let c: i16 = a + b;
+    r += (c as i64) * 10;
+    let d: i16 = a - b;
+    r += (d as i64) * 100;
+    return r;
+}
+
+fn main() -> i32 {
+    println_u64(swap16(0xBEEF) as u64);
+    println_u64(rotl64(0x8000000000000001, 1));
+    println_u64(bswap32(0x12345678) as u64);
+
+    println_i64(test_i16(30000, 10000));
+    println_i64(test_i16(32767, 1));
+    println_i64(test_i16(-32768, 1));
+    println_i64(test_i16(-5, 7));
+
+    let mut sarr: [Small; 3] = [Small { a: 1, b: 2, c: 3 }, Small { a: 4, b: 5, c: 6 }, Small { a: 7, b: 8, c: 9 }];
+    let sl: []Small = sarr[1..3];
+    println_i64(sl.len * 1000 + sl[0].a * 10 + sl[1].c);
+    sl[0].b = 55;
+    println_i64(sarr[1].b);
+    println_u64(sizeof([]Small));
+
+    let mut tarr: [Tiny; 3] = [Tiny { x: 1, y: 2, z: 3 }, Tiny { x: 4, y: 5, z: 6 }, Tiny { x: 7, y: 8, z: 9 }];
+    let tl: []Tiny = tarr[1..3];
+    println_i64(tl[0].x as i64 + tl[0].z as i64 * 100);
+    tl[1].y = 1234;
+    println_i64(tarr[2].y as i64);
+    println_u64(sizeof(Tiny));
+
+    let zero_slice: []u64 = big_zero[10..20];
+    zero_slice[3] = 777;
+    println_i64((&zero_slice[0] as u64 % 8) as i64);
+    println_u64(big_zero[13]);
+    println_u64(zero_slice[3]);
+    println_u64((&big_zero[0] as u64) % 64);
+
+    reg(r12) let mut rsum: i64 = 0;
+    for i in 1..20 {
+        if i % 3 == 0 {
+            continue;
+        }
+        if i > 15 {
+            break;
+        }
+        rsum += i;
+    }
+    println_i64(rsum);
+    let v1: i64 = add();
+    let v2: i64 = add(5);
+    let v3: i64 = add(5, 6);
+    println_i64(v1 * 10000 + v2 * 100 + v3);
+    let lam: fn(i64, i64) -> i64 = fn(a: i64, b: i64) -> i64 { return a - b; };
+    println_i64(lam(50, 8));
+    let folded: i64 = tc(50, 0);
+    println_i64(folded);
+    let mut mode: Mode = Mode.Slow;
+    match mode {
+        Mode.Off => { println("off"); }
+        Mode.Slow => { println("slow"); }
+        Mode.Fast => { println("fast"); }
+    }
+    let neg: i64 = -5;
+    match neg {
+        -5, -6 => { println("neg matched"); }
+        else => { println("no"); }
+    }
+    let big: u64 = 18446744073709551615;
+    match big {
+        18446744073709551615 => { println("u64 max matched"); }
+        else => { println("no"); }
+    }
+    return 0;
+}

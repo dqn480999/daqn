@@ -1,0 +1,7 @@
+fn main() -> i32 {
+    let x: f64 = 1.5;
+    let y: f64 = 2.0;
+    let z: bool = (1.5 & 2.0) != 0.0;
+    let mut a: i32 = 0;
+    return a;
+}

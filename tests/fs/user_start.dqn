@@ -1,0 +1,12 @@
+let message: [u8; 14] = "user _start!\n";
+
+naked fn _start() -> void {
+    asm("movq $1, %rax");
+    asm("movq $1, %rdi");
+    asm("leaq message(%rip), %rsi");
+    asm("movq $13, %rdx");
+    asm("syscall");
+    asm("movq $60, %rax");
+    asm("xorl %edi, %edi");
+    asm("syscall");
+}

@@ -1,0 +1,76 @@
+fn map_i64(input: []i64, output: []i64, f: fn(i64) -> i64) -> i64 {
+    let mut n: i64 = input.len;
+    if output.len < n {
+        n = output.len;
+    }
+    let mut i: i64 = 0;
+    while i < n {
+        output[i] = f(input[i]);
+        i += 1;
+    }
+    return n;
+}
+
+fn each_i64(input: []i64, f: fn(i64) -> void) -> void {
+    let mut i: i64 = 0;
+    while i < input.len {
+        f(input[i]);
+        i += 1;
+    }
+}
+
+fn fold_i64(input: []i64, init: i64, f: fn(i64, i64) -> i64) -> i64 {
+    let mut acc: i64 = init;
+    let mut i: i64 = 0;
+    while i < input.len {
+        acc = f(acc, input[i]);
+        i += 1;
+    }
+    return acc;
+}
+
+fn filter_i64(input: []i64, output: []i64, pred: fn(i64) -> bool) -> i64 {
+    let mut n: i64 = 0;
+    let mut i: i64 = 0;
+    while i < input.len {
+        if n < output.len && pred(input[i]) {
+            output[n] = input[i];
+            n += 1;
+        }
+        i += 1;
+    }
+    return n;
+}
+
+fn any_i64(input: []i64, pred: fn(i64) -> bool) -> bool {
+    let mut i: i64 = 0;
+    while i < input.len {
+        if pred(input[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn all_i64(input: []i64, pred: fn(i64) -> bool) -> bool {
+    let mut i: i64 = 0;
+    while i < input.len {
+        if !pred(input[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}
+
+fn find_i64(input: []i64, pred: fn(i64) -> bool) -> i64 {
+    let mut i: i64 = 0;
+    while i < input.len {
+        if pred(input[i]) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}

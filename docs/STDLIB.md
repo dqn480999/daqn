@@ -1,0 +1,611 @@
+# Стандартная библиотека daqn
+
+Модули находятся в каталоге `std/` и подключаются директивой
+`import "std/имя.dqn";`. Все модули написаны на daqn и используют libc или
+системные вызовы Linux. Некоторые функции требуют `import "std/io.dqn";` только
+для печати в примерах.
+
+## std/io.dqn
+
+Ввод-вывод через stdio и POSIX `write`/`read`.
+
+Внешние функции:
+
+```daqn
+extern fn write(fd: i32, buf: *u8, count: u64) -> i64;
+extern fn read(fd: i32, buf: *u8, count: u64) -> i64;
+extern fn printf(fmt: *u8, ...) -> i32;
+extern fn puts(s: *u8) -> i32;
+extern fn putchar(c: i32) -> i32;
+extern fn strlen(s: *u8) -> u64;
+extern fn exit(code: i32) -> void;
+extern fn open(path: *u8, flags: i32, mode: i32) -> i32;
+extern fn close(fd: i32) -> i32;
+```
+
+Функции:
+
+```daqn
+fn print(s: *u8) -> void;
+fn println(s: *u8) -> void;
+fn print_i64(x: i64) -> void;
+fn println_i64(x: i64) -> void;
+fn print_u64(x: u64) -> void;
+fn println_u64(x: u64) -> void;
+fn print_f64(x: f64) -> void;
+fn println_f64(x: f64) -> void;
+fn print_f32(x: f32) -> void;
+fn println_f32(x: f32) -> void;
+fn print_bool(b: bool) -> void;
+fn eprint(s: *u8) -> void;
+fn eprintln(s: *u8) -> void;
+fn panic(msg: *u8) -> void;
+fn write_slice(fd: i32, s: []u8) -> i64;
+fn print_slice(s: []u8) -> void;
+fn println_slice(s: []u8) -> void;
+fn eprint_slice(s: []u8) -> void;
+fn eprintln_slice(s: []u8) -> void;
+```
+
+`print_f64`, `println_f64`, `print_f32` и `println_f32` используют формат
+`printf("%g", ...)`. `panic` печатает сообщение в stderr и завершает процесс с
+кодом 1.
+
+## std/mem.dqn
+
+Обёртки над функциями стандартной библиотеки C.
+
+```daqn
+fn malloc(size: u64) -> *u8;
+fn calloc(count: u64, size: u64) -> *u8;
+fn realloc(p: *u8, size: u64) -> *u8;
+fn free(p: *u8) -> void;
+fn memcpy(dst: *u8, src: *u8, n: u64) -> *u8;
+fn memmove(dst: *u8, src: *u8, n: u64) -> *u8;
+fn memset(dst: *u8, value: i32, n: u64) -> *u8;
+fn memcmp(a: *u8, b: *u8, n: u64) -> i32;
+fn alloc_zeroed(count: u64, size: u64) -> *u8;
+fn alloc_bytes(count: u64, size: u64) -> *u8;
+```
+
+`alloc_zeroed` вызывает `calloc(count, size)`. `alloc_bytes` вызывает
+`malloc(count * size)`. Обе функции возвращают `null` при нехватке памяти.
+
+## std/str.dqn
+
+Строки C (`*u8`, завершённые нулём) и срезы байтов.
+
+```daqn
+fn str_length(s: *u8) -> u64;
+fn str_eq(a: *u8, b: *u8) -> bool;
+fn str_cmp(a: *u8, b: *u8) -> i64;
+fn str_copy(dst: *u8, src: *u8) -> u64;
+fn str_starts_with(s: *u8, prefix: *u8) -> bool;
+fn str_find(s: *u8, needle: *u8) -> i64;
+fn parse_i64(s: *u8) -> i64;
+fn parse_u64(s: *u8) -> u64;
+fn str_slice(s: *u8, lo: u64, hi: u64) -> []u8;
+fn slice_copy_cstr(s: []u8, dst: *u8, cap: u64) -> u64;
+fn slice_eq(a: []u8, b: []u8) -> bool;
+fn str_contains(haystack: *u8, needle: *u8) -> bool;
+fn str_count(haystack: *u8, needle: *u8) -> i64;
+fn str_clone(s: *u8) -> *u8;
+fn str_to_upper(s: *u8) -> void;
+fn str_to_lower(s: *u8) -> void;
+fn str_trim(s: *u8) -> []u8;
+```
+
+- `str_find` возвращает индекс первого вхождения или -1.
+- `parse_i64` и `parse_u64` разбирают десятичное число без проверки ошибок;
+  при отсутствии цифр возвращают 0.
+- `str_clone` выделяет память через `malloc`; освобождать нужно через `free`.
+- `str_to_upper` и `str_to_lower` изменяют строку на месте.
+- `str_trim` возвращает срез без ведущих и завершающих пробельных символов.
+- `slice_copy_cstr` копирует байты среза и добавляет завершающий ноль,
+  возвращает число записанных байт без нуля.
+
+## std/vec.dqn
+
+Класс `Vec`: динамический массив элементов `i64`.
+
+```daqn
+class Vec {
+    fn new() -> Vec;
+    fn with_capacity(cap: i64) -> Vec;
+    fn reserve(self, need: i64) -> void;
+    fn push(self, value: i64) -> void;
+    fn pop(self) -> i64;
+    fn get(self, index: i64) const -> i64;
+    fn set(self, index: i64, value: i64) -> void;
+    fn size(self) const -> i64;
+    fn capacity(self) const -> i64;
+    fn clear(self) -> void;
+    fn reverse(self) -> void;
+    fn slice(self, lo: i64, hi: i64) const -> []i64;
+    fn free(self) -> void;
+}
+```
+
+Границы в `get`, `set`, `pop` не проверяются. После `free` объект нельзя
+использовать без повторной инициализации.
+
+## std/bytes.dqn
+
+Класс `ByteBuf`: расширяемый буфер байтов.
+
+```daqn
+class ByteBuf {
+    fn new() -> ByteBuf;
+    fn with_capacity(cap: i64) -> ByteBuf;
+    fn reserve(self, extra: i64) -> void;
+    fn push(self, b: u8) -> void;
+    fn append(self, src: *u8, count: i64) -> void;
+    fn append_slice(self, s: []u8) -> void;
+    fn append_u8(self, v: u8) -> void;
+    fn append_u16_le(self, v: u16) -> void;
+    fn append_u32_le(self, v: u32) -> void;
+    fn append_u64_le(self, v: u64) -> void;
+    fn at(self, i: i64) const -> u8;
+    fn set(self, i: i64, b: u8) -> void;
+    fn read_u16_le(self, off: i64) const -> u16;
+    fn read_u32_le(self, off: i64) const -> u32;
+    fn read_u64_le(self, off: i64) const -> u64;
+    fn slice(self, lo: i64, hi: i64) const -> []u8;
+    fn len(self) const -> i64;
+    fn capacity(self) const -> i64;
+    fn data_ptr(self) const -> *u8;
+    fn clear(self) -> void;
+    fn free(self) -> void;
+}
+```
+
+Многобайтовые значения записываются и читаются в порядке little-endian.
+Границы и смещения не проверяются.
+
+## std/strbuf.dqn
+
+Класс `StrBuf`: расширяемая строка с завершающим нулём.
+
+```daqn
+class StrBuf {
+    fn new() -> StrBuf;
+    fn with_capacity(capacity: u64) -> StrBuf;
+    fn reserve(self, extra: u64) -> void;
+    fn push(self, c: u8) -> void;
+    fn append_n(self, s: *u8, n: u64) -> void;
+    fn append(self, s: *u8) -> void;
+    fn append_i64(self, value: i64) -> void;
+    fn append_u64(self, value: u64) -> void;
+    fn append_hex(self, value: u64, upper: bool) -> void;
+    fn len(self) const -> u64;
+    fn capacity(self) const -> u64;
+    fn cstr(self) const -> *u8;
+    fn clear(self) -> void;
+    fn free(self) -> void;
+}
+```
+
+`len` не включает завершающий ноль. `cstr` возвращает указатель на буфер,
+пригодный для передачи в функции C.
+
+## std/arena.dqn
+
+Класс `Arena`: bump-аллокатор с линейным выделением памяти.
+
+```daqn
+class Arena {
+    fn new(capacity: u64) -> Arena;
+    fn alloc(self, size: u64, align: u64) -> *u8;
+    fn alloc_zero(self, size: u64, align: u64) -> *u8;
+    fn reset(self) -> void;
+    fn used(self) const -> u64;
+    fn capacity(self) const -> u64;
+    fn remaining(self) const -> u64;
+    fn free(self) -> void;
+}
+```
+
+`alloc` возвращает `null`, если в арене недостаточно места. `reset` сохраняет
+выделенный буфер и сбрасывает указатель текущей позиции в начало.
+
+## std/format.dqn
+
+Форматирование чисел в буфер без stdio.
+
+```daqn
+fn fmt_u64(value: u64, buf: *u8, cap: u64) -> u64;
+fn fmt_i64(value: i64, buf: *u8, cap: u64) -> u64;
+fn fmt_hex(value: u64, buf: *u8, cap: u64, upper: bool) -> u64;
+fn append_str(dst: *u8, pos: u64, cap: u64, src: *u8) -> u64;
+fn append_i64(dst: *u8, pos: u64, cap: u64, value: i64) -> u64;
+fn append_hex(dst: *u8, pos: u64, cap: u64, value: u64, upper: bool) -> u64;
+```
+
+Функции `fmt_*` записывают число в `buf` без завершающего нуля и возвращают
+число записанных байт. Функции `append_*` записывают данные в позицию `pos`,
+не выходят за `cap` и возвращают новую позицию. Для шестнадцатеричного вывода
+префикс `0x` не добавляется.
+
+## std/sort.dqn
+
+Сортировка и поиск для массивов `i64`.
+
+```daqn
+fn swap_i64(a: *i64, b: *i64) -> void;
+fn insertion_sort_range(a: *i64, lo: i64, hi: i64) -> void;
+fn partition_i64(a: *i64, lo: i64, hi: i64) -> i64;
+fn quicksort_i64(a: *i64, lo: i64, hi: i64) -> void;
+fn sort_i64(a: *i64, n: i64) -> void;
+fn bsearch_i64(a: *i64, n: i64, key: i64) -> i64;
+fn is_sorted_i64(a: *i64, n: i64) -> bool;
+```
+
+`sort_i64` сортирует по возрастанию, используя быструю сортировку с медианой
+из трёх и вставками на малых отрезках. `bsearch_i64` возвращает индекс
+найденного элемента или -1.
+
+## std/generic.dqn
+
+Обобщённые функции для типов, поддерживающих сравнение, присваивание и
+арифметику.
+
+```daqn
+fn min<T>(a: T, b: T) -> T;
+fn max<T>(a: T, b: T) -> T;
+fn clamp<T>(x: T, lo: T, hi: T) -> T;
+fn swap<T>(a: *T, b: *T) -> void;
+fn set<T>(p: *T, value: T) -> void;
+fn deref<T>(p: *T) -> T;
+fn reverse<T>(s: []T) -> void;
+fn index_of<T>(s: []T, value: T) -> i64;
+fn contains<T>(s: []T, value: T) -> bool;
+fn count_of<T>(s: []T, value: T) -> i64;
+fn fill<T>(s: []T, value: T) -> void;
+fn count_if<T>(s: []T, pred: fn(T) -> bool) -> i64;
+fn find_if<T>(s: []T, pred: fn(T) -> bool) -> i64;
+fn map<T, U>(input: []T, output: []U, f: fn(T) -> U) -> i64;
+fn sort<T>(s: []T) -> void;
+fn sum<T>(s: []T) -> T;
+```
+
+`index_of` и `find_if` возвращают -1 при отсутствии результата. `map`
+возвращает число обработанных элементов. `sort` использует сортировку
+вставками. `sum` инициализирует аккумулятор нулём, приведённым к `T`.
+
+## std/func.dqn
+
+Функции высшего порядка для `[]i64`.
+
+```daqn
+fn map_i64(input: []i64, output: []i64, f: fn(i64) -> i64) -> i64;
+fn each_i64(input: []i64, f: fn(i64) -> void) -> void;
+fn fold_i64(input: []i64, init: i64, f: fn(i64, i64) -> i64) -> i64;
+fn filter_i64(input: []i64, output: []i64, pred: fn(i64) -> bool) -> i64;
+fn any_i64(input: []i64, pred: fn(i64) -> bool) -> bool;
+fn all_i64(input: []i64, pred: fn(i64) -> bool) -> bool;
+fn find_i64(input: []i64, pred: fn(i64) -> bool) -> i64;
+```
+
+`map_i64` и `filter_i64` возвращают число записанных элементов. `find_i64`
+возвращает индекс или -1. `any_i64` и `all_i64` используют короткое замыкание.
+
+## std/hash.dqn
+
+Класс `HashMap`: хеш-таблица с открытой адресацией и tombstones.
+
+```daqn
+fn hash_i64(key: i64) -> u64;
+
+class HashMap {
+    fn new() -> HashMap;
+    fn with_capacity(capacity: u64) -> HashMap;
+    fn put(self, key: i64, value: i64) -> bool;
+    fn has(self, key: i64) const -> bool;
+    fn get(self, key: i64, out: *i64) -> bool;
+    fn get_or(self, key: i64, fallback: i64) const -> i64;
+    fn remove(self, key: i64) -> bool;
+    fn size(self) const -> u64;
+    fn capacity(self) const -> u64;
+    fn clear(self) -> void;
+    fn free(self) -> void;
+}
+```
+
+`put` возвращает `true`, если вставлен новый ключ, и `false`, если значение
+существующего ключа обновлено. `get` записывает значение в `out` и возвращает
+`true` при наличии ключа. `remove` возвращает `true`, если ключ был удалён.
+Таблица автоматически растёт при заполнении.
+
+## std/rand.dqn
+
+Класс `Rng`: генератор псевдослучайных чисел xorshift64*.
+
+```daqn
+class Rng {
+    fn new(seed: u64) -> Rng;
+    fn next_u64(self) -> u64;
+    fn next_range(self, lo: i64, hi: i64) -> i64;
+    fn next_bool(self) -> bool;
+    fn shuffle_i64(self, a: *i64, n: i64) -> void;
+}
+```
+
+`next_range` возвращает значение в полуоткрытом интервале `[lo, hi)`.
+Нулевое начальное состояние заменяется ненулевой константой.
+
+## std/fs.dqn
+
+Класс `File`: обёртка над файловым дескриптором POSIX.
+
+```daqn
+class File {
+    fn open_read(path: *u8) -> File;
+    fn open_write(path: *u8) -> File;
+    fn open_append(path: *u8) -> File;
+    fn open_rw(path: *u8) -> File;
+    fn from_fd(fd: i32) -> File;
+    fn ok(self) const -> bool;
+    fn descriptor(self) const -> i32;
+    fn read(self, buf: *u8, count: u64) -> i64;
+    fn write(self, buf: *u8, count: u64) -> i64;
+    fn write_str(self, s: *u8) -> i64;
+    fn seek(self, offset: i64, whence: i32) -> i64;
+    fn rewind(self) -> i64;
+    fn size(self) -> i64;
+    fn close(self) -> void;
+}
+```
+
+При ошибке открытия поле дескриптора содержит отрицательное значение,
+`ok()` возвращает `false`. `write_str` записывает строку C без завершающего
+нуля. `size` определяет размер файла через `lseek(fd, 0, SEEK_END)` и
+перемещает позицию в начало файла.
+
+## std/atomic.dqn
+
+Атомарные операции и барьеры памяти. Реализованы через `naked fn` и
+инструкции с префиксом `lock`.
+
+```daqn
+naked fn atomic_load(p: *i64) -> i64;
+naked fn atomic_store(p: *i64, value: i64) -> void;
+naked fn atomic_xchg(p: *i64, value: i64) -> i64;
+naked fn atomic_add(p: *i64, value: i64) -> i64;
+naked fn atomic_sub(p: *i64, value: i64) -> i64;
+naked fn atomic_cas(p: *i64, expected: i64, desired: i64) -> i64;
+naked fn atomic_or(p: *i64, mask: i64) -> i64;
+naked fn atomic_and(p: *i64, mask: i64) -> i64;
+naked fn atomic_xor(p: *i64, mask: i64) -> i64;
+fn fence_seq_cst() -> void;
+fn fence_acquire() -> void;
+fn fence_release() -> void;
+fn cpu_pause() -> void;
+```
+
+`atomic_add`, `atomic_sub`, `atomic_xchg`, `atomic_or`, `atomic_and`,
+`atomic_xor` возвращают предыдущее значение. `atomic_cas` возвращает
+предыдущее значение; при равенстве `expected` записывает `desired`.
+Барьеры используют `mfence`, `lfence`, `sfence`, `cpu_pause` использует
+`pause`.
+
+## std/bits.dqn
+
+Операции над 64-битными словами.
+
+```daqn
+fn popcount64(x: u64) -> u64;
+fn clz64(x: u64) -> u64;
+fn ctz64(x: u64) -> u64;
+fn rotl64(x: u64, n: u64) -> u64;
+fn rotr64(x: u64, n: u64) -> u64;
+fn bswap64(x: u64) -> u64;
+fn bswap32(x: u32) -> u32;
+fn is_pow2_u64(x: u64) -> bool;
+fn next_pow2_u64(x: u64) -> u64;
+```
+
+Для нулевого аргумента `clz64` и `ctz64` возвращают 64. `next_pow2_u64(0)`
+возвращает 1, для значений, уже являющихся степенью двойки, возвращает само
+значение.
+
+## std/time.dqn
+
+Время и задержки через `clock_gettime` и `nanosleep`.
+
+```daqn
+const CLOCK_REALTIME: i32 = 0;
+const CLOCK_MONOTONIC: i32 = 1;
+
+type Timespec = struct {
+    sec: i64,
+    nsec: i64,
+};
+
+fn now_monotonic_ns() -> i64;
+fn now_unix_ns() -> i64;
+fn now_unix_sec() -> i64;
+fn sleep_ns(ns: i64) -> void;
+fn sleep_us(us: i64) -> void;
+fn sleep_ms(ms: i64) -> void;
+```
+
+`now_monotonic_ns` подходит для измерения интервалов, `now_unix_ns` для
+системного времени.
+
+## std/process.dqn
+
+Окружение и управление процессом через libc.
+
+```daqn
+fn env_get(name: *u8) -> *u8;
+fn env_or(name: *u8, fallback: *u8) -> *u8;
+fn env_set(name: *u8, value: *u8) -> bool;
+fn env_unset(name: *u8) -> bool;
+fn env_has(name: *u8) -> bool;
+fn process_id() -> i64;
+fn process_exit(code: i32) -> void;
+fn run_command(cmd: *u8) -> i32;
+fn current_dir(buf: *u8, cap: u64) -> bool;
+fn change_dir(path: *u8) -> bool;
+```
+
+`run_command` вызывает `system` и возвращает код оболочки. `current_dir`
+записывает текущий каталог в буфер и возвращает `true` при успехе.
+
+## std/net.dqn
+
+TCP и UDP сокеты IPv4, DNS через `getaddrinfo`, преобразования порядка байт.
+
+```daqn
+const NET_AF_INET: i32 = 2;
+const NET_SOCK_STREAM: i32 = 1;
+const NET_SOL_SOCKET: i32 = 1;
+const NET_SO_REUSEADDR: i32 = 2;
+
+type SockAddrIn = packed struct {
+    family: u16,
+    port: u16,
+    addr: u32,
+    zero: [u8; 8],
+};
+
+type AddrInfo = struct {
+    flags: i32,
+    family: i32,
+    socktype: i32,
+    protocol: i32,
+    addrlen: u32,
+    addr: *u8,
+    canonname: *u8,
+    next: *AddrInfo,
+};
+
+fn htons(x: u16) -> u16;
+fn ntohs(x: u16) -> u16;
+fn ntohl(x: u32) -> u32;
+fn htonl(x: u32) -> u32;
+fn net_resolve(host: *u8, out_addr: *u32) -> bool;
+fn net_listen(port: u16, backlog: i32 = 16) -> i32;
+fn net_listen_ephemeral(out_port: *u16, backlog: i32 = 16) -> i32;
+fn net_accept(listener: i32) -> i32;
+fn net_connect(host: *u8, port: u16) -> i32;
+fn net_connect_addr(addr: u32, port: u16) -> i32;
+fn net_connect_host(host: *u8, port: u16) -> i32;
+fn net_write(fd: i32, buf: *u8, count: u64) -> i64;
+fn net_read(fd: i32, buf: *u8, cap: u64) -> i64;
+fn net_read_exact(fd: i32, buf: *u8, count: u64) -> i64;
+fn net_close(fd: i32) -> void;
+fn net_addr_to_str(addr: u32, buf: *u8, cap: u32) -> bool;
+fn net_udp_socket() -> i32;
+fn net_udp_bind(port: u16, out_port: *u16) -> i32;
+fn net_udp_sendto(fd: i32, buf: *u8, count: u64, host: *u8, port: u16) -> i64;
+fn net_udp_recvfrom(fd: i32, buf: *u8, cap: u64, out_addr: *u32, out_port: *u16) -> i64;
+fn net_udp_reply_to(fd: i32, buf: *u8, count: u64, addr: u32, port: u16) -> i64;
+```
+
+- `net_listen` создаёт TCP-сокет, включает `SO_REUSEADDR`, привязывается к
+  порту и переводит сокет в режим прослушивания. Порт 0 выбирает свободный
+  порт; фактический порт можно получить через `net_listen_ephemeral` или
+  `getsockname`.
+- `net_listen_ephemeral` возвращает дескриптор и записывает выбранный порт в
+  `out_port`.
+- `net_connect` принимает числовой IPv4-адрес в виде строки, `net_connect_host`
+  разрешает имя через `net_resolve`, `net_connect_addr` принимает адрес в
+  сетевом порядке байт.
+- `net_write` отправляет все байты в цикле, `net_read_exact` читает заданное
+  число байт до заполнения или ошибки/закрытия.
+- `net_addr_to_str` форматирует адрес IPv4 в буфер.
+- `net_udp_sendto` разрешает имя хоста через DNS.
+- Все функции возвращают отрицательное значение при ошибке сокета, кроме
+  явно возвращающих `bool` или `void`.
+
+## std/http.dqn
+
+Минимальный HTTP/1.1-клиент.
+
+```daqn
+fn http_status(resp: []u8) -> i32;
+fn http_header_end(resp: []u8) -> i64;
+fn http_body(resp: []u8) -> []u8;
+fn http_request(method: *u8, host: *u8, port: u16, path: *u8, content_type: *u8, body: *u8, resp: *ByteBuf) -> i32;
+fn http_get(host: *u8, port: u16, path: *u8, resp: *ByteBuf) -> i32;
+fn http_post(host: *u8, port: u16, path: *u8, content_type: *u8, body: *u8, resp: *ByteBuf) -> i32;
+```
+
+- `http_get` и `http_post` подключаются к хосту, отправляют запрос с
+  `Connection: close` и читают ответ до закрытия соединения в `ByteBuf`.
+- Возвращают код состояния HTTP или -1 при ошибке соединения или пустом
+  ответе.
+- `http_status` разбирает код из строки состояния, `http_header_end` возвращает
+  индекс начала разделителя `\r\n\r\n` или -1, `http_body` возвращает срез тела
+  после заголовков.
+- Функция не поддерживает HTTPS, chunked-кодирование, редиректы и сжатие.
+
+## std/math.dqn
+
+Обёртки над libm и математические константы.
+
+```daqn
+const MATH_PI: f64 = 3.14159265358979323846;
+const MATH_E: f64 = 2.71828182845904523536;
+const MATH_TAU: f64 = 6.28318530717958647692;
+
+fn sqrt(x: f64) -> f64;
+fn sin(x: f64) -> f64;
+fn cos(x: f64) -> f64;
+fn tan(x: f64) -> f64;
+fn asin(x: f64) -> f64;
+fn acos(x: f64) -> f64;
+fn atan(x: f64) -> f64;
+fn atan2(y: f64, x: f64) -> f64;
+fn exp(x: f64) -> f64;
+fn exp2(x: f64) -> f64;
+fn log(x: f64) -> f64;
+fn log2(x: f64) -> f64;
+fn log10(x: f64) -> f64;
+fn pow(x: f64, y: f64) -> f64;
+fn fabs(x: f64) -> f64;
+fn floor(x: f64) -> f64;
+fn ceil(x: f64) -> f64;
+fn round(x: f64) -> f64;
+fn trunc(x: f64) -> f64;
+fn fmod(x: f64, y: f64) -> f64;
+fn hypot(x: f64, y: f64) -> f64;
+fn sqrtf(x: f32) -> f32;
+fn sinf(x: f32) -> f32;
+fn cosf(x: f32) -> f32;
+fn fabsf(x: f32) -> f32;
+fn floorf(x: f32) -> f32;
+fn ceilf(x: f32) -> f32;
+fn powf(x: f32, y: f32) -> f32;
+fn math_abs(x: f64) -> f64;
+fn math_min(a: f64, b: f64) -> f64;
+fn math_max(a: f64, b: f64) -> f64;
+fn math_clamp(x: f64, lo: f64, hi: f64) -> f64;
+```
+
+Линкер подключает `-lm` автоматически для всех программ, собираемых через
+`daqn build` и `daqn run`.
+
+## std/raw.dqn
+
+Системные вызовы Linux x86-64 напрямую, без libc.
+
+```daqn
+fn sys_write(fd: i64, buf: *u8, count: i64) -> i64;
+fn sys_read(fd: i64, buf: *u8, count: i64) -> i64;
+fn sys_exit(code: i64) -> void;
+fn sys_open(path: *u8, flags: i64, mode: i64) -> i64;
+fn sys_close(fd: i64) -> i64;
+fn raw_strlen(s: *u8) -> i64;
+fn raw_print(s: *u8) -> void;
+fn raw_println(s: *u8) -> void;
+fn raw_print_u64(x: u64) -> void;
+fn raw_print_i64(x: i64) -> void;
+fn raw_println_i64(x: i64) -> void;
+fn raw_println_u64(x: u64) -> void;
+```
+
+Модуль можно использовать в `--freestanding` программах. Номера системных
+вызовов соответствуют Linux x86-64: `read` 0, `write` 1, `open` 2, `close` 3,
+`exit` 60.

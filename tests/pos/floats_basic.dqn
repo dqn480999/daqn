@@ -1,0 +1,130 @@
+import "std/io.dqn";
+
+const PI: f64 = 3.141592653589793;
+const HALF: f32 = 0.5;
+const TAU: f64 = PI * 2.0;
+const QUARTER: f32 = 0.5 as f32 + 0.25 as f32 - 0.5 as f32;
+static_assert(1.5 < 2.5);
+static_assert(TAU > 6.28);
+
+let mut g_zero: f64 = 0.0;
+let mut g_vals: [f64; 4] = [1.25, -2.5, 3.75, 4.0];
+let g_f32: f32 = 1.5;
+
+type Vec2 = struct { x: f64, y: f64 };
+
+fn add64(a: f64, b: f64) -> f64 {
+    return a + b;
+}
+
+fn scale32(v: f32, k: f32) -> f32 {
+    return v * k;
+}
+
+fn dot(a: Vec2, b: Vec2) -> f64 {
+    return a.x * b.x + a.y * b.y;
+}
+
+fn apply(f: fn(f64) -> f64, x: f64) -> f64 {
+    return f(x);
+}
+
+fn square(x: f64) -> f64 {
+    return x * x;
+}
+
+fn main() -> i32 {
+    let a: f64 = 1.5;
+    let mut b: f64 = 2.25;
+    println_f64(a + b);
+    println_f64(b - a);
+    println_f64(a * b);
+    println_f64(b / a);
+    println_f64(-a);
+    println_f64(add64(a, b));
+    println_f64(PI);
+    println_f64(TAU);
+    println_f64(QUARTER as f64);
+    println_f64((PI / 2.0) as f32 as f64);
+    b += 0.75;
+    println_f64(b);
+    b *= 2.0;
+    println_f64(b);
+    b /= 3.0;
+    println_f64(b);
+    println_f64(HALF as f64);
+    let mut f: f32 = 1.5;
+    let g: f32 = 2.0;
+    println_f32(f * g);
+    println_f32(scale32(f, 3.0 as f32));
+    println_f64(g_f32 as f64);
+    f += 0.5;
+    println_f32(f);
+    println_i64((a < b) as i64);
+    println_i64((a > b) as i64);
+    println_i64((a <= 1.5) as i64);
+    println_i64((a >= 1.5) as i64);
+    println_i64((a == 1.5) as i64);
+    println_i64((a != 1.5) as i64);
+    println_i64((2.5 as f32 < 3.0 as f32) as i64);
+    let nan: f64 = 0.0 / 0.0;
+    println_i64((nan == nan) as i64);
+    println_i64((nan != nan) as i64);
+    println_i64((nan < 1.0) as i64);
+    println_i64((nan > 1.0) as i64);
+    println_i64((nan <= 1.0) as i64);
+    println_i64((nan >= 1.0) as i64);
+    let inf: f64 = 1.0 / 0.0;
+    println_i64((inf > 1000000.0) as i64);
+    println_i64((inf == inf) as i64);
+    println_i64((0.0 / 0.0 == 0.0 / 0.0) as i64);
+    println_i64((7.9 as i64) as i64);
+    println_i64((-7.9 as i64) as i64);
+    println_i64((3 as i64 as f64 / 2.0) as i64);
+    println_i64((42 as i8 as f64) as i64);
+    println_i64((300 as u8 as f64) as i64);
+    println_f64((100 as f64) as f32 as f64);
+    println_f64((1.0 / 3.0) as f32 as f64);
+    let mut p: Vec2 = Vec2 { x: 3.0, y: 4.0 };
+    let q: Vec2 = Vec2 { x: -1.0, y: 2.0 };
+    println_f64(dot(p, q));
+    p.y = 10.5;
+    println_f64(p.x);
+    println_f64(p.y);
+    let mut arr: [f64; 3] = [0.0; 3];
+    let mut i: i64 = 0;
+    while i < 3 {
+        arr[i] = (i as f64) * 1.5 + 0.25;
+        i += 1;
+    }
+    let mut sum: f64 = 0.0;
+    for v in arr {
+        sum += v;
+    }
+    println_f64(sum);
+    println_f64(g_vals[0]);
+    println_f64(g_vals[1]);
+    println_f64(g_vals[2]);
+    g_vals[2] = 9.5;
+    println_f64(g_vals[2]);
+    let s: []f64 = g_vals[0..4];
+    println_f64(s[3]);
+    println_f64(g_zero);
+    let ptr: *f64 = &arr[1];
+    *ptr = 7.25;
+    println_f64(arr[1]);
+    println_f64(apply(&square, 4.5));
+    let mut k: i64 = 0;
+    let mut cnt: i64 = 0;
+    while k < 10 {
+        let x: f64 = k as f64 * 0.25;
+        if x > 1.2 && x < 2.0 {
+            cnt += 1;
+        }
+        k += 1;
+    }
+    println_i64(cnt);
+    println_i64((1.5 as f64 == 1.5) as i64);
+    printf("%.4f %.2f %d\n", 3.14159, 2.5, 42);
+    return 0;
+}

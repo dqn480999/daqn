@@ -1,0 +1,19 @@
+consts 14 3 48
+gptr 12 1
+f10 385
+g9 316
+mix 605 439
+assignexpr 42 42
+compound 16 16
+shiftassign 8 15
+negshift -9
+pstruct 1 2 5 4
+pstruct2 103 1
+grid 91 48 24
+nested 328
+ucmp 1 0 1 0
+u8cmp 1 44 300
+i8cmp 1 56 -16
+big 18446744073709551615 1
+min -9223372036854775808
+bits 4000000000000400 -4611686018427388929

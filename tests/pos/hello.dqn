@@ -1,0 +1,8 @@
+import "std/io.dqn";
+
+fn main(argc: i64, argv: **u8) -> i32 {
+    println("hello, daqn!");
+    print("argc=");
+    println_i64(argc);
+    return 0;
+}

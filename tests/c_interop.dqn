@@ -1,0 +1,14 @@
+import "std/io.dqn";
+
+extern fn c_gcd(a: i64, b: i64) -> i64;
+extern fn c_dot(a: *i64, b: *i64, n: i64) -> i64;
+extern fn c_strlen(s: *u8) -> i64;
+
+fn main() -> i32 {
+    println_i64(c_gcd(1071, 462));
+    let a: [i64; 4] = [1, 2, 3, 4];
+    let b: [i64; 4] = [5, 6, 7, 8];
+    println_i64(c_dot(&a[0], &b[0], 4));
+    println_i64(c_strlen("interop with C"));
+    return 0;
+}

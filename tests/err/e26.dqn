@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    reg(r12) let mut x: i64 = 1;
+    reg(r12) let mut y: i64 = 2;
+    return 0;
+}

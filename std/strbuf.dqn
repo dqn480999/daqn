@@ -1,0 +1,110 @@
+import "std/mem.dqn";
+import "std/format.dqn";
+
+extern fn strlen(s: *u8) -> u64;
+
+class StrBuf {
+    data: *u8,
+    length: u64,
+    cap: u64,
+
+    fn new() -> StrBuf {
+        return StrBuf { data: null, length: 0, cap: 0 };
+    }
+
+    fn with_capacity(capacity: u64) -> StrBuf {
+        if capacity == 0 {
+            return StrBuf.new();
+        }
+        let p: *u8 = malloc(capacity);
+        p[0] = 0;
+        return StrBuf { data: p, length: 0, cap: capacity };
+    }
+
+    fn reserve(self, extra: u64) -> void {
+        let need: u64 = self.length + extra + 1;
+        if need <= self.cap {
+            return;
+        }
+        let mut ncap: u64 = self.cap;
+        if ncap < 16 {
+            ncap = 16;
+        }
+        while ncap < need {
+            ncap = ncap * 2;
+        }
+        self.data = realloc(self.data, ncap);
+        self.cap = ncap;
+    }
+
+    fn push(self, c: u8) -> void {
+        self.reserve(1);
+        self.data[self.length] = c;
+        self.length += 1;
+        self.data[self.length] = 0;
+    }
+
+    fn append_n(self, s: *u8, n: u64) -> void {
+        self.reserve(n);
+        let mut i: u64 = 0;
+        while i < n {
+            self.data[self.length] = s[i];
+            self.length += 1;
+            i += 1;
+        }
+        self.data[self.length] = 0;
+    }
+
+    fn append(self, s: *u8) -> void {
+        self.append_n(s, strlen(s));
+    }
+
+    fn append_i64(self, value: i64) -> void {
+        let mut tmp: [u8; 24] = [0; 24];
+        fmt_i64(value, &tmp[0], 24);
+        self.append(&tmp[0]);
+    }
+
+    fn append_u64(self, value: u64) -> void {
+        let mut tmp: [u8; 24] = [0; 24];
+        fmt_u64(value, &tmp[0], 24);
+        self.append(&tmp[0]);
+    }
+
+    fn append_hex(self, value: u64, upper: bool) -> void {
+        let mut tmp: [u8; 24] = [0; 24];
+        fmt_hex(value, &tmp[0], 24, upper);
+        self.append(&tmp[0]);
+    }
+
+    fn len(self) const -> u64 {
+        return self.length;
+    }
+
+    fn capacity(self) const -> u64 {
+        return self.cap;
+    }
+
+    fn cstr(self) const -> *u8 {
+        if self.data == null {
+            return "";
+        }
+        return self.data;
+    }
+
+    fn clear(self) -> void {
+        self.length = 0;
+        if self.data != null {
+            self.data[0] = 0;
+        }
+    }
+
+    fn free(self) -> void {
+        if self.data != null {
+            free(self.data);
+        }
+        self.data = null;
+        self.length = 0;
+        self.cap = 0;
+    }
+}

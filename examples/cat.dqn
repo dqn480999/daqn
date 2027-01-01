@@ -1,0 +1,34 @@
+import "std/io.dqn";
+
+fn cat_file(path: *u8) -> bool {
+    let fd: i32 = open(path, 0, 0);
+    if fd < 0 {
+        return false;
+    }
+    let mut buf: [u8; 4096] = [0; 4096];
+    loop {
+        let n: i64 = read(fd, &buf[0], 4096);
+        if n <= 0 {
+            break;
+        }
+        write(1, &buf[0], n as u64);
+    }
+    close(fd);
+    return true;
+}
+
+fn main(argc: i64, argv: **u8) -> i32 {
+    if argc < 2 {
+        eprintln("usage: cat <file>...");
+        return 1;
+    }
+    let mut i: i64 = 1;
+    while i < argc {
+        if !cat_file(argv[i]) {
+            eprintln("cat: cannot open file");
+            return 1;
+        }
+        i += 1;
+    }
+    return 0;
+}

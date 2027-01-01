@@ -1,0 +1,42 @@
+import "std/io.dqn";
+
+let mut idt: [u64; 4] = [0; 4];
+let mut gdt: [u64; 4] = [0; 4];
+
+naked fn isr_stub() -> void {
+    asm("pushq %rax");
+    asm("pushq %rcx");
+    asm("movq $0, %rax");
+    asm("popq %rcx");
+    asm("popq %rax");
+    asm("iretq");
+}
+
+fn load_tables() -> void {
+    asm("lgdt (%rdi)");
+    asm("lidt (%rsi)");
+}
+
+fn enable_interrupts() -> void {
+    asm("sti");
+}
+
+fn read_port(port: u16) -> u8 {
+    let mut value: u8 = 0;
+    asm("xorl %eax, %eax");
+    asm("movw %di, %dx");
+    asm("inb %dx, %al");
+    return value;
+}
+
+fn fence() -> void {
+    asm("mfence");
+    asm("lfence");
+    asm("sfence");
+}
+
+fn main() -> i32 {
+    fence();
+    println("kernel primitives compiled with daqn inline assembler");
+    return 0;
+}

@@ -1,0 +1,54 @@
+import "std/io.dqn";
+import "std/generic.dqn";
+
+fn main() -> i32 {
+    println_i64(max(3, 9));
+    println_u64(max<u8>(250, 200) as u64);
+    println_i64(min(-4, 2));
+    println_i64(clamp(5, 1, 10));
+    println_i64(clamp(-5, 0, 10));
+    println_i64(clamp(50, 0, 10));
+    let mut a: u16 = 10;
+    let mut b: u16 = 20;
+    swap(&a, &b);
+    println_u64(a as u64 * 100 + b as u64);
+
+    let mut arr: [i64; 7] = [5, -2, 9, 0, 4, -2, 7];
+    sort(arr[0..7]);
+    for i in 0..7 {
+        print_i64(arr[i]);
+        print(" ");
+    }
+    println("");
+    println_i64(index_of(arr[0..7], -2));
+    println_i64(count_of(arr[0..7], -2));
+    println_i64(contains(arr[0..7], 9) as i64);
+    println_i64(contains(arr[0..7], 3) as i64);
+    println_i64(sum(arr[0..7]));
+    reverse(arr[0..7]);
+    for i in 0..7 {
+        print_i64(arr[i]);
+        print(" ");
+    }
+    println("");
+
+    let mut us: [u16; 4] = [300, 100, 400, 200];
+    sort(us[0..4]);
+    println_u64(sum(us[0..4]) as u64);
+    println_u64(us[0] as u64 * 1000 + us[3] as u64);
+
+    let mut by: [u8; 5] = [5, 1, 4, 2, 3];
+    sort(by[0..5]);
+    println_i64(by[0] as i64 * 10000 + by[4] as i64 * 1000 + count_if(by[0..5], fn(x: u8) -> bool { return x % 2 == 0; }));
+    println_i64(find_if(by[0..5], fn(x: u8) -> bool { return x > 3; }));
+    let mut out: [i64; 5] = [0; 5];
+    map(by[0..5], out[0..5], fn(x: u8) -> i64 { return x as i64 * x as i64; });
+    println_i64(out[0] + out[1] + out[2] + out[3] + out[4]);
+
+    let mut pa: [*i64; 3] = [&arr[0], &arr[1], &arr[2]];
+    sort(pa[0..3]);
+    println_i64((pa[0] == &arr[0]) as i64);
+    println_i64(deref(pa[2]));
+    println_i64(deref(pa[0]));
+    return 0;
+}

@@ -1,0 +1,29 @@
+import "std/io.dqn";
+
+type Small = struct {
+    a: u64,
+    b: u8,
+};
+
+let mut big: [u64; 100000] = [0; 100000];
+let mut structs: [Small; 5000] = [Small { a: 0, b: 0 }; 5000];
+let mut nonzero: [u64; 4] = [1, 0, 0, 0];
+let mut ptrs: [*u64; 8] = [null; 8];
+let immutable_zero: [u8; 16] = [0; 16];
+
+fn main() -> i32 {
+    big[12345] = 777;
+    structs[4999].a = 42;
+    ptrs[3] = &big[12345];
+    println_u64(big[0]);
+    println_u64(big[12345]);
+    println_u64(big[99999]);
+    println_u64(structs[4999].a);
+    println_u64(structs[0].b as u64);
+    println_u64(nonzero[0]);
+    println_u64(*ptrs[3]);
+    println_u64((ptrs[0] == null) as u64);
+    println_u64(sizeof(big) / 8);
+    println_u64(immutable_zero[10] as u64);
+    return 0;
+}

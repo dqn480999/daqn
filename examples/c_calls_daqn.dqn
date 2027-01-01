@@ -1,0 +1,10 @@
+fn daqn_fib(n: i64) -> i64 {
+    if n < 2 {
+        return n;
+    }
+    return daqn_fib(n - 1) + daqn_fib(n - 2);
+}
+
+fn daqn_add(a: i64, b: i64) -> i64 {
+    return a + b;
+}

@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    let x: i64 = 5;
+    let f: fn() -> i64 = fn() -> i64 { return x; };
+    return 0;
+}

@@ -1,0 +1,62 @@
+import "std/io.dqn";
+
+type BinOp = fn(i64, i64) -> i64;
+
+type Ops = struct {
+    add: BinOp,
+    mul: BinOp,
+    name: *u8,
+};
+
+fn add_impl(a: i64, b: i64) -> i64 { return a + b; }
+fn sub_impl(a: i64, b: i64) -> i64 { return a - b; }
+fn mul_impl(a: i64, b: i64) -> i64 { return a * b; }
+
+fn apply(f: BinOp, a: i64, b: i64) -> i64 {
+    return f(a, b);
+}
+
+fn pick(which: i64) -> BinOp {
+    if which == 0 { return &add_impl; }
+    if which == 1 { return &sub_impl; }
+    return &mul_impl;
+}
+
+fn c_cmp(a: *u8, b: *u8) -> i32 {
+    let x: i64 = *(a as *i64);
+    let y: i64 = *(b as *i64);
+    if x < y { return -1; }
+    if x > y { return 1; }
+    return 0;
+}
+
+extern fn qsort(base: *u8, n: u64, size: u64, cmp: fn(*u8, *u8) -> i32) -> void;
+
+fn main() -> i32 {
+    let f: BinOp = &add_impl;
+    println_i64(f(20, 22));
+    println_i64(apply(&sub_impl, 50, 8));
+    println_i64(apply(pick(2), 6, 7));
+    let ops: Ops = Ops { add: &add_impl, mul: &mul_impl, name: "ops" };
+    println_i64(ops.add(1, 2) * 100 + ops.mul(3, 4));
+    println(ops.name);
+    let mut fp: BinOp = null;
+    println_i64((fp == null) as i64);
+    fp = &mul_impl;
+    println_i64(fp(9, 9));
+    let arr: [BinOp; 3] = [&add_impl, &sub_impl, &mul_impl];
+    let mut total: i64 = 0;
+    for i in 0..3 {
+        total += arr[i](10, 4);
+    }
+    println_i64(total);
+    let mut data: [i64; 7] = [42, -7, 13, 0, 99, 13, -100];
+    qsort(&data[0] as *u8, 7, 8, &c_cmp);
+    for i in 0..7 {
+        print_i64(data[i]);
+        print(" ");
+    }
+    println("");
+    println_i64((*fp)(3, 5));
+    return 0;
+}

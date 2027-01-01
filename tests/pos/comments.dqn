@@ -1,0 +1,23 @@
+import "std/io.dqn";
+
+/* block comment
+   /* nested block comment */
+   still in the outer comment
+*/
+
+type Pair = struct {
+    a: i64, // trailing comment
+    b: i64, /* inline block */
+};
+
+fn main() -> i32 {
+    // line comment
+    let p: Pair = Pair { a: 20, b: 22 }; // another
+    /* comment between statements */
+    println_i64(p.a + p.b); // 42
+    let s: *u8 = "// not a comment inside a string";
+    println(s);
+    let c: u8 = '/' ;
+    println_i64(c as i64);
+    return 0;
+}

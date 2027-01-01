@@ -1,0 +1,98 @@
+import "std/io.dqn";
+
+enum Color {
+    Red,
+    Green,
+    Blue = 10,
+    Alpha,
+}
+
+enum Status: u8 {
+    Ok = 0,
+    Error = 1,
+    Busy = 0x80,
+}
+
+enum Mask: u32 {
+    None = 0,
+    Read = 1,
+    Write = 2,
+    Exec = 4,
+    All = Read | Write | Exec,
+}
+
+const LIMIT: i64 = Color.Blue + 2;
+
+fn describe(c: Color) -> *u8 {
+    match c {
+        Color.Red => { return "red"; }
+        Color.Green, Color.Blue => { return "green or blue"; }
+        Color.Alpha => { return "alpha"; }
+        else => { return "unknown"; }
+    }
+}
+
+fn classify(s: Status) -> i64 {
+    match s {
+        Status.Ok => { return 0; }
+        Status.Error => { return -1; }
+        Status.Busy => { return 1; }
+    }
+    return 2;
+}
+
+fn main() -> i32 {
+    println(describe(Color.Red));
+    println(describe(Color.Green));
+    println(describe(Color.Blue));
+    println(describe(Color.Alpha));
+    println(describe(99));
+    println_i64(Color.Red as i64);
+    println_i64(Color.Green as i64);
+    println_i64(Color.Blue as i64);
+    println_i64(Color.Alpha as i64);
+    println_i64(LIMIT);
+    println_i64(Status.Busy as i64);
+    println_i64(Mask.All as i64);
+    println_u64(sizeof(Status));
+    println_u64(sizeof(Mask));
+    println_u64(sizeof(Color));
+    println_i64(classify(Status.Ok));
+    println_i64(classify(Status.Busy));
+    println_i64(classify(7 as Status));
+
+    let mut x: i64 = 5;
+    let mut out: i64 = 0;
+    match x {
+        1, 2, 3 => { out = 100; }
+        5 => { out = 500; }
+        else => { out = 9; }
+    }
+    println_i64(out);
+
+    let flag: bool = true;
+    match flag {
+        true => { println("flag true"); }
+        false => { println("flag false"); }
+    }
+
+    let big: u64 = 100000000000;
+    match big {
+        1 => { println("one"); }
+        100000000000 => { println("big matched"); }
+        else => { println("no"); }
+    }
+
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while i < 6 {
+        i += 1;
+        match i {
+            2, 4 => { continue; }
+            6 => { break; }
+            else => { acc += i; }
+        }
+    }
+    println_i64(acc);
+    return 0;
+}

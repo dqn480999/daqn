@@ -1,0 +1,27 @@
+import "std/io.dqn";
+
+type Packet = packed struct {
+    kind: u8,
+    length: u16,
+    checksum: u32,
+};
+
+static_assert(sizeof(Packet) == 7);
+static_assert(offset_of(Packet, length) == 1);
+static_assert(offset_of(Packet, checksum) == 3);
+
+naked fn popcount(x: u64) -> u64 {
+    asm("popcntq %rdi, %rax; ret");
+}
+
+fn main() -> i32 {
+    reg(r12) let mut total: u64 = 0;
+    reg(rbx) let mut i: u64 = 0;
+    while i < 1000 {
+        total += popcount(i);
+        i += 1;
+    }
+    println_u64(total);
+    println_u64(sizeof(Packet));
+    return 0;
+}

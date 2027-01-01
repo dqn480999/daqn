@@ -1,0 +1,126 @@
+import "std/io.dqn";
+import "std/generic.dqn";
+
+type Op = fn(i64) -> i64;
+type Holder = struct { name: *u8, f: Op };
+
+let double_it: Op = fn(v: i64) -> i64 { return v * 2; };
+
+fn double_fn(v: i64) -> i64 { return v * 2; }
+
+fn apply_def(x: i64, f: Op = fn(v: i64) -> i64 { return v * 2; }) -> i64 {
+    return f(x);
+}
+
+fn apply_global(x: i64, f: Op = &double_fn) -> i64 {
+    return f(x);
+}
+
+fn add3(a: i64, b: i64, c: i64) -> i64 {
+    return a + b + c;
+}
+
+fn comb(x: i64) -> i64 {
+    return add3(x, x * 2, x * 3) + add3(x, x, x);
+}
+
+fn neg_impl(v: i64) -> i64 { return -v; }
+
+fn match_scratch(x: i64) -> i64 {
+    let mut r: i64 = 0;
+    match x {
+        1 => { r = add3(1, 2, 3) + add3(4, 5, 6); }
+        2 => { r = apply_def(10) + add3(7, 8, 9); }
+        else => { r = comb(2) + apply_global(5); }
+    }
+    return r;
+}
+
+class Calc {
+    base: i64,
+    fn new(base: i64 = 10) -> Calc { return Calc { base: base }; }
+    fn run(self, x: i64, op: Op = fn(v: i64) -> i64 { return v + 1; }) -> i64 {
+        return self.base + op(x);
+    }
+}
+
+fn countdown_tail(n: i64, acc: i64) -> i64 {
+    if n == 0 {
+        return acc;
+    }
+    return countdown_tail(n - 1, acc + 1);
+}
+
+fn countdown_generic<T>(n: i64, acc: i64) -> i64 {
+    if n == 0 {
+        return acc;
+    }
+    return countdown_generic<T>(n - 1, acc + 2);
+}
+
+fn pinned_tail(n: i64) -> i64 {
+    reg(r12) let mut i: i64 = n;
+    if i == 0 {
+        return 7;
+    }
+    return pinned_tail(i - 1);
+}
+
+fn defer_match_break() -> i64 {
+    let mut log: i64 = 0;
+    for i in 0..6 {
+        defer log += 100;
+        match i {
+            1 => { continue; }
+            3 => {
+                defer log += 10;
+                break;
+            }
+            4 => { break; }
+            else => { log += i; }
+        }
+    }
+    return log;
+}
+
+fn drop_first<T>(s: []T) -> []T {
+    return s[1..s.len];
+}
+
+fn slice_ops() -> i64 {
+    let mut arr: [i64; 6] = [10, 20, 30, 40, 50, 60];
+    let mut s: []i64 = arr[0..6];
+    s = s[1..5];
+    s.len += 1;
+    let a: i64 = s.len;
+    let b: i64 = s[0];
+    let c: i64 = s[s.len - 1];
+    let t: []i64 = drop_first(s);
+    return a * 10000 + b * 100 + c + t.len;
+}
+
+fn main() -> i32 {
+    println_i64(countdown_tail(2000000, 0));
+    println_i64(countdown_generic<i64>(1000000, 0));
+    println_i64(countdown_generic<u8>(500000, 0));
+    println_i64(pinned_tail(500000));
+    println_i64(defer_match_break());
+    println_i64(slice_ops());
+    let mut arr: [i64; 4] = [4, 3, 2, 1];
+    sort(arr[0..4]);
+    println_i64(sum(arr[0..4]));
+    println_i64(apply_def(21));
+    println_i64(apply_def(10, &neg_impl));
+    println_i64(apply_global(5));
+    println_i64(apply_global(5, &neg_impl));
+    println_i64(comb(10));
+    println_i64(match_scratch(1));
+    println_i64(match_scratch(2));
+    println_i64(match_scratch(9));
+    let mut c: Calc = Calc.new();
+    println_i64(c.run(5));
+    println_i64(c.run(5, &neg_impl));
+    let h: Holder = Holder { name: "h", f: fn(v: i64) -> i64 { return v * 3; } };
+    println_i64(h.f(7));
+    return 0;
+}

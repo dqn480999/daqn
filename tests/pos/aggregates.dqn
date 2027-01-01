@@ -1,0 +1,21 @@
+extern fn printf(fmt: *u8, ...) -> i32;
+type V = struct { x: i64, y: i64 };
+fn main() -> i32 {
+    let a: [i64; 4] = [1, 2, 3, 4];
+    let mut b: [i64; 4] = [0; 4];
+    b = a;
+    b[1] = 20;
+    printf("arrcopy %ld %ld %ld\n", a[1], b[1], b[3]);
+    b = [9, 8, 7, 6];
+    printf("arrlit %ld %ld\n", b[0], b[3]);
+    let mut vs: [V; 2] = [V { x: 1, y: 2 }, V { x: 3, y: 4 }];
+    vs[0] = vs[1];
+    vs[1] = V { x: 5, y: 6 };
+    printf("structs %ld %ld %ld\n", vs[0].x, vs[0].y, vs[1].y);
+    let mut m: [V; 3] = [V { x: 0, y: 0 }; 3];
+    for i in 0..3 {
+        m[i] = V { x: i as i64, y: (i * 2) as i64 };
+    }
+    printf("repeatstruct %ld %ld %ld\n", m[0].x, m[1].y, m[2].x);
+    return 0;
+}

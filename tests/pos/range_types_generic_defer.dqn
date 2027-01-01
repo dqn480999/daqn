@@ -1,0 +1,89 @@
+import "std/io.dqn";
+
+fn i8r(x: i8) -> i64 {
+    match x {
+        -128..-127 => { return 1; }
+        -127..0 => { return 2; }
+        0 => { return 3; }
+        0..127 => { return 4; }
+        else => { return 5; }
+    }
+}
+
+fn u8r(x: u8) -> i64 {
+    match x {
+        0..128 => { return 1; }
+        128..255 => { return 2; }
+        255..255 => { return 9; }
+        else => { return 3; }
+    }
+}
+
+fn u32r(x: u32) -> i64 {
+    match x {
+        3000000000..4000000000 => { return 1; }
+        4000000000..4000000001 => { return 2; }
+        else => { return 3; }
+    }
+}
+
+fn u64r(x: u64) -> i64 {
+    match x {
+        9223372036854775808..9223372036854775809 => { return 1; }
+        18446744073709551614..18446744073709551615 => { return 2; }
+        else => { return 3; }
+    }
+}
+
+let mut g_log: i64 = 0;
+
+fn with_defer<T>(x: T) -> T {
+    defer g_log += 1;
+    if g_log > 100 {
+        return x;
+    }
+    return x;
+}
+
+type Pair = struct {
+    a: i64,
+    b: i64,
+};
+
+fn pair_sum(p: Pair) -> i64 {
+    return p.a + p.b;
+}
+
+fn main() -> i32 {
+    let i8s: [i8; 5] = [-128, -127, -1, 0, 127];
+    for i in 0..5 {
+        print_i64(i8r(i8s[i]));
+        print(" ");
+    }
+    println("");
+    let u8s: [u8; 5] = [0, 127, 128, 254, 255];
+    for i in 0..5 {
+        print_i64(u8r(u8s[i]));
+        print(" ");
+    }
+    println("");
+    let u32s: [u32; 4] = [2999999999, 3000000000, 4000000000, 999];
+    for i in 0..4 {
+        print_i64(u32r(u32s[i]));
+        print(" ");
+    }
+    println("");
+    let u64s: [u64; 4] = [9223372036854775807, 9223372036854775808, 18446744073709551614, 18446744073709551615];
+    for i in 0..4 {
+        print_i64(u64r(u64s[i]));
+        print(" ");
+    }
+    println("");
+    let p: Pair = Pair { a: 30, b: 12 };
+    println_i64(with_defer(p).a + with_defer(p).b);
+    println_i64(g_log);
+    println_i64(with_defer(5));
+    let pp: Pair = with_defer(p);
+    println_i64(pair_sum(pp));
+    return 0;
+}

@@ -1,0 +1,94 @@
+import "std/io.dqn";
+
+type Idtr = packed struct {
+    limit: u16,
+    base: u64,
+};
+
+type Header = packed struct {
+    magic: u32,
+    flags: u8,
+    size: u32,
+    next: u16,
+};
+
+type Point = struct {
+    x: i64,
+    y: i64,
+};
+
+fn modify_by_value(h: Header) -> u32 {
+    return h.magic + h.size + h.next as u32 + h.flags as u32;
+}
+
+fn main() -> i32 {
+    println_u64(sizeof(Idtr));
+    println_u64(sizeof(Header));
+    let idtr: Idtr = Idtr { limit: 255, base: 0x123456789ABCDEF0 };
+    println_u64(idtr.limit as u64);
+    println_u64(idtr.base);
+    println_u64((&idtr.base as u64) - (&idtr as u64));
+    let mut h: Header = Header { magic: 0xDEADBEEF, flags: 7, size: 100, next: 0x1234 };
+    println_u64((&h.flags as u64) - (&h as u64));
+    println_u64((&h.size as u64) - (&h as u64));
+    println_u64((&h.next as u64) - (&h as u64));
+    println_u64(modify_by_value(h) as u64);
+    h.flags = 9;
+    println_u64(h.flags as u64);
+    let arr: [Idtr; 2] = [Idtr { limit: 1, base: 0x1000 }, Idtr { limit: 2, base: 0x2000 }];
+    println_u64(sizeof(arr));
+    println_u64((&arr[1] as u64) - (&arr[0] as u64));
+
+    let nums: [i64; 6] = [5, -3, 10, 7, 0, 2];
+    let mut sum: i64 = 0;
+    for n in nums {
+        sum += n;
+    }
+    println_i64(sum);
+    let bytes: [u8; 4] = [1, 2, 250, 255];
+    let mut bsum: i64 = 0;
+    for b in bytes {
+        bsum += b as i64;
+    }
+    println_i64(bsum);
+    let signs: [i8; 3] = [-1, 127, -128];
+    let mut ssum: i64 = 0;
+    for s in signs {
+        ssum += s as i64;
+    }
+    println_i64(ssum);
+    let mut a: i64 = 11;
+    let mut b: i64 = 22;
+    let ptrs: [*i64; 2] = [&a, &b];
+    for p in ptrs {
+        *p += 1;
+    }
+    println_i64(a * 100 + b);
+    let words: [*u8; 2] = ["ab", "cd"];
+    for w in words {
+        println(w);
+    }
+    let pts: [Point; 2] = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
+    for i in 0..2 {
+        println_i64(pts[i].x + pts[i].y);
+    }
+    let mut acc: i64 = 0;
+    for n in nums {
+        defer print("[d]");
+        if n < 0 {
+            continue;
+        }
+        if n > 7 {
+            break;
+        }
+        acc += n;
+    }
+    println("");
+    println_i64(acc);
+    let mut total: i64 = 0;
+    for n in [100, 200, 300] {
+        total += n;
+    }
+    println_i64(total);
+    return 0;
+}

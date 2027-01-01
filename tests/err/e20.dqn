@@ -1,0 +1,2 @@
+naked fn nop_ret() -> void { asm("nop"); return; }
+fn main() -> i32 { return 0; }

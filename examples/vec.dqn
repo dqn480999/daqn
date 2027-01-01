@@ -1,0 +1,27 @@
+import "std/io.dqn";
+import "std/vec.dqn";
+
+fn main() -> i32 {
+    let mut v: Vec = Vec.with_capacity(4);
+    for i in 1..16 {
+        v.push(i * i);
+    }
+    print("size=");
+    print_i64(v.size());
+    print(" capacity=");
+    println_i64(v.capacity());
+    for i in 0..v.size() {
+        print_i64(v.get(i));
+        print(" ");
+    }
+    println("");
+    v.reverse();
+    print("reversed: ");
+    for i in 0..5 {
+        print_i64(v.get(i));
+        print(" ");
+    }
+    println("");
+    v.free();
+    return 0;
+}

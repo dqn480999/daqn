@@ -1,0 +1,32 @@
+import "std/io.dqn";
+
+extern fn puts(s: *u8) -> i32;
+
+fn twice(x: i64) -> i64 { return x * 2; }
+
+type Handler = fn(i64) -> i64;
+type Table = struct { name: *u8, fn_ptr: Handler };
+let global_fn: Handler = &twice;
+let mut global_mut: Handler = null;
+let table: [Table; 2] = [Table { name: "twice", fn_ptr: &twice }, Table { name: "neg", fn_ptr: &neg }];
+
+fn neg(x: i64) -> i64 { return -x; }
+
+fn main() -> i32 {
+    let put: fn(*u8) -> i32 = &puts;
+    put("via libc puts through GOT");
+    println_i64(put("again") as i64);
+    println_i64(global_fn(21));
+    global_mut = &neg;
+    println_i64(global_mut(5));
+    for i in 0..2 {
+        println_i64(table[i].fn_ptr(7));
+    }
+    let p: fn(i64) -> i64 = &twice;
+    let q: fn(i64) -> i64 = p;
+    println_i64(q(50));
+    println_i64((p == &twice) as i64);
+    println_i64((p == &neg) as i64);
+    println_i64((p != null) as i64);
+    return 0;
+}

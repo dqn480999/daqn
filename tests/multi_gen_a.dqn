@@ -1,0 +1,6 @@
+import "std/generic.dqn";
+import "std/str.dqn";
+
+fn a_val() -> i64 {
+    return max(3, 9) + sum(str_slice("abc", 0, 2)) as i64;
+}

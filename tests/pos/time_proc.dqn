@@ -1,0 +1,36 @@
+import "std/io.dqn";
+import "std/time.dqn";
+import "std/process.dqn";
+import "std/str.dqn";
+
+fn main() -> i32 {
+    let t0: i64 = now_monotonic_ns();
+    sleep_ms(15);
+    let t1: i64 = now_monotonic_ns();
+    println_i64((t1 > t0) as i64);
+    println_i64(((t1 - t0) >= 5000000) as i64);
+    let u: i64 = now_unix_ns();
+    println_i64((u > 1000000000000000000) as i64);
+    let s: i64 = now_unix_sec();
+    println_i64((s > 1600000000) as i64);
+    println_i64((u / 1000000000 > 1600000000) as i64);
+    sleep_ns(0);
+    sleep_us(100);
+
+    let pid: i64 = process_id();
+    println_i64((pid > 0) as i64);
+    let path: *u8 = env_get("PATH");
+    println_i64(env_has("PATH") as i64);
+    println_i64((path != null) as i64);
+    println(env_or("DAQN_SURELY_MISSING_VAR_987654", "fallback-value"));
+    println_i64(env_set("DAQN_TEST_VAR", "hello-env") as i64);
+    println(env_get("DAQN_TEST_VAR"));
+    println(env_or("DAQN_TEST_VAR", "none"));
+    println_i64(env_unset("DAQN_TEST_VAR") as i64);
+    println_i64(env_has("DAQN_TEST_VAR") as i64);
+    println(env_or("DAQN_TEST_VAR", "gone"));
+    let mut cwd: [u8; 256] = [0; 256];
+    println_i64(current_dir(&cwd[0], 256) as i64);
+    println_i64((str_length(&cwd[0]) > 0) as i64);
+    return 0;
+}

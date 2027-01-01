@@ -1,0 +1,57 @@
+naked fn atomic_load(p: *i64) -> i64 {
+    asm("movq (%rdi), %rax; ret");
+}
+
+naked fn atomic_store(p: *i64, value: i64) -> void {
+    asm("movq %rsi, (%rdi); ret");
+}
+
+naked fn atomic_xchg(p: *i64, value: i64) -> i64 {
+    asm("movq %rsi, %rax; xchgq %rax, (%rdi); ret");
+}
+
+naked fn atomic_add(p: *i64, value: i64) -> i64 {
+    asm("movq %rsi, %rax; lock xaddq %rax, (%rdi); ret");
+}
+
+naked fn atomic_sub(p: *i64, value: i64) -> i64 {
+    asm("movq %rsi, %rax; negq %rax; lock xaddq %rax, (%rdi); ret");
+}
+
+naked fn atomic_cas(p: *i64, expected: i64, desired: i64) -> i64 {
+    asm("movq %rsi, %rax; lock cmpxchgq %rdx, (%rdi); ret");
+}
+
+naked fn atomic_or(p: *i64, mask: i64) -> i64 {
+    asm("movq (%rdi), %rax");
+    asm("atomic_or_retry:\n movq %rax, %rcx; orq %rsi, %rcx; lock cmpxchgq %rcx, (%rdi); jne atomic_or_retry");
+    asm("ret");
+}
+
+naked fn atomic_and(p: *i64, mask: i64) -> i64 {
+    asm("movq (%rdi), %rax");
+    asm("atomic_and_retry:\n movq %rax, %rcx; andq %rsi, %rcx; lock cmpxchgq %rcx, (%rdi); jne atomic_and_retry");
+    asm("ret");
+}
+
+naked fn atomic_xor(p: *i64, mask: i64) -> i64 {
+    asm("movq (%rdi), %rax");
+    asm("atomic_xor_retry:\n movq %rax, %rcx; xorq %rsi, %rcx; lock cmpxchgq %rcx, (%rdi); jne atomic_xor_retry");
+    asm("ret");
+}
+
+fn fence_seq_cst() -> void {
+    asm("mfence");
+}
+
+fn fence_acquire() -> void {
+    asm("lfence");
+}
+
+fn fence_release() -> void {
+    asm("sfence");
+}
+
+fn cpu_pause() -> void {
+    asm("pause");
+}

@@ -1,0 +1,66 @@
+import "std/io.dqn";
+import "std/format.dqn";
+
+type IdtEntry = struct {
+    offset_low: u16,
+    selector: u16,
+    ist: u8,
+    type_attr: u8,
+    offset_mid: u16,
+    offset_high: u32,
+    zero: u32,
+};
+
+type Idtr = packed struct {
+    limit: u16,
+    base: u64,
+};
+
+naked fn isr0() -> void {
+    asm("iretq");
+}
+
+naked fn isr3() -> void {
+    asm("pushq $3");
+    asm("iretq");
+}
+
+fn make_entry(handler: u64, selector: u16, attr: u8) -> IdtEntry {
+    return IdtEntry {
+        offset_low: (handler & 0xFFFF) as u16,
+        selector: selector,
+        ist: 0,
+        type_attr: attr,
+        offset_mid: ((handler >> 16) & 0xFFFF) as u16,
+        offset_high: ((handler >> 32) & 0xFFFFFFFF) as u32,
+        zero: 0,
+    };
+}
+
+fn entry_handler(e: IdtEntry) -> u64 {
+    let mut addr: u64 = e.offset_low as u64;
+    addr = addr | ((e.offset_mid as u64) << 16);
+    addr = addr | ((e.offset_high as u64) << 32);
+    return addr;
+}
+
+fn load_idt(descriptor: *u8) -> void {
+    asm("lidt (%rdi)");
+}
+
+fn main() -> i32 {
+    let mut idt: [IdtEntry; 16] = [IdtEntry { offset_low: 0, selector: 0, ist: 0, type_attr: 0, offset_mid: 0, offset_high: 0, zero: 0 }; 16];
+    idt[0] = make_entry(&isr0 as u64, 0x08, 0x8E);
+    idt[3] = make_entry(&isr3 as u64, 0x08, 0xEF);
+    let a0: u64 = &isr0 as u64;
+    let a3: u64 = &isr3 as u64;
+    println_u64(sizeof(IdtEntry));
+    println_u64((entry_handler(idt[0]) == a0) as u64);
+    println_u64((entry_handler(idt[3]) == a3) as u64);
+    println_u64(idt[3].type_attr as u64);
+    let idtr: Idtr = Idtr { limit: 255, base: &idt[0] as u64 };
+    println_u64(sizeof(Idtr));
+    println_u64(idtr.limit as u64);
+    println_u64((idtr.base == &idt[0] as u64) as u64);
+    return 0;
+}

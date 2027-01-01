@@ -1,0 +1,41 @@
+import "std/io.dqn";
+import "std/arena.dqn";
+import "std/format.dqn";
+
+type Entry = struct {
+    name: *u8,
+    value: i64,
+};
+
+fn main() -> i32 {
+    let mut arena: Arena = Arena.new(512);
+    let mut text: [u8; 128] = [0; 128];
+    let mut pos: u64 = 0;
+    for i in 1..6 {
+        let e: *Entry = arena.alloc(sizeof(Entry), 8) as *Entry;
+        let num: *i64 = arena.alloc(8, 8) as *i64;
+        *num = i * i * i;
+        e.name = "cube";
+        e.value = i as i64;
+        pos = append_str(&text[0], pos, 128, e.name);
+        pos = append_str(&text[0], pos, 128, "(");
+        pos = append_i64(&text[0], pos, 128, e.value);
+        pos = append_str(&text[0], pos, 128, ")=");
+        pos = append_i64(&text[0], pos, 128, *num);
+        pos = append_str(&text[0], pos, 128, " ");
+    }
+    println(&text[0]);
+    let mut e2: *Entry = arena.alloc(sizeof(Entry), 8) as *Entry;
+    e2.name = "last";
+    e2.value = 7;
+    println(e2.name);
+    print("used=");
+    println_u64(arena.used());
+    print("remaining=");
+    println_u64(arena.remaining());
+    arena.reset();
+    println_u64(arena.used());
+    arena.free();
+    println_u64(arena.capacity());
+    return 0;
+}

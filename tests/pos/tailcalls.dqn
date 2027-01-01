@@ -1,0 +1,88 @@
+import "std/io.dqn";
+
+extern fn puts(s: *u8) -> i32;
+
+fn gcd(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        return a;
+    }
+    return gcd(b, a % b);
+}
+
+fn sum_tail(n: i64, acc: i64) -> i64 {
+    if n == 0 {
+        return acc;
+    }
+    return sum_tail(n - 1, acc + n);
+}
+
+fn even(n: i64) -> bool {
+    if n == 0 {
+        return true;
+    }
+    return odd(n - 1);
+}
+
+fn odd(n: i64) -> bool {
+    if n == 0 {
+        return false;
+    }
+    return even(n - 1);
+}
+
+fn apply(f: fn(i64, i64) -> i64, a: i64, b: i64) -> i64 {
+    return f(a, b);
+}
+
+fn sub_tail(a: i64, b: i64) -> i64 {
+    return apply(&sub_impl, a, b);
+}
+
+fn sub_impl(a: i64, b: i64) -> i64 {
+    return a - b;
+}
+
+fn print_and_return(s: *u8, code: i64) -> i64 {
+    puts(s);
+    return code;
+}
+
+fn tail_extern(s: *u8) -> i32 {
+    return puts(s);
+}
+
+fn read_ptr(p: *i64) -> i64 {
+    return *p;
+}
+
+fn read_local() -> i64 {
+    let x: i64 = 55;
+    return read_ptr(&x);
+}
+
+fn void_tail(n: i64) -> void {
+    if n <= 0 {
+        return;
+    }
+    print_i64(n);
+    print(" ");
+    greet(n - 1);
+}
+
+fn greet(n: i64) -> void {
+    void_tail(n);
+}
+
+fn main() -> i32 {
+    println_i64(gcd(1071, 462));
+    println_i64(sum_tail(100000, 0));
+    println_i64((even(100000) as i64) * 10 + (odd(100000) as i64));
+    println_i64(sub_tail(50, 8));
+    println_i64(print_and_return("tail extern ok", 7));
+    let r: i32 = tail_extern("puts tail ok");
+    println_i64(r as i64);
+    println_i64(read_local());
+    greet(3);
+    println("");
+    return 0;
+}

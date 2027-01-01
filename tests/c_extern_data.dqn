@@ -1,0 +1,24 @@
+import "std/io.dqn";
+
+extern let mut c_counter: i64;
+extern let mut c_table: [i64; 4];
+extern fn c_bump(by: i64) -> void;
+
+fn main() -> i32 {
+    println_i64(c_counter);
+    c_counter += 10;
+    c_bump(100);
+    println_i64(c_counter);
+    let p: *i64 = &c_counter;
+    *p = 7;
+    println_i64(c_counter);
+    println_i64(c_table[2]);
+    c_table[1] = 99;
+    println_i64(c_table[1] + *(&c_table[0]));
+    let mut sum: i64 = 0;
+    for v in c_table {
+        sum += v;
+    }
+    println_i64(sum);
+    return 0;
+}

@@ -1,0 +1,110 @@
+import "std/io.dqn";
+import "std/str.dqn";
+import "std/func.dqn";
+
+const DEF: i64 = 42;
+
+let mut g_sum: i64 = 0;
+
+fn add(a: i64, b: i64 = 10, c: i64 = 100) -> i64 {
+    return a + b + c;
+}
+
+fn use_def(a: i64 = DEF, b: i64 = DEF + 1) -> i64 {
+    return a + b;
+}
+
+fn pick(flag: bool = true, x: i64 = 5) -> i64 {
+    if flag {
+        return x;
+    }
+    return -x;
+}
+
+fn slen(s: *u8 = "abc") -> u64 {
+    return str_length(s);
+}
+
+fn inc(x: i64) -> i64 {
+    return x + 1;
+}
+
+fn dbl(x: i64) -> i64 {
+    return x * 2;
+}
+
+fn apply2(x: i64, f: fn(i64) -> i64 = &inc) -> i64 {
+    return f(x);
+}
+
+class Acc {
+    total: i64,
+
+    fn new(start: i64 = 0) -> Acc {
+        return Acc { total: start };
+    }
+
+    fn add(self, x: i64, times: i64 = 1) -> i64 {
+        self.total += x * times;
+        return self.total;
+    }
+
+    fn report(self, scale: i64 = 10) const -> i64 {
+        return self.total * scale;
+    }
+}
+
+fn main() -> i32 {
+    println_i64(add(1));
+    println_i64(add(1, 2));
+    println_i64(add(1, 2, 3));
+    println_i64(use_def());
+    println_i64(use_def(1));
+    println_i64(use_def(1, 1));
+    println_i64(pick());
+    println_i64(pick(false));
+    println_i64(pick(false, 9));
+    println_i64(pick(true, 2));
+    println_u64(slen());
+    println_u64(slen("hello"));
+    println_i64(apply2(4));
+    println_i64(apply2(4, &dbl));
+
+    let mut a: Acc = Acc.new();
+    println_i64(a.add(5));
+    println_i64(a.add(5, 3));
+    println_i64(a.report());
+    println_i64(a.report(2));
+    let b: Acc = Acc.new(7);
+    println_i64(b.report(3));
+
+    let input: [i64; 6] = [1, 2, 3, 4, 5, 6];
+    let mut out: [i64; 6] = [0; 6];
+    println_i64(map_i64(input[0..6], out[0..6], fn(x: i64) -> i64 { return x * x; }));
+    for i in 0..6 {
+        print_i64(out[i]);
+        print(" ");
+    }
+    println("");
+    println_i64(fold_i64(input[0..6], 0, fn(acc: i64, x: i64) -> i64 { return acc + x; }));
+    println_i64(fold_i64(input[0..6], 1, fn(acc: i64, x: i64) -> i64 { return acc * x; }));
+    let mut evens: [i64; 6] = [0; 6];
+    let n: i64 = filter_i64(input[0..6], evens[0..6], fn(x: i64) -> bool { return x % 2 == 0; });
+    println_i64(n);
+    for i in 0..n {
+        print_i64(evens[i]);
+        print(" ");
+    }
+    println("");
+    println_i64(any_i64(input[0..6], fn(x: i64) -> bool { return x > 5; }) as i64);
+    println_i64(any_i64(input[0..6], fn(x: i64) -> bool { return x > 50; }) as i64);
+    println_i64(all_i64(input[0..6], fn(x: i64) -> bool { return x > 0; }) as i64);
+    println_i64(all_i64(input[0..6], fn(x: i64) -> bool { return x > 3; }) as i64);
+    println_i64(find_i64(input[0..6], fn(x: i64) -> bool { return x == 4; }));
+    println_i64(find_i64(input[0..6], fn(x: i64) -> bool { return x == 99; }));
+    each_i64(input[0..6], fn(x: i64) -> void { g_sum += x; });
+    println_i64(g_sum);
+    let alias: fn(i64, i64, i64) -> i64 = &add;
+    println_i64(alias(100, 20, 3));
+    return 0;
+}

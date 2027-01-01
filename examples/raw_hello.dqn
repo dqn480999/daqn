@@ -1,0 +1,5 @@
+fn main() -> i32 {
+    let msg: *u8 = "hello from bare metal daqn\n";
+    syscall(1, 1, msg as i64, 27);
+    return 0;
+}

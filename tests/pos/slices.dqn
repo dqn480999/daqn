@@ -1,0 +1,113 @@
+import "std/io.dqn";
+import "std/vec.dqn";
+import "std/str.dqn";
+
+type Window = struct {
+    name: *u8,
+    data: []i64,
+};
+
+fn sum_slice(s: []i64) -> i64 {
+    let mut total: i64 = 0;
+    for x in s {
+        total += x;
+    }
+    return total;
+}
+
+fn scale_slice(s: []i64, k: i64) -> void {
+    for i in 0..s.len {
+        s[i] = s[i] * k;
+    }
+}
+
+fn tail(s: []i64) -> []i64 {
+    return s[1..s.len];
+}
+
+fn first_two(s: []i64) -> []i64 {
+    return s[0..2];
+}
+
+fn main() -> i32 {
+    let mut arr: [i64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let s: []i64 = arr[2..6];
+    println_i64(s.len);
+    println_i64(s[0] * 100 + s[3]);
+    println_i64(sum_slice(s));
+    println_i64((s.ptr == &arr[2]) as i64);
+
+    scale_slice(arr[0..4], 10);
+    for i in 0..8 {
+        print_i64(arr[i]);
+        print(" ");
+    }
+    println("");
+
+    let t: []i64 = tail(arr[0..8]);
+    println_i64(t.len);
+    println_i64(sum_slice(t));
+    let u: []i64 = tail(t);
+    let v: []i64 = first_two(u[1..u.len]);
+    println_i64(v[0] + v[1]);
+    println_i64(sum_slice(first_two(arr[5..8])));
+
+    let empty: []i64 = arr[3..3];
+    println_i64(empty.len);
+    println_i64(sum_slice(empty));
+
+    let p: *i64 = &arr[0];
+    let ps: []i64 = p[1..5];
+    println_i64(ps.len * 100 + ps[0]);
+
+    let mut w: Window = Window { name: "win", data: arr[2..5] };
+    println(w.name);
+    println_i64(sum_slice(w.data));
+    w.data = arr[5..8];
+    println_i64(sum_slice(w.data) + w.data.len);
+
+    let mut m: []i64 = arr[0..8];
+    m.len = 3;
+    println_i64(sum_slice(m));
+    m.len = 8;
+    println_i64(m.len);
+
+    let mut rng_slice: []i64 = arr[4..8];
+    let mut acc: i64 = 0;
+    for x in rng_slice {
+        defer print("[d]");
+        if x > 50 {
+            continue;
+        }
+        acc += x;
+    }
+    println("");
+    println_i64(acc);
+
+    let mut vec: Vec = Vec.new();
+    for i in 1..11 {
+        vec.push(i * 10);
+    }
+    let vs: []i64 = vec.slice(2, 6);
+    println_i64(vs.len);
+    println_i64(sum_slice(vs));
+    vs[0] = 999;
+    println_i64(vec.get(2));
+    scale_slice(vec.slice(0, 3), 2);
+    println_i64(vec.get(0) + vec.get(3));
+
+    let text: [u8; 16] = "hello slice";
+    let word: []u8 = text[6..11];
+    let mut out: [u8; 16] = [0; 16];
+    let n: u64 = slice_copy_cstr(word, &out[0], 16);
+    println(&out[0]);
+    println_u64(n);
+    let greet: []u8 = str_slice("hello world", 0, 5);
+    println_i64(slice_eq(greet, text[0..5]) as i64);
+    println_i64(slice_eq(word, text[0..5]) as i64);
+    println_u64(sizeof([]u64));
+    println_u64(sizeof([]u8));
+    println_u64(sizeof(Window));
+    vec.free();
+    return 0;
+}

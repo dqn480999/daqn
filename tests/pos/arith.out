@@ -1,0 +1,22 @@
+arith 18 8 65 2 3
+neg -13 -2
+bits 5 13 8 52
+cmp 1 0 1 0
+sum 45
+fact5 120
+loop 7
+fib 6765
+sum8 36
+swap 5 13
+point 10 20 size 16
+q 15 26 pt 10 20
+globals 105 7 global string 30 4
+gp 33
+arr 15 5
+rep 7 10 12
+txt daqn 100 97
+cast 44 -1 -56
+wrap -2147483648 -2147483648
+u32 4294967295 4294967295
+shr -3 -4
+hello world ok

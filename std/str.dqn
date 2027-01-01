@@ -1,0 +1,211 @@
+extern fn malloc(size: u64) -> *u8;
+
+fn str_length(s: *u8) -> u64 {
+    let mut n: u64 = 0;
+    while s[n] != 0 {
+        n += 1;
+    }
+    return n;
+}
+
+fn str_eq(a: *u8, b: *u8) -> bool {
+    let mut i: u64 = 0;
+    loop {
+        if a[i] != b[i] {
+            return false;
+        }
+        if a[i] == 0 {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+fn str_cmp(a: *u8, b: *u8) -> i64 {
+    let mut i: u64 = 0;
+    loop {
+        let ca: u8 = a[i];
+        let cb: u8 = b[i];
+        if ca != cb {
+            return ca as i64 - cb as i64;
+        }
+        if ca == 0 {
+            return 0;
+        }
+        i += 1;
+    }
+}
+
+fn str_copy(dst: *u8, src: *u8) -> u64 {
+    let mut i: u64 = 0;
+    loop {
+        let c: u8 = src[i];
+        dst[i] = c;
+        if c == 0 {
+            return i;
+        }
+        i += 1;
+    }
+}
+
+fn str_starts_with(s: *u8, prefix: *u8) -> bool {
+    let mut i: u64 = 0;
+    loop {
+        let p: u8 = prefix[i];
+        if p == 0 {
+            return true;
+        }
+        if s[i] != p {
+            return false;
+        }
+        i += 1;
+    }
+}
+
+fn str_find(s: *u8, needle: *u8) -> i64 {
+    let n: u64 = str_length(needle);
+    if n == 0 {
+        return 0;
+    }
+    let mut i: u64 = 0;
+    while s[i] != 0 {
+        let mut j: u64 = 0;
+        while j < n && s[i + j] == needle[j] {
+            j += 1;
+        }
+        if j == n {
+            return i as i64;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn parse_i64(s: *u8) -> i64 {
+    let mut i: u64 = 0;
+    while s[i] == 32 || s[i] == 9 || s[i] == 10 {
+        i += 1;
+    }
+    let mut neg: bool = false;
+    if s[i] == 45 {
+        neg = true;
+        i += 1;
+    } else if s[i] == 43 {
+        i += 1;
+    }
+    let mut v: i64 = 0;
+    while s[i] >= 48 && s[i] <= 57 {
+        v = v * 10 + (s[i] - 48) as i64;
+        i += 1;
+    }
+    if neg {
+        return -v;
+    }
+    return v;
+}
+
+fn parse_u64(s: *u8) -> u64 {
+    let mut i: u64 = 0;
+    while s[i] == 32 || s[i] == 9 || s[i] == 10 {
+        i += 1;
+    }
+    let mut v: u64 = 0;
+    while s[i] >= 48 && s[i] <= 57 {
+        v = v * 10 + (s[i] - 48) as u64;
+        i += 1;
+    }
+    return v;
+}
+
+fn str_slice(s: *u8, lo: u64, hi: u64) -> []u8 {
+    return s[lo as i64..hi as i64];
+}
+
+fn slice_copy_cstr(s: []u8, dst: *u8, cap: u64) -> u64 {
+    let mut n: u64 = 0;
+    while n < s.len as u64 && n + 1 < cap {
+        dst[n] = s[n as i64];
+        n += 1;
+    }
+    if cap > 0 {
+        dst[n] = 0;
+    }
+    return n;
+}
+
+fn slice_eq(a: []u8, b: []u8) -> bool {
+    if a.len != b.len {
+        return false;
+    }
+    for i in 0..a.len {
+        if a[i] != b[i] {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn str_contains(haystack: *u8, needle: *u8) -> bool {
+    return str_find(haystack, needle) >= 0;
+}
+
+fn str_count(haystack: *u8, needle: *u8) -> i64 {
+    let n: u64 = str_length(needle);
+    if n == 0 {
+        return 0;
+    }
+    let mut i: u64 = 0;
+    let mut c: i64 = 0;
+    while haystack[i] != 0 {
+        let mut j: u64 = 0;
+        while j < n && haystack[i + j] == needle[j] {
+            j += 1;
+        }
+        if j == n {
+            c += 1;
+            i += n;
+        } else {
+            i += 1;
+        }
+    }
+    return c;
+}
+
+fn str_clone(s: *u8) -> *u8 {
+    let n: u64 = str_length(s);
+    let p: *u8 = malloc(n + 1);
+    str_copy(p, s);
+    return p;
+}
+
+fn str_to_upper(s: *u8) -> void {
+    let mut i: u64 = 0;
+    while s[i] != 0 {
+        if s[i] >= 97 && s[i] <= 122 {
+            s[i] = s[i] - 32;
+        }
+        i += 1;
+    }
+}
+
+fn str_to_lower(s: *u8) -> void {
+    let mut i: u64 = 0;
+    while s[i] != 0 {
+        if s[i] >= 65 && s[i] <= 90 {
+            s[i] = s[i] + 32;
+        }
+        i += 1;
+    }
+}
+
+fn str_trim(s: *u8) -> []u8 {
+    let mut lo: u64 = 0;
+    let mut hi: u64 = str_length(s);
+    while lo < hi && (s[lo] == 32 || s[lo] == 9 || s[lo] == 10 || s[lo] == 13) {
+        lo += 1;
+    }
+    while hi > lo && (s[hi - 1] == 32 || s[hi - 1] == 9 || s[hi - 1] == 10 || s[hi - 1] == 13) {
+        hi -= 1;
+    }
+    return s[lo as i64..hi as i64];
+}

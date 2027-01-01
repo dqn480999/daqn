@@ -1,0 +1,5 @@
+type P = struct { x: i64, y: i64 };
+fn main() -> i32 {
+    let o: u64 = offset_of(P, z);
+    return 0;
+}

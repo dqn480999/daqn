@@ -1,0 +1,22 @@
+import "std/io.dqn";
+import "std/generic.dqn";
+
+fn main() -> i32 {
+    let mut data: [i64; 8] = [42, -7, 13, 0, 99, 13, -100, 7];
+    sort(data[0..8]);
+    print("sorted: ");
+    for i in 0..8 {
+        print_i64(data[i]);
+        print(" ");
+    }
+    println("");
+    println_i64(max(data[0..8][0], 100));
+    println_i64(min<u8>(250, 7) as i64);
+    println_i64(count_of(data[0..8], 13));
+    println_i64(count_if(data[0..8], fn(x: i64) -> bool { return x > 0; }));
+    println_i64(sum(data[0..8]));
+    let mut bytes: [u8; 4] = [1, 2, 3, 4];
+    reverse(bytes[0..4]);
+    println_i64(bytes[0] as i64 * 1000 + bytes[3] as i64);
+    return 0;
+}

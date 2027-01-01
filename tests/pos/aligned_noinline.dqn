@@ -1,0 +1,32 @@
+import "std/io.dqn";
+import "std/hash.dqn";
+
+aligned(4096) let mut page_table: [u64; 512] = [0; 512];
+aligned(64) let mut cache_line: [u8; 64] = [0; 64];
+let mut plain: [u64; 4] = [1, 2, 3, 4];
+aligned(32) let mut ptrs: [*u64; 4] = [null; 4];
+aligned(8192) let mut big_page: [u8; 8192] = [7; 8192];
+
+noinline fn twice(x: i64) -> i64 {
+    return x * 2;
+}
+
+fn add1(x: i64) -> i64 {
+    return x + 1;
+}
+
+fn main() -> i32 {
+    page_table[7] = 0x1000;
+    cache_line[63] = 9;
+    ptrs[2] = &plain[1];
+    println_u64((&page_table[0] as u64) % 4096);
+    println_u64((&cache_line[0] as u64) % 64);
+    println_u64((&ptrs[0] as u64) % 32);
+    println_u64((&big_page[0] as u64) % 8192);
+    println_u64(page_table[7]);
+    println_u64(cache_line[63] as u64);
+    println_u64(*ptrs[2]);
+    println_i64(twice(21));
+    println_i64(add1(41));
+    return 0;
+}

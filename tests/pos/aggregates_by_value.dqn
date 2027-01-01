@@ -1,0 +1,36 @@
+import "std/io.dqn";
+type V = struct { x: i64, y: i64, z: [i64; 3] };
+fn make(x: i64) -> V {
+    return V { x: x, y: x * 2, z: [x, x + 1, x + 2] };
+}
+fn sum(v: V) -> i64 {
+    return v.x + v.y + v.z[0] + v.z[1] + v.z[2];
+}
+fn add(a: V, b: V) -> V {
+    return V { x: a.x + b.x, y: a.y + b.y, z: [a.z[0] + b.z[0], a.z[1] + b.z[1], a.z[2] + b.z[2]] };
+}
+fn rec(v: V, n: i64) -> V {
+    if n == 0 { return v; }
+    return rec(add(v, v), n - 1);
+}
+fn make_arr(n: i64) -> [i64; 4] { return [n, n + 1, n + 2, n + 3]; }
+fn sum_arr(a: [i64; 4]) -> i64 { return a[0] + a[1] + a[2] + a[3]; }
+fn many(a: V, b: i64, c: i64, d: i64, e: i64, f: i64, g: V) -> i64 {
+    return sum(a) + b + c + d + e + f + sum(g);
+}
+fn main() -> i32 {
+    let v: V = make(10);
+    println_i64(sum(v));
+    let w: V = add(v, make(1));
+    println_i64(w.x + w.y + sum(w));
+    let r: V = rec(make(1), 5);
+    println_i64(r.x + r.y + sum(r));
+    println_i64(sum(make(3)) + make(4).y);
+    let arr: [i64; 4] = make_arr(7);
+    println_i64(sum_arr(arr) + sum_arr(make_arr(10)) + arr[2]);
+    println_i64(many(v, 1, 2, 3, 4, 5, w));
+    let mut m: V = make(100);
+    m = add(m, make(2));
+    println_i64(sum(m));
+    return 0;
+}

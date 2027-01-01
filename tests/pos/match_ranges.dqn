@@ -1,0 +1,60 @@
+import "std/io.dqn";
+
+const LIMIT: i64 = 10;
+
+fn classify(x: i64) -> i64 {
+    match x {
+        -100..-1 => { return -1; }
+        0 => { return 0; }
+        1..LIMIT => { return 1; }
+        LIMIT..100, 1000..2000 => { return 2; }
+        5..5 => { return 99; }
+        else => { return 3; }
+    }
+}
+
+fn u8class(b: u8) -> i64 {
+    match b {
+        0..10 => { return 0; }
+        250..251 => { return 2; }
+        240..255 => { return 1; }
+        else => { return 3; }
+    }
+}
+
+fn main() -> i32 {
+    let xs: [i64; 12] = [-150, -100, -50, -1, 0, 1, 9, 10, 99, 100, 1000, 1999];
+    for i in 0..12 {
+        print_i64(classify(xs[i]));
+        print(" ");
+    }
+    println("");
+    println_i64(classify(2000));
+    let ys: [u8; 8] = [0, 9, 10, 100, 240, 250, 254, 255];
+    for i in 0..8 {
+        print_i64(u8class(ys[i]));
+        print(" ");
+    }
+    println("");
+    let big1: u64 = 18446744073709551612;
+    let big2: u64 = 18446744073709551615;
+    match big1 {
+        18446744073709551610..18446744073709551615 => { println("big in range"); }
+        else => { println("big out"); }
+    }
+    match big2 {
+        18446744073709551610..18446744073709551615 => { println("big in range"); }
+        else => { println("big out"); }
+    }
+    let mut acc: i64 = 0;
+    for i in 0..20 {
+        match i {
+            0..5 => { acc += 1; }
+            5..10 => { acc += 10; }
+            10..15 => { continue; }
+            else => { acc += 100; }
+        }
+    }
+    println_i64(acc);
+    return 0;
+}

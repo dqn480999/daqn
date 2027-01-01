@@ -1,0 +1,63 @@
+import "std/io.dqn";
+
+class Point {
+    x: i64,
+    y: i64,
+
+    fn new(x: i64, y: i64) -> Point {
+        return Point { x: x, y: y };
+    }
+
+    fn sum(self) const -> i64 {
+        return self.x + self.y;
+    }
+
+    fn translate(self, dx: i64, dy: i64) -> void {
+        self.x += dx;
+        self.y += dy;
+    }
+
+    fn scaled(self, k: i64) const -> Point {
+        return Point.new(self.x * k, self.y * k);
+    }
+}
+
+class Counter {
+    value: i64,
+
+    fn make(start: i64) -> Counter {
+        return Counter { value: start };
+    }
+
+    fn bump(self) -> i64 {
+        self.value += 1;
+        return self.value;
+    }
+
+    fn get(self) const -> i64 {
+        return self.value;
+    }
+}
+
+fn describe(p: *Point) -> i64 {
+    return p.sum() + p.x;
+}
+
+fn main() -> i32 {
+    let p: Point = Point.new(3, 4);
+    println_i64(p.sum());
+    println_i64(p.scaled(10).sum());
+    println_i64(Point.new(100, 1).sum());
+    let mut q: Point = Point.new(1, 2);
+    q.translate(10, 20);
+    println_i64(q.sum());
+    let pq: *Point = &q;
+    pq.translate(1, 1);
+    println_i64(q.sum());
+    println_i64(describe(&q));
+    let mut c: Counter = Counter.make(10);
+    println_i64(c.bump());
+    println_i64(c.bump());
+    println_u64(sizeof(Point));
+    return 0;
+}

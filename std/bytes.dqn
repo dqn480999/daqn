@@ -1,0 +1,151 @@
+import "std/mem.dqn";
+
+class ByteBuf {
+    data: *u8,
+    length: i64,
+    cap: i64,
+
+    fn new() -> ByteBuf {
+        return ByteBuf { data: null, length: 0, cap: 0 };
+    }
+
+    fn with_capacity(cap: i64) -> ByteBuf {
+        let mut c: i64 = cap;
+        if c < 0 {
+            c = 0;
+        }
+        let mut p: *u8 = null;
+        if c > 0 {
+            p = malloc(c as u64);
+        }
+        return ByteBuf { data: p, length: 0, cap: c };
+    }
+
+    fn reserve(self, extra: i64) -> void {
+        let need: i64 = self.length + extra;
+        if need <= self.cap {
+            return;
+        }
+        let mut ncap: i64 = self.cap;
+        if ncap < 16 {
+            ncap = 16;
+        }
+        while ncap < need {
+            ncap = ncap * 2;
+        }
+        self.data = realloc(self.data, ncap as u64);
+        self.cap = ncap;
+    }
+
+    fn push(self, b: u8) -> void {
+        self.reserve(1);
+        self.data[self.length] = b;
+        self.length += 1;
+    }
+
+    fn append(self, src: *u8, count: i64) -> void {
+        if count <= 0 {
+            return;
+        }
+        self.reserve(count);
+        let mut i: i64 = 0;
+        while i < count {
+            self.data[self.length + i] = src[i];
+            i += 1;
+        }
+        self.length += count;
+    }
+
+    fn append_slice(self, s: []u8) -> void {
+        if s.len <= 0 {
+            return;
+        }
+        self.reserve(s.len);
+        let mut i: i64 = 0;
+        while i < s.len {
+            self.data[self.length + i] = s[i];
+            i += 1;
+        }
+        self.length += s.len;
+    }
+
+    fn append_u8(self, v: u8) -> void {
+        self.push(v);
+    }
+
+    fn append_u16_le(self, v: u16) -> void {
+        self.push((v & 0xFF) as u8);
+        self.push(((v >> 8) & 0xFF) as u8);
+    }
+
+    fn append_u32_le(self, v: u32) -> void {
+        self.push((v & 0xFF) as u8);
+        self.push(((v >> 8) & 0xFF) as u8);
+        self.push(((v >> 16) & 0xFF) as u8);
+        self.push(((v >> 24) & 0xFF) as u8);
+    }
+
+    fn append_u64_le(self, v: u64) -> void {
+        let mut i: u32 = 0;
+        while i < 8 {
+            self.push(((v >> (i * 8)) & 0xFF) as u8);
+            i += 1;
+        }
+    }
+
+    fn at(self, i: i64) const -> u8 {
+        return self.data[i];
+    }
+
+    fn set(self, i: i64, b: u8) -> void {
+        self.data[i] = b;
+    }
+
+    fn read_u16_le(self, off: i64) const -> u16 {
+        return (self.data[off] as u16) | ((self.data[off + 1] as u16) << 8);
+    }
+
+    fn read_u32_le(self, off: i64) const -> u32 {
+        return (self.data[off] as u32) | ((self.data[off + 1] as u32) << 8) |
+            ((self.data[off + 2] as u32) << 16) | ((self.data[off + 3] as u32) << 24);
+    }
+
+    fn read_u64_le(self, off: i64) const -> u64 {
+        let mut v: u64 = 0;
+        let mut i: i64 = 0;
+        while i < 8 {
+            v = v | ((self.data[off + i] as u64) << (i * 8));
+            i += 1;
+        }
+        return v;
+    }
+
+    fn slice(self, lo: i64, hi: i64) const -> []u8 {
+        return self.data[lo..hi];
+    }
+
+    fn len(self) const -> i64 {
+        return self.length;
+    }
+
+    fn capacity(self) const -> i64 {
+        return self.cap;
+    }
+
+    fn data_ptr(self) const -> *u8 {
+        return self.data;
+    }
+
+    fn clear(self) -> void {
+        self.length = 0;
+    }
+
+    fn free(self) -> void {
+        if self.data != null {
+            free(self.data);
+        }
+        self.data = null;
+        self.length = 0;
+        self.cap = 0;
+    }
+}

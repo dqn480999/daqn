@@ -1,0 +1,11 @@
+via libc puts through GOT
+again
+6
+42
+-5
+14
+-7
+100
+1
+0
+1

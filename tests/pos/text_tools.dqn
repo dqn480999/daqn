@@ -1,0 +1,68 @@
+import "std/io.dqn";
+import "std/str.dqn";
+import "std/hash.dqn";
+
+fn hash_slice(w: []u8) -> i64 {
+    let mut h: u64 = 1469598103934665603;
+    for i in 0..w.len {
+        h = h ^ (w[i] as u64);
+        h = h * 1099511628211;
+    }
+    return h as i64;
+}
+
+fn main() -> i32 {
+    let text: [u8; 16] = "hello world";
+    println_slice(text[6..11]);
+    print_slice(text[0..5]);
+    print("!\n");
+    println_slice("slice of literal"[9..16]);
+
+    let mut buf: [u8; 32] = "  DaQn Rocks  ";
+    str_to_lower(&buf[0]);
+    println(&buf[0]);
+    str_to_upper(&buf[0]);
+    println(&buf[0]);
+    let trimmed: []u8 = str_trim(&buf[0]);
+    println_slice(trimmed);
+    println_i64(trimmed.len);
+
+    println_i64(str_count("banana", "an") as i64);
+    println_i64(str_count("aaaa", "aa") as i64);
+    println_i64(str_count("banana", "") as i64);
+    println_i64(str_contains("banana", "nan") as i64);
+    println_i64(str_contains("banana", "xyz") as i64);
+    println_i64(str_contains("banana", "") as i64);
+
+    let c: *u8 = str_clone("cloned string");
+    println(c);
+    c[0] = 67;
+    println(c);
+    free(c);
+
+    let tokens: *u8 = "a b a c b a";
+    let n: i64 = str_length(tokens) as i64;
+    let mut counts: HashMap = HashMap.new();
+    let mut start: i64 = 0;
+    while start < n {
+        while start < n && tokens[start] == 32 {
+            start += 1;
+        }
+        let mut end: i64 = start;
+        while end < n && tokens[end] != 32 {
+            end += 1;
+        }
+        if end > start {
+            let key: i64 = hash_slice(tokens[start..end]);
+            counts.put(key, counts.get_or(key, 0) + 1);
+        }
+        start = end;
+    }
+    println_u64(counts.size());
+    println_i64(counts.get_or(hash_slice("a"[0..1]), 0));
+    println_i64(counts.get_or(hash_slice("b"[0..1]), 0));
+    println_i64(counts.get_or(hash_slice("c"[0..1]), 0));
+    println_i64(counts.get_or(hash_slice("d"[0..1]), 0));
+    counts.free();
+    return 0;
+}

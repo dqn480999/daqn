@@ -1,0 +1,48 @@
+extern fn clock_gettime(clk: i32, ts: *u8) -> i32;
+extern fn nanosleep(req: *u8, rem: *u8) -> i32;
+extern fn time(t: *u8) -> i64;
+
+const CLOCK_REALTIME: i32 = 0;
+const CLOCK_MONOTONIC: i32 = 1;
+
+type Timespec = struct {
+    sec: i64,
+    nsec: i64,
+};
+
+fn now_monotonic_ns() -> i64 {
+    let mut ts: Timespec = Timespec { sec: 0, nsec: 0 };
+    if clock_gettime(CLOCK_MONOTONIC, &ts as *u8) != 0 {
+        return 0;
+    }
+    return ts.sec * 1000000000 + ts.nsec;
+}
+
+fn now_unix_ns() -> i64 {
+    let mut ts: Timespec = Timespec { sec: 0, nsec: 0 };
+    if clock_gettime(CLOCK_REALTIME, &ts as *u8) != 0 {
+        return 0;
+    }
+    return ts.sec * 1000000000 + ts.nsec;
+}
+
+fn now_unix_sec() -> i64 {
+    return time(null);
+}
+
+fn sleep_ns(ns: i64) -> void {
+    if ns <= 0 {
+        return;
+    }
+    let ts: Timespec = Timespec { sec: ns / 1000000000, nsec: ns % 1000000000 };
+    nanosleep(&ts as *u8, null);
+}
+
+fn sleep_us(us: i64) -> void {
+    sleep_ns(us * 1000);
+}
+
+fn sleep_ms(ms: i64) -> void {
+    sleep_ns(ms * 1000000);
+}
+

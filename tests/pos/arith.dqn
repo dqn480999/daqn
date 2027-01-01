@@ -1,0 +1,106 @@
+extern fn printf(fmt: *u8, ...) -> i32;
+
+const N: i64 = 10;
+
+type Point = struct {
+    x: i64,
+    y: i64,
+};
+
+let mut g_counter: i64 = 100;
+let g_immutable: i64 = 7;
+let g_msg: *u8 = "global string";
+let g_arr: [i64; 4] = [10, 20, 30, 40];
+let mut g_points: [Point; 2] = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
+let g_text: [u8; 8] = "daqn";
+
+fn fib(n: i64) -> i64 {
+    if n < 2 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn sum8(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64) -> i64 {
+    return a + b + c + d + e + f + g + h;
+}
+
+fn add_point(p: *Point, dx: i64, dy: i64) -> void {
+    p.x += dx;
+    p.y += dy;
+}
+
+fn swap(a: *i64, b: *i64) -> void {
+    let t: i64 = *a;
+    *a = *b;
+    *b = t;
+}
+
+fn main() -> i32 {
+    let mut a: i64 = 13;
+    let mut b: i64 = 5;
+    printf("arith %ld %ld %ld %ld %ld\n", a + b, a - b, a * b, a / b, a % b);
+    printf("neg %ld %ld\n", -a, -(a / b));
+    printf("bits %ld %ld %ld %ld\n", a & b, a | b, a ^ b, a << 2);
+    printf("cmp %ld %ld %ld %ld\n", a > b, a < b, a == 13, a != 13);
+    let mut s: i64 = 0;
+    let mut i: i64 = 0;
+    while i < N {
+        s += i;
+        i += 1;
+    }
+    printf("sum %ld\n", s);
+    let mut p: i64 = 1;
+    for k in 1..6 {
+        p *= k;
+    }
+    printf("fact5 %ld\n", p);
+    let mut c: i64 = 0;
+    loop {
+        c += 1;
+        if c == 3 {
+            continue;
+        }
+        if c >= 7 {
+            break;
+        }
+    }
+    printf("loop %ld\n", c);
+    printf("fib %ld\n", fib(20));
+    printf("sum8 %ld\n", sum8(1, 2, 3, 4, 5, 6, 7, 8));
+    swap(&a, &b);
+    printf("swap %ld %ld\n", a, b);
+    let pt: Point = Point { y: 20, x: 10 };
+    printf("point %ld %ld size %lu\n", pt.x, pt.y, sizeof(Point));
+    let mut q: Point = pt;
+    add_point(&q, 5, 6);
+    printf("q %ld %ld pt %ld %ld\n", q.x, q.y, pt.x, pt.y);
+    g_counter += 5;
+    printf("globals %ld %ld %s %ld %ld\n", g_counter, g_immutable, g_msg, g_arr[2], g_points[1].y);
+    let gp: *Point = &g_points[1];
+    gp.x = 33;
+    printf("gp %ld\n", g_points[1].x);
+    let arr: [i64; 5] = [1, 2, 3, 4, 5];
+    let mut total: i64 = 0;
+    for j in 0..5 {
+        total += arr[j];
+    }
+    printf("arr %ld %ld\n", total, arr[4]);
+    let mut z: [i64; 6] = [7; 6];
+    for j in 0..6 {
+        z[j] += j;
+    }
+    printf("rep %ld %ld %ld\n", z[0], z[3], z[5]);
+    let txt: [u8; 8] = "daqn";
+    printf("txt %s %ld %ld\n", &txt[0], txt[0], g_text[1]);
+    printf("cast %lu %ld %ld\n", 300 as u8 as u64, -1 as i32 as i64, 200 as u8 as i8 as i64);
+    let mut x: i32 = 2147483647;
+    x += 1;
+    printf("wrap %d %ld\n", x, x as i64);
+    let u: u32 = 4294967295;
+    printf("u32 %u %lu\n", u, u as u64);
+    let neg: i32 = -5;
+    printf("shr %d %d\n", neg >> 1, (-16) >> 2);
+    printf("hello %s %c%c\n", "world", 'o', 'k');
+    return 0;
+}

@@ -1,0 +1,16 @@
+import "std/raw.dqn";
+type Rec = struct { name: *u8, value: i64 };
+let mut counter: i64 = 41;
+let mut records: [Rec; 3] = [Rec { name: "one", value: 1 }, Rec { name: "two", value: 2 }, Rec { name: "three", value: 3 }];
+let bump: *i64 = &counter;
+fn main() -> i32 {
+    *bump += 1;
+    raw_print("counter=");
+    raw_println_i64(counter);
+    for i in 0..3 {
+        raw_print(records[i].name);
+        raw_print("=");
+        raw_println_i64(records[i].value);
+    }
+    return 0;
+}

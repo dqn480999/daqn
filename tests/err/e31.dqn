@@ -1,0 +1,8 @@
+fn max<T>(a: T, b: T) -> T {
+    if a > b { return a; }
+    return b;
+}
+fn main() -> i32 {
+    let x: i64 = max(1 as i64, 2 as u8);
+    return 0;
+}

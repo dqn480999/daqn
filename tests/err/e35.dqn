@@ -1,0 +1,4 @@
+fn f<T>(x: T = 0) -> T {
+    return x;
+}
+fn main() -> i32 { return 0; }

@@ -1,0 +1,16 @@
+extern fn malloc(size: u64) -> *u8;
+extern fn calloc(count: u64, size: u64) -> *u8;
+extern fn realloc(p: *u8, size: u64) -> *u8;
+extern fn free(p: *u8) -> void;
+extern fn memcpy(dst: *u8, src: *u8, n: u64) -> *u8;
+extern fn memmove(dst: *u8, src: *u8, n: u64) -> *u8;
+extern fn memset(dst: *u8, value: i32, n: u64) -> *u8;
+extern fn memcmp(a: *u8, b: *u8, n: u64) -> i32;
+
+fn alloc_zeroed(count: u64, size: u64) -> *u8 {
+    return calloc(count, size);
+}
+
+fn alloc_bytes(count: u64, size: u64) -> *u8 {
+    return malloc(count * size);
+}

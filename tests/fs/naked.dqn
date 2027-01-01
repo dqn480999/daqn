@@ -1,0 +1,12 @@
+import "std/raw.dqn";
+
+naked fn asm_add(a: i64, b: i64) -> i64 {
+    asm("movq %rdi, %rax");
+    asm("addq %rsi, %rax; ret");
+}
+
+fn main() -> i32 {
+    raw_println_i64(asm_add(100, 23));
+    raw_println("naked ok");
+    return 0;
+}

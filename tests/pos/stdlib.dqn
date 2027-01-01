@@ -1,0 +1,127 @@
+import "std/io.dqn";
+import "std/mem.dqn";
+import "std/str.dqn";
+
+type Vec2 = struct {
+    x: i64,
+    y: i64,
+};
+
+type Line = struct {
+    a: Vec2,
+    b: Vec2,
+    tag: u8,
+};
+
+type Node = struct {
+    value: i64,
+    next: *Node,
+};
+
+let table: [Vec2; 3] = [Vec2 { x: 1, y: 2 }, Vec2 { x: 3, y: 4 }, Vec2 { x: 5, y: 6 }];
+let words: [*u8; 3] = ["alpha", "beta", "gamma"];
+let matrix: [[i64; 2]; 3] = [[1, 2], [3, 4], [5, 6]];
+
+fn side(x: i64) -> bool {
+    printf("[side %ld]", x);
+    return x > 0;
+}
+
+fn sum_list(head: *Node) -> i64 {
+    let mut s: i64 = 0;
+    let mut cur: *Node = head;
+    while cur != null {
+        s += cur.value;
+        cur = cur.next;
+    }
+    return s;
+}
+
+fn many(a: i32, b: u16, c: u8, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {
+    return a as i64 + b as i64 + c as i64 + d + e + f + g + h + i + j;
+}
+
+fn main() -> i32 {
+    let mut n1: Node = Node { value: 10, next: null };
+    let mut n2: Node = Node { value: 20, next: &n1 };
+    let mut n3: Node = Node { value: 30, next: &n2 };
+    printf("list %ld %ld %ld\n", sum_list(&n3), n3.next.value, n2.next.value);
+
+    let mut heap: *Node = malloc(sizeof(Node)) as *Node;
+    heap.value = 99;
+    heap.next = &n3;
+    printf("heap %ld\n", sum_list(heap));
+    free(heap as *u8);
+
+    let arr: [i64; 6] = [5, 10, 15, 20, 25, 30];
+    let mut p: *i64 = &arr[0];
+    p += 2;
+    printf("ptr %ld %ld %ld\n", *p, *(p + 1), p[2]);
+    p = p - 1;
+    printf("ptrdiff %ld %ld\n", p - &arr[0], &arr[5] - p);
+    printf("ptrcmp %ld %ld\n", p == &arr[1], p < &arr[5]);
+
+    let line: Line = Line { b: Vec2 { x: 7, y: 8 }, a: Vec2 { x: 5, y: 6 }, tag: 200 };
+    let mut copy: Line = line;
+    copy.a.x = 55;
+    printf("line %ld %ld %ld %ld %ld %lu\n", line.a.x, copy.a.x, copy.b.y, line.tag, copy.b.x, sizeof(Line));
+
+    for i in 0..3 {
+        printf("table %ld %ld | %s | %ld\n", table[i].x, table[i].y, words[i], matrix[i][1]);
+    }
+
+    let local_m: [Vec2; 2] = [Vec2 { x: 11, y: 12 }, Vec2 { x: 13, y: 14 }];
+    let mut sq: [i64; 5] = [0; 5];
+    for i in 0..5 {
+        sq[i] = (i * i) as i64;
+    }
+    let lsum: i64 = local_m[0].x + local_m[1].y + sq[4];
+    printf("local %ld\n", lsum);
+
+    printf("many %ld\n", many(-1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+
+    let mut b1: u8 = 250;
+    b1 += 10;
+    let mut b2: i8 = 127;
+    b2 += 1;
+    let mut b3: u16 = 65535;
+    b3 += 2;
+    printf("wrap %u %d %u %ld\n", b1, b2, b3, b3 as u8 as u64);
+
+    let mut x: i32 = -7;
+    let mut y: u32 = 7;
+    printf("div %d %d %d %u %u %u\n", x / 2, x % 2, -x / 2, y / 2, y % 2, y >> 1);
+    let mut s: i32 = -8;
+    printf("shifts %d %d %d %d\n", s >> 1, s << 1, y << 3, (y << 30) as i64);
+
+    printf("bool %ld %ld %ld ", true && false, true || false, !false);
+    let r1: bool = side(1) && side(2);
+    let r2: bool = side(-1) && side(2);
+    let r3: bool = side(1) || side(2);
+    let r4: bool = side(-1) || side(2);
+    printf(" res %ld %ld %ld %ld\n", r1, r2, r3, r4);
+
+    let mut u: u64 = 42;
+    let addr: u64 = &u as u64;
+    let back: *u64 = addr as *u64;
+    *back = 77;
+    printf("castptr %ld\n", u);
+    let np: *i64 = null;
+    printf("null %ld %ld\n", np == null, np != null);
+
+    const LOCAL_N: i64 = 4;
+    let sized: [i64; LOCAL_N + 0] = [LOCAL_N; 4];
+    printf("sized %ld %ld %lu %lu %lu\n", sized[0], sized[3], sizeof([i64; 10]), sizeof(*u8), sizeof(bool));
+
+    let mut shadow: i64 = 1;
+    {
+        let shadow: i64 = 2;
+        printf("shadow %ld ", shadow);
+    }
+    printf("%ld\n", shadow);
+
+    let mut buf: [u8; 16] = "hello";
+    printf("str %s %lu %ld %ld\n", &buf[0], strlen(&buf[0]), str_find("hello world", "world"), str_cmp("abc", "abd"));
+    printf("parse %ld %lu %ld\n", parse_i64("  -12345xyz"), parse_u64("9876543210"), str_eq("daqn", "daqn") as i64);
+    return 0;
+}

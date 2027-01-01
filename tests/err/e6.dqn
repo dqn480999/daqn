@@ -1,0 +1,6 @@
+fn main() -> i32 {
+    let x: u8 = 300;
+    let p: *i64 = null;
+    let y = *p + 1;
+    return 0;
+}

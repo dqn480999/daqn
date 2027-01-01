@@ -1,0 +1,114 @@
+import "std/io.dqn";
+
+type Mixed = struct {
+    a: u8,
+    b: u64,
+    c: u16,
+    d: u32,
+};
+
+type Packed = packed struct {
+    a: u8,
+    b: u64,
+    c: u16,
+};
+
+static_assert(sizeof(Mixed) == 24);
+static_assert(sizeof(Packed) == 11);
+static_assert(offset_of(Mixed, a) == 0);
+static_assert(offset_of(Mixed, b) == 8);
+static_assert(offset_of(Mixed, c) == 16);
+static_assert(offset_of(Mixed, d) == 20);
+static_assert(offset_of(Packed, b) == 1);
+static_assert(offset_of(Packed, c) == 9);
+static_assert(offset_of([]i64, ptr) == 0);
+static_assert(offset_of([]i64, len) == 8);
+static_assert(sizeof([]u8) * 2 == 32, "two slices");
+
+naked fn get_r12() -> i64 {
+    asm("movq %r12, %rax; ret");
+}
+
+naked fn get_r13() -> i64 {
+    asm("movq %r13, %rax; ret");
+}
+
+naked fn get_r14() -> i64 {
+    asm("movq %r14, %rax; ret");
+}
+
+naked fn get_r15() -> i64 {
+    asm("movq %r15, %rax; ret");
+}
+
+naked fn get_rbx() -> i64 {
+    asm("movq %rbx, %rax; ret");
+}
+
+naked fn asm_popcnt(x: u64) -> u64 {
+    asm("popcntq %rdi, %rax; ret");
+}
+
+naked fn asm_lzcnt(x: u64) -> u64 {
+    asm("lzcntq %rdi, %rax; ret");
+}
+
+naked fn asm_tzcnt(x: u64) -> u64 {
+    asm("tzcntq %rdi, %rax; ret");
+}
+
+naked fn asm_bswap(x: u64) -> u64 {
+    asm("movq %rdi, %rax; bswapq %rax; ret");
+}
+
+naked fn asm_bsr(x: u64) -> u64 {
+    asm("bsrq %rdi, %rax; ret");
+}
+
+naked fn asm_bsf(x: u64) -> u64 {
+    asm("bsfq %rdi, %rax; ret");
+}
+
+fn spin(count: i64) -> i64 {
+    reg(r12) let mut acc: i64 = 0;
+    reg(rbx) let mut i: i64 = 0;
+    while i < count {
+        acc += i * 3 + 1;
+        i += 1;
+    }
+    return acc + get_r12() * 1000 + get_rbx();
+}
+
+fn compute() -> i64 {
+    reg(r12) let mut total: i64 = 7;
+    reg(r13) let mut step: i64 = 5;
+    reg(r14) let mut x: i64 = 10;
+    reg(r15) let a: i64 = 3;
+    total += step * x + a;
+    let saved: i64 = get_r12() + get_r13() * 10 + get_r14() * 100 + get_r15() * 1000;
+    return total + saved;
+}
+
+fn use_regs_in_loop() -> i64 {
+    reg(r14) let mut sum: i64 = 0;
+    for i in 0..10 {
+        sum += get_r14();
+        sum += 1;
+    }
+    return sum;
+}
+
+fn main() -> i32 {
+    println_i64(spin(5));
+    println_i64(compute());
+    println_i64(use_regs_in_loop());
+    println_i64(spin(3));
+    println_u64(asm_popcnt(0xDEADBEEF));
+    println_u64(asm_lzcnt(0x0001000000000000));
+    println_u64(asm_tzcnt(0x0001000000000000));
+    println_u64(asm_tzcnt(0x8000000000000000));
+    println_u64(asm_bswap(0x0123456789ABCDEF));
+    println_u64(asm_bsr(0x0001000000000000));
+    println_u64(asm_bsf(0x0001000000000000));
+    return 0;
+}

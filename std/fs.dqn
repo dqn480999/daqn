@@ -1,0 +1,71 @@
+extern fn open(path: *u8, flags: i32, mode: i32) -> i32;
+extern fn close(fd: i32) -> i32;
+extern fn read(fd: i32, buf: *u8, count: u64) -> i64;
+extern fn write(fd: i32, buf: *u8, count: u64) -> i64;
+extern fn lseek(fd: i32, offset: i64, whence: i32) -> i64;
+extern fn strlen(s: *u8) -> u64;
+
+class File {
+    fd: i32,
+
+    fn open_read(path: *u8) -> File {
+        return File { fd: open(path, 0, 0) };
+    }
+
+    fn open_write(path: *u8) -> File {
+        return File { fd: open(path, 577, 420) };
+    }
+
+    fn open_append(path: *u8) -> File {
+        return File { fd: open(path, 1089, 420) };
+    }
+
+    fn open_rw(path: *u8) -> File {
+        return File { fd: open(path, 66, 420) };
+    }
+
+    fn from_fd(fd: i32) -> File {
+        return File { fd: fd };
+    }
+
+    fn ok(self) const -> bool {
+        return self.fd >= 0;
+    }
+
+    fn descriptor(self) const -> i32 {
+        return self.fd;
+    }
+
+    fn read(self, buf: *u8, count: u64) -> i64 {
+        return read(self.fd, buf, count);
+    }
+
+    fn write(self, buf: *u8, count: u64) -> i64 {
+        return write(self.fd, buf, count);
+    }
+
+    fn write_str(self, s: *u8) -> i64 {
+        return self.write(s, strlen(s));
+    }
+
+    fn seek(self, offset: i64, whence: i32) -> i64 {
+        return lseek(self.fd, offset, whence);
+    }
+
+    fn rewind(self) -> i64 {
+        return lseek(self.fd, 0, 0);
+    }
+
+    fn size(self) -> i64 {
+        let end: i64 = lseek(self.fd, 0, 2);
+        lseek(self.fd, 0, 0);
+        return end;
+    }
+
+    fn close(self) -> void {
+        if self.fd >= 0 {
+            close(self.fd);
+            self.fd = -1;
+        }
+    }
+}

@@ -1,0 +1,47 @@
+import "std/io.dqn";
+
+let mut g: i64 = 5;
+
+fn weird(x: i64) -> i64 {
+    return (g += 1) + x;
+}
+
+fn weird2(x: i64) -> i64 {
+    return g + x + (g += 1);
+}
+
+class Counter {
+    v: i64,
+
+    fn bump(self, x: i64) -> i64 {
+        return (self.v += x) * 2;
+    }
+
+    fn read_plus(self, x: i64) const -> i64 {
+        return self.v + x;
+    }
+}
+
+let mut gc: Counter = Counter { v: 100 };
+
+fn main() -> i32 {
+    println_i64(weird(g));
+    println_i64(g);
+    println_i64(weird2(g));
+    println_i64(g);
+    println_i64(weird(10));
+    println_i64(g);
+
+    let mut c: Counter = Counter { v: 1 };
+    let mut x: i64 = 3;
+    println_i64(c.bump(x));
+    println_i64(c.v);
+    println_i64(c.bump(4));
+    println_i64(c.v);
+    println_i64(gc.bump(2));
+    println_i64(gc.v);
+    println_i64(gc.read_plus(x));
+    let arr: [Counter; 2] = [Counter { v: 10 }, Counter { v: 20 }];
+    println_i64(arr[1].read_plus(x));
+    return 0;
+}

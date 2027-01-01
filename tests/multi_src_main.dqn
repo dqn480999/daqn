@@ -1,0 +1,13 @@
+import "std/io.dqn";
+
+fn main() -> i32 {
+    let p: Vec2 = Vec2 { x: 2, y: 3 };
+    let q: Vec2 = scale_point(p);
+    println_i64(q.x * 100 + q.y);
+    println_i64(bump_scale(5));
+    println_i64(scale_point(p).x);
+    let arr: [i64; 4] = [1, 2, 3, 4];
+    println_i64(sum_slice(arr[0..4]));
+    println_i64(g_scale);
+    return 0;
+}

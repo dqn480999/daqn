@@ -1,0 +1,128 @@
+fn min<T>(a: T, b: T) -> T {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn max<T>(a: T, b: T) -> T {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn clamp<T>(x: T, lo: T, hi: T) -> T {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}
+
+fn swap<T>(a: *T, b: *T) -> void {
+    let t: T = *a;
+    *a = *b;
+    *b = t;
+}
+
+fn set<T>(p: *T, value: T) -> void {
+    *p = value;
+}
+
+fn deref<T>(p: *T) -> T {
+    return *p;
+}
+
+fn reverse<T>(s: []T) -> void {
+    let mut i: i64 = 0;
+    let mut j: i64 = s.len - 1;
+    while i < j {
+        swap(&s[i], &s[j]);
+        i += 1;
+        j -= 1;
+    }
+}
+
+fn index_of<T>(s: []T, value: T) -> i64 {
+    for i in 0..s.len {
+        if s[i] == value {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn contains<T>(s: []T, value: T) -> bool {
+    return index_of(s, value) >= 0;
+}
+
+fn count_of<T>(s: []T, value: T) -> i64 {
+    let mut n: i64 = 0;
+    for i in 0..s.len {
+        if s[i] == value {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn fill<T>(s: []T, value: T) -> void {
+    for i in 0..s.len {
+        s[i] = value;
+    }
+}
+
+fn count_if<T>(s: []T, pred: fn(T) -> bool) -> i64 {
+    let mut n: i64 = 0;
+    for i in 0..s.len {
+        if pred(s[i]) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn find_if<T>(s: []T, pred: fn(T) -> bool) -> i64 {
+    for i in 0..s.len {
+        if pred(s[i]) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn map<T, U>(input: []T, output: []U, f: fn(T) -> U) -> i64 {
+    let mut n: i64 = input.len;
+    if output.len < n {
+        n = output.len;
+    }
+    for i in 0..n {
+        output[i] = f(input[i]);
+    }
+    return n;
+}
+
+fn sort<T>(s: []T) -> void {
+    let mut i: i64 = 1;
+    while i < s.len {
+        let key: T = s[i];
+        let mut j: i64 = i - 1;
+        while j >= 0 && s[j] > key {
+            s[j + 1] = s[j];
+            j -= 1;
+        }
+        s[j + 1] = key;
+        i += 1;
+    }
+}
+
+fn sum<T>(s: []T) -> T {
+    let mut acc: T = 0 as T;
+    for i in 0..s.len {
+        acc += s[i];
+    }
+    return acc;
+}

@@ -1,0 +1,34 @@
+import "std/io.dqn";
+import "std/mem.dqn";
+
+type Node = struct {
+    value: i64,
+    next: *Node,
+};
+
+fn push(head: *Node, value: i64) -> *Node {
+    let n: *Node = malloc(sizeof(Node)) as *Node;
+    n.value = value;
+    n.next = head;
+    return n;
+}
+
+fn main() -> i32 {
+    let mut head: *Node = null;
+    for i in 1..11 {
+        head = push(head, i * i);
+    }
+    let mut sum: i64 = 0;
+    let mut cur: *Node = head;
+    while cur != null {
+        print_i64(cur.value);
+        print(" ");
+        sum += cur.value;
+        let old: *Node = cur;
+        cur = cur.next;
+        free(old as *u8);
+    }
+    print("\n");
+    println_i64(sum);
+    return 0;
+}

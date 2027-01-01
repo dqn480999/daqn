@@ -1,0 +1,107 @@
+extern fn printf(fmt: *u8, ...) -> i32;
+
+type P = struct {
+    a: i64,
+    b: u8,
+};
+
+let mut counter: i64 = 5;
+let counter_ptr: *i64 = &counter;
+const const_a: i64 = 3;
+const const_b: i64 = const_a * 4 + 2;
+
+fn bump(n: i64) -> i64 {
+    counter += n;
+    return counter;
+}
+
+fn f10(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64, j: i64) -> i64 {
+    return a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10;
+}
+
+fn g9(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, i: i64) -> i64 {
+    return f10(a, b, c, d, e, f, g, h, i, a + b) + a;
+}
+
+fn main() -> i32 {
+    printf("consts %ld %ld %ld\n", const_b, const_a, sizeof([P; 3]));
+    *counter_ptr += 7;
+    printf("gptr %ld %ld\n", counter, counter_ptr == &counter);
+    printf("f10 %ld\n", f10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10));
+    printf("g9 %ld\n", g9(1, 2, 3, 4, 5, 6, 7, 8, 9));
+    printf("mix %ld %ld\n", f10(1, 2, 3, 4, 5, 6, 7, 8, 9, 10) + f10(10, 9, 8, 7, 6, 5, 4, 3, 2, 1), f10(f10(1, 1, 1, 1, 1, 1, 1, 1, 1, 1), 2, 3, 4, 5, 6, 7, 8, 9, 10));
+
+    let mut x: i64 = 100;
+    let mut y: i64 = 0;
+    y = x = 42;
+    printf("assignexpr %ld %ld\n", x, y);
+    x += bump(3);
+    x -= bump(1) * 2;
+    x *= 2;
+    x /= 3;
+    x %= 17;
+    printf("compound %ld %ld\n", x, counter);
+    let mut sh: i64 = 1;
+    sh <<= 5;
+    sh >>= 2;
+    let mut ush: u64 = 18446744073709551615;
+    ush >>= 60;
+    printf("shiftassign %ld %lu\n", sh, ush);
+    let mut neg: i64 = -17;
+    neg >>= 1;
+    printf("negshift %ld\n", neg);
+
+    let pts: [P; 3] = [P { a: 1, b: 2 }, P { a: 3, b: 4 }, P { a: 5, b: 6 }];
+    let mut pp: *P = &pts[0];
+    printf("pstruct %ld %u %ld %u\n", pp.a, pp.b, (pp + 2).a, pp[1].b);
+    pp += 1;
+    pp.a += 100;
+    printf("pstruct2 %ld %ld\n", pts[1].a, pp - &pts[0]);
+
+    let grid: [[i64; 3]; 2] = [[1, 2, 3], [4, 5, 6]];
+    let mut sum: i64 = 0;
+    for r in 0..2 {
+        for c in 0..3 {
+            sum += grid[r][c] * (r * 3 + c + 1) as i64;
+        }
+    }
+    printf("grid %ld %lu %lu\n", sum, sizeof(grid), sizeof(grid[0]));
+
+    let mut acc: i64 = 0;
+    for i in 0..10 {
+        if i % 2 == 0 {
+            continue;
+        }
+        if i > 7 {
+            break;
+        }
+        for j in 0..3 {
+            if j == 1 {
+                continue;
+            }
+            acc += i * 10 + j;
+        }
+    }
+    printf("nested %ld\n", acc);
+
+    let mut ua: u64 = 1;
+    let mut ub: u64 = 2;
+    let mut sa: i64 = -1;
+    let mut sb: i64 = 1;
+    printf("ucmp %ld %ld %ld %ld\n", ua < ub, ua > ub, sa < sb, sa > sb);
+    let mut u8a: u8 = 200;
+    let mut u8b: u8 = 100;
+    printf("u8cmp %ld %ld %ld\n", u8a > u8b, u8a + u8b, (u8a as i64) + (u8b as i64));
+    let mut i8a: i8 = -100;
+    let mut i8b: i8 = 100;
+    printf("i8cmp %ld %ld %ld\n", i8a < i8b, i8a - i8b, i8a * i8b);
+
+    let big: u64 = 18446744073709551615;
+    printf("big %lu %ld\n", big, -(big as i64));
+    let m: i64 = -9223372036854775807 - 1;
+    printf("min %ld\n", m);
+    let mut bits: i64 = 0;
+    bits = (1 << 62) | (1 << 10);
+    printf("bits %lx %ld\n", bits, ~bits);
+    return 0;
+}

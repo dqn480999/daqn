@@ -1,0 +1,29 @@
+import "std/io.dqn";
+
+extern let mut shared: i64;
+extern let mut table: [i64; 4];
+extern let immutable: i64;
+extern fn bump(dx: i64) -> i64;
+extern fn table_get(i: i64) -> i64;
+extern fn set_table(i: i64, v: i64) -> void;
+extern fn base_plus(x: i64) -> i64;
+
+fn main() -> i32 {
+    println_i64(shared);
+    println_i64(bump(10));
+    shared += 5;
+    println_i64(shared);
+    println_i64(immutable);
+    println_i64(table_get(2));
+    set_table(2, 300);
+    table[1] = 99;
+    println_i64(table[1] + table[2]);
+    println_i64(base_plus(1));
+    let p: *i64 = &shared;
+    *p += 100;
+    println_i64(shared);
+    let q: *i64 = &table[3];
+    *q = 44;
+    println_i64(table_get(3));
+    return 0;
+}

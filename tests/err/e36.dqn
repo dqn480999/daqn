@@ -1,0 +1,7 @@
+fn dup<T>(x: T) -> T {
+    return x;
+}
+fn dup(a: i64) -> i64 {
+    return a;
+}
+fn main() -> i32 { return 0; }

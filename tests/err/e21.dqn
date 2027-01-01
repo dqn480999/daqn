@@ -1,0 +1,2 @@
+class C { v: i64 }
+fn main() -> i32 { let mut c: C = C { v: 1 }; c.missing(); return 0; }

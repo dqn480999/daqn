@@ -1,0 +1,2 @@
+class C { v: i64, fn get(self) const -> i64 { return self.v; } }
+fn main() -> i32 { let c: C = C { v: 1 }; let x = C.get(&c); return 0; }

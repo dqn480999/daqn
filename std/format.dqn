@@ -1,0 +1,122 @@
+fn fmt_u64(value: u64, buf: *u8, cap: u64) -> u64 {
+    let mut tmp: [u8; 24] = [0; 24];
+    let mut n: u64 = 0;
+    let mut v: u64 = value;
+    if v == 0 {
+        tmp[0] = 48;
+        n = 1;
+    } else {
+        while v > 0 {
+            tmp[n] = 48 + (v % 10) as u8;
+            v = v / 10;
+            n += 1;
+        }
+    }
+    let mut i: u64 = 0;
+    if cap > 0 {
+        while i < n && i + 1 < cap {
+            buf[i] = tmp[n - 1 - i];
+            i += 1;
+        }
+        buf[i] = 0;
+    }
+    return n;
+}
+
+fn fmt_i64(value: i64, buf: *u8, cap: u64) -> u64 {
+    if value < 0 {
+        if cap > 0 {
+            buf[0] = 45;
+        }
+        let mut subcap: u64 = 0;
+        if cap > 0 {
+            subcap = cap - 1;
+        }
+        let n: u64 = fmt_u64((0 as u64) - (value as u64), buf + 1, subcap);
+        return n + 1;
+    }
+    return fmt_u64(value as u64, buf, cap);
+}
+
+fn fmt_hex(value: u64, buf: *u8, cap: u64, upper: bool) -> u64 {
+    let lower_digits: *u8 = "0123456789abcdef";
+    let upper_digits: *u8 = "0123456789ABCDEF";
+    let mut digits: *u8 = lower_digits;
+    if upper {
+        digits = upper_digits;
+    }
+    let mut tmp: [u8; 16] = [0; 16];
+    let mut n: u64 = 0;
+    let mut v: u64 = value;
+    if v == 0 {
+        tmp[0] = 48;
+        n = 1;
+    } else {
+        while v > 0 {
+            tmp[n] = digits[v & 15];
+            v = v >> 4;
+            n += 1;
+        }
+    }
+    let mut i: u64 = 0;
+    if cap > 0 {
+        while i < n && i + 1 < cap {
+            buf[i] = tmp[n - 1 - i];
+            i += 1;
+        }
+        buf[i] = 0;
+    }
+    return n;
+}
+
+fn append_str(dst: *u8, pos: u64, cap: u64, src: *u8) -> u64 {
+    let mut p: u64 = pos;
+    let mut i: u64 = 0;
+    while src[i] != 0 {
+        if p + 1 < cap {
+            dst[p] = src[i];
+            p += 1;
+        }
+        i += 1;
+    }
+    if cap > 0 {
+        dst[p] = 0;
+    }
+    return p;
+}
+
+fn append_i64(dst: *u8, pos: u64, cap: u64, value: i64) -> u64 {
+    let mut tmp: [u8; 24] = [0; 24];
+    let n: u64 = fmt_i64(value, &tmp[0], 24);
+    let mut p: u64 = pos;
+    let mut i: u64 = 0;
+    while i < n {
+        if p + 1 < cap {
+            dst[p] = tmp[i];
+            p += 1;
+        }
+        i += 1;
+    }
+    if cap > 0 {
+        dst[p] = 0;
+    }
+    return p;
+}
+
+fn append_hex(dst: *u8, pos: u64, cap: u64, value: u64, upper: bool) -> u64 {
+    let mut tmp: [u8; 24] = [0; 24];
+    let n: u64 = fmt_hex(value, &tmp[0], 24, upper);
+    let mut p: u64 = pos;
+    let mut i: u64 = 0;
+    while i < n {
+        if p + 1 < cap {
+            dst[p] = tmp[i];
+            p += 1;
+        }
+        i += 1;
+    }
+    if cap > 0 {
+        dst[p] = 0;
+    }
+    return p;
+}

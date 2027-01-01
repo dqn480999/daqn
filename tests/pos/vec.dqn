@@ -1,0 +1,39 @@
+import "std/io.dqn";
+import "std/vec.dqn";
+
+fn main() -> i32 {
+    let mut v: Vec = Vec.new();
+    for i in 0..10 {
+        v.push(i * i);
+    }
+    println_i64(v.size());
+    println_i64(v.capacity());
+    println_i64(v.get(7));
+    v.set(0, 1000);
+    v.push(81);
+    v.reverse();
+    for i in 0..v.size() {
+        print_i64(v.get(i));
+        print(" ");
+    }
+    println("");
+    println_i64(v.pop());
+    let mut total: i64 = 0;
+    for i in 0..v.size() {
+        total += v.get(i);
+    }
+    println_i64(total);
+    let mut w: Vec = Vec.with_capacity(3);
+    w.push(5);
+    w.reserve(100);
+    w.push(6);
+    println_i64(w.capacity());
+    println_i64(w.get(1));
+    w.clear();
+    println_i64(w.size());
+    v.free();
+    w.free();
+    let mut e: Vec = Vec.new();
+    println_i64(e.pop());
+    return 0;
+}

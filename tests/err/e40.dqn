@@ -1,0 +1,4 @@
+fn main() -> i32 {
+    reg(rbx) let x: f64 = 1.0;
+    return 0;
+}

@@ -1,0 +1,130 @@
+import "std/io.dqn";
+import "std/net.dqn";
+import "std/http.dqn";
+import "std/bytes.dqn";
+import "std/str.dqn";
+import "std/strbuf.dqn";
+
+extern fn pthread_create(thread: *u64, attr: *u8, start: fn(*u8) -> *u8, arg: *u8) -> i32;
+extern fn pthread_join(thread: u64, retval: *u8) -> i32;
+
+let mut g_listener: i32 = -1;
+let mut g_handled: i64 = 0;
+
+fn header_end_of(req: *u8) -> i64 {
+    let p: i64 = str_find(req, "\r\n\r\n");
+    if p < 0 {
+        return -1;
+    }
+    return p;
+}
+
+fn content_length_of(req: *u8) -> i64 {
+    let p: i64 = str_find(req, "Content-Length: ");
+    if p < 0 {
+        return 0;
+    }
+    return parse_i64(req + p + 16);
+}
+
+fn server_main(arg: *u8) -> *u8 {
+    let mut handled: i64 = 0;
+    while handled < 3 {
+        let conn: i32 = net_accept(g_listener);
+        if conn < 0 {
+            break;
+        }
+        let mut req: [u8; 2048] = [0; 2048];
+        let mut got: i64 = 0;
+        let mut header_end: i64 = -1;
+        let mut clen: i64 = 0;
+        loop {
+            let n: i64 = net_read(conn, &req[got as u64], (2047 - got) as u64);
+            if n <= 0 {
+                break;
+            }
+            got += n;
+            req[got as u64] = 0;
+            if header_end < 0 {
+                header_end = header_end_of(&req[0]);
+                if header_end >= 0 {
+                    clen = content_length_of(&req[0]);
+                }
+            }
+            if header_end >= 0 && got >= header_end + 4 + clen {
+                break;
+            }
+            if got >= 2040 {
+                break;
+            }
+        }
+        let is_post: bool = str_starts_with(&req[0], "POST");
+        let is_missing: bool = str_find(&req[0], " /missing ") >= 0;
+        let mut status: *u8 = "HTTP/1.1 200 OK\r\n";
+        let mut body: StrBuf = StrBuf.new();
+        if is_missing {
+            status = "HTTP/1.1 404 Not Found\r\n";
+            body.append("not found");
+        } else if is_post {
+            status = "HTTP/1.1 201 Created\r\n";
+            body.append("posted:");
+            if header_end >= 0 {
+                let body_start: i64 = header_end + 4;
+                let mut i: i64 = body_start;
+                while i < body_start + clen && i < got {
+                    body.push(req[i as u64]);
+                    i += 1;
+                }
+            }
+        } else {
+            body.append("hello from daqn http server");
+        }
+        let mut out: StrBuf = StrBuf.new();
+        out.append(status);
+        out.append("Content-Type: text/plain\r\nContent-Length: ");
+        out.append_u64(body.len());
+        out.append("\r\nConnection: close\r\n\r\n");
+        out.append(body.cstr());
+        net_write(conn, out.cstr(), out.len());
+        out.free();
+        body.free();
+        net_close(conn);
+        handled += 1;
+    }
+    g_handled = handled;
+    return null;
+}
+
+fn main() -> i32 {
+    let mut port: u16 = 0;
+    g_listener = net_listen_ephemeral(&port);
+    println_i64((g_listener >= 0) as i64);
+    let mut tid: u64 = 0;
+    let rc: i32 = pthread_create(&tid, null, &server_main, null);
+    println_i64(rc as i64);
+
+    let mut r1: ByteBuf = ByteBuf.new();
+    let s1: i32 = http_get("127.0.0.1", port, "/hello", &r1);
+    println_i64(s1 as i64);
+    let b1: []u8 = http_body(r1.slice(0, r1.len()));
+    println_slice(b1);
+    println_i64((http_header_end(r1.slice(0, r1.len())) > 0) as i64);
+    println_i64((str_find(&r1.slice(0, r1.len())[0], "Content-Length") > 0) as i64);
+
+    let mut r2: ByteBuf = ByteBuf.new();
+    let s2: i32 = http_get("localhost", port, "/missing", &r2);
+    println_i64(s2 as i64);
+    println_slice(http_body(r2.slice(0, r2.len())));
+
+    let mut r3: ByteBuf = ByteBuf.new();
+    let s3: i32 = http_post("localhost", port, "/echo", "text/plain", "payload=42", &r3);
+    println_i64(s3 as i64);
+    println_slice(http_body(r3.slice(0, r3.len())));
+
+    pthread_join(tid, null);
+    println_i64(g_handled);
+    r1.free();
+    r2.free();
+    r3.free();
+    return 0;
+}

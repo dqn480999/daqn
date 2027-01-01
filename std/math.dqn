@@ -1,0 +1,63 @@
+extern fn sqrt(x: f64) -> f64;
+extern fn sin(x: f64) -> f64;
+extern fn cos(x: f64) -> f64;
+extern fn tan(x: f64) -> f64;
+extern fn asin(x: f64) -> f64;
+extern fn acos(x: f64) -> f64;
+extern fn atan(x: f64) -> f64;
+extern fn atan2(y: f64, x: f64) -> f64;
+extern fn exp(x: f64) -> f64;
+extern fn exp2(x: f64) -> f64;
+extern fn log(x: f64) -> f64;
+extern fn log2(x: f64) -> f64;
+extern fn log10(x: f64) -> f64;
+extern fn pow(x: f64, y: f64) -> f64;
+extern fn fabs(x: f64) -> f64;
+extern fn floor(x: f64) -> f64;
+extern fn ceil(x: f64) -> f64;
+extern fn round(x: f64) -> f64;
+extern fn trunc(x: f64) -> f64;
+extern fn fmod(x: f64, y: f64) -> f64;
+extern fn hypot(x: f64, y: f64) -> f64;
+extern fn sqrtf(x: f32) -> f32;
+extern fn sinf(x: f32) -> f32;
+extern fn cosf(x: f32) -> f32;
+extern fn fabsf(x: f32) -> f32;
+extern fn floorf(x: f32) -> f32;
+extern fn ceilf(x: f32) -> f32;
+extern fn powf(x: f32, y: f32) -> f32;
+
+const MATH_PI: f64 = 3.14159265358979323846;
+const MATH_E: f64 = 2.71828182845904523536;
+const MATH_TAU: f64 = 6.28318530717958647692;
+
+fn math_abs(x: f64) -> f64 {
+    if x < 0.0 {
+        return -x;
+    }
+    return x;
+}
+
+fn math_min(a: f64, b: f64) -> f64 {
+    if a < b {
+        return a;
+    }
+    return b;
+}
+
+fn math_max(a: f64, b: f64) -> f64 {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn math_clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo {
+        return lo;
+    }
+    if x > hi {
+        return hi;
+    }
+    return x;
+}

@@ -1,0 +1,23 @@
+import "std/io.dqn";
+type P = struct { a: i64, b: i64, c: u8 };
+fn main() -> i32 {
+    let mut x: i64 = 0;
+    let p: *i64 = &x;
+    let pp: **i64 = &p;
+    let v: P = P { a: 1, b: 2, c: 3 };
+    let arr: [P; 4] = [v, v, v, v];
+    println_u64(sizeof(*p));
+    println_u64(sizeof(**pp));
+    println_u64(sizeof(p));
+    println_u64(sizeof(*pp));
+    println_u64(sizeof(pp));
+    println_u64(sizeof(v));
+    println_u64(sizeof(v.c));
+    println_u64(sizeof(arr[0]));
+    println_u64(sizeof(arr));
+    println_u64(sizeof(arr[1].b));
+    println_u64(sizeof(P));
+    println_u64(sizeof(*P));
+    println_u64(sizeof(1 + 2));
+    return 0;
+}

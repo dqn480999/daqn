@@ -1,0 +1,7 @@
+extern fn c_scale(x: f64, k: f64) -> f64;
+extern fn c_addf(a: f32, b: f32) -> f32;
+extern fn c_ten(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) -> f64;
+
+fn daqn_float_mix(a: f64, b: f64, c: i64, x: f32, y: f64) -> f64 {
+    return c_scale(a, b) + (c_addf(x, 2.0 as f32) as f64) + c_ten(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0) + c as f64 + y;
+}

@@ -1,0 +1,72 @@
+import "std/io.dqn";
+
+type V = struct {
+    x: i64,
+    y: i64,
+};
+
+fn twice(x: i64) -> i64 {
+    return x * 2;
+}
+
+fn add3(a: i64, b: i64, c: i64) -> i64 {
+    return a + b + c;
+}
+
+fn use_twice(x: i64) -> i64 {
+    return twice(x);
+}
+
+fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+    return f(x);
+}
+
+fn inc(x: i64) -> i64 {
+    return x + 1;
+}
+
+fn make(x: i64) -> V {
+    return V { x: x, y: x * 10 };
+}
+
+fn first(v: V) -> i64 {
+    return v.x;
+}
+
+fn pick(p: *i64) -> i64 {
+    return *p;
+}
+
+fn twice_arg(x: i64) -> i64 {
+    return x + x;
+}
+
+fn side(x: i64) -> i64 {
+    print("[s]");
+    return x;
+}
+
+fn loop_sum(n: i64) -> i64 {
+    let mut s: i64 = 0;
+    for i in 0..n {
+        s += twice(i);
+    }
+    return s;
+}
+
+fn main() -> i32 {
+    println_i64(twice(21));
+    println_i64(add3(1, 2, 3));
+    println_i64(use_twice(3));
+    println_i64(apply(&inc, 41));
+    let v: V = make(5);
+    println_i64(v.y);
+    println_i64(first(make(7)));
+    println_i64(first(v));
+    let mut a: i64 = 77;
+    println_i64(pick(&a));
+    println_i64(twice_arg(side(10)));
+    println_i64(twice_arg(5));
+    println_i64(loop_sum(10));
+    return 0;
+}

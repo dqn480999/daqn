@@ -1,0 +1,69 @@
+import "std/io.dqn";
+import "std/math.dqn";
+
+type PairF = struct { a: f64, b: f32 };
+
+fn mix6(a: i64, x: f64, b: i64, y: f32, c: i64, z: f64) -> f64 {
+    return (a + b + c) as f64 + x + (y as f64) + z;
+}
+
+fn ten_f(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64, i: f64, j: f64) -> f64 {
+    return a + b + c + d + e + f + g + h + i + j;
+}
+
+fn eight_i_plus_f(a: i64, b: i64, c: i64, d: i64, e: i64, f: i64, g: i64, h: i64, x: f64) -> f64 {
+    return (a + b + c + d + e + f + g + h) as f64 + x;
+}
+
+fn ret_f32(x: f32) -> f32 {
+    return x * 2.0;
+}
+
+fn with_defer(x: f64) -> f64 {
+    defer println_i64(777);
+    return x + 0.5;
+}
+
+fn make_pair(a: f64, b: f32, k: i64) -> PairF {
+    return PairF { a: a + k as f64, b: b * 2.0 as f32 };
+}
+
+fn max_generic<T>(a: T, b: T) -> T {
+    if a > b {
+        return a;
+    }
+    return b;
+}
+
+fn sum_generic<T>(a: T, b: T) -> T {
+    return a + b;
+}
+
+fn main() -> i32 {
+    println_f64(mix6(1, 2.5, 3, 4.0 as f32, 5, 0.5));
+    println_f64(ten_f(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0));
+    println_f64(eight_i_plus_f(1, 2, 3, 4, 5, 6, 7, 8, 0.25));
+    println_f64(ret_f32(1.25 as f32) as f64);
+    println_f64(with_defer(2.0));
+    let p: PairF = make_pair(1.5, 2.0 as f32, 3);
+    println_f64(p.a);
+    println_f32(p.b);
+    println_f64(max_generic(2.5, 4.25));
+    println_f64(max_generic(9.5, -1.0));
+    println_f64(sum_generic(1.5, 2.25));
+    println_f32(sum_generic(1.5 as f32, 0.25 as f32));
+    println_f64(sqrt(2.0));
+    println_f64(floor(2.9));
+    println_f64(ceil(2.1));
+    println_f64(pow(2.0, 10.0));
+    println_f64(math_abs(-3.5));
+    println_f64(math_clamp(15.0, 0.0, 10.0));
+    println_f64(math_max(3.0, 7.0));
+    println_f64(sin(0.0));
+    println_f64(cos(0.0));
+    println_f64(atan2(0.0, 1.0));
+    println_f64(hypot(3.0, 4.0));
+    println_f64(fmod(7.5, 2.0));
+    println_i64((sqrt(16.0) == 4.0) as i64);
+    return 0;
+}

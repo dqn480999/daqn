@@ -1,0 +1,45 @@
+import "std/io.dqn";
+import "std/net.dqn";
+
+fn main() -> i32 {
+    let mut p1: u16 = 0;
+    let mut p2: u16 = 0;
+    let s1: i32 = net_udp_bind(0, &p1);
+    let s2: i32 = net_udp_bind(0, &p2);
+    println_i64((s1 >= 0) as i64);
+    println_i64((s2 >= 0) as i64);
+    println_i64((p1 > 0 && p2 > 0 && p1 != p2) as i64);
+    let msg: *u8 = "udp ping from daqn";
+    let sent: i64 = net_udp_sendto(s2, msg, 18, "127.0.0.1", p1);
+    println_i64(sent);
+    let mut buf: [u8; 64] = [0; 64];
+    let mut from_addr: u32 = 0;
+    let mut from_port: u16 = 0;
+    let n: i64 = net_udp_recvfrom(s1, &buf[0], 64, &from_addr, &from_port);
+    println_i64(n);
+    println_slice(buf[0..n]);
+    println_i64((from_port == p2) as i64);
+    let mut ipbuf: [u8; 32] = [0; 32];
+    let ok: bool = net_addr_to_str(from_addr, &ipbuf[0], 32);
+    println_i64(ok as i64);
+    println(&ipbuf[0]);
+    let reply: i64 = net_udp_reply_to(s1, "pong", 4, from_addr, from_port);
+    println_i64(reply);
+    let mut buf2: [u8; 16] = [0; 16];
+    let n2: i64 = net_udp_recvfrom(s2, &buf2[0], 16, null, null);
+    println_i64(n2);
+    println_slice(buf2[0..n2]);
+
+    let mut resolved: u32 = 0;
+    println_i64(net_resolve("localhost", &resolved) as i64);
+    let mut ipbuf2: [u8; 32] = [0; 32];
+    net_addr_to_str(resolved, &ipbuf2[0], 32);
+    println(&ipbuf2[0]);
+    println_i64(ntohl(resolved) as i64);
+    println_u64(htons(0x1234) as u64);
+    println_u64(ntohs(0x3412) as u64);
+    println_u64(ntohl(0x78563412) as u64);
+    net_close(s1);
+    net_close(s2);
+    return 0;
+}

@@ -1,0 +1,50 @@
+import "std/io.dqn";
+import "std/format.dqn";
+import "std/arena.dqn";
+
+fn main() -> i32 {
+    let mut buf: [u8; 64] = [0; 64];
+    println_u64(fmt_i64(-9223372036854775807 - 1, &buf[0], 64));
+    println(&buf[0]);
+    println_u64(fmt_u64(18446744073709551615, &buf[0], 64));
+    println(&buf[0]);
+    fmt_hex(48879, &buf[0], 64, true);
+    println(&buf[0]);
+    fmt_hex(48879, &buf[0], 64, false);
+    println(&buf[0]);
+    fmt_hex(0, &buf[0], 64, false);
+    println(&buf[0]);
+    let mut n: u64 = fmt_u64(12345, &buf[0], 4);
+    println_u64(n);
+    println(&buf[0]);
+    let mut pos: u64 = 0;
+    pos = append_str(&buf[0], pos, 64, "value=");
+    pos = append_i64(&buf[0], pos, 64, -42);
+    pos = append_str(&buf[0], pos, 64, " hex=0x");
+    pos = append_hex(&buf[0], pos, 64, 255, true);
+    println(&buf[0]);
+    println_u64(pos);
+
+    let mut a: Arena = Arena.new(64);
+    let p1: *i64 = a.alloc(8, 8) as *i64;
+    *p1 = 111;
+    let c: *u8 = a.alloc(1, 1) as *u8;
+    *c = 65;
+    let p2: *i64 = a.alloc_zero(8, 8) as *i64;
+    println_u64(a.used() as u64);
+    println_i64(*p1);
+    println_i64(*p2);
+    println_u64((p2 as u64 - p1 as u64));
+    println_i64(*c as i64);
+    let big: *u8 = a.alloc(100, 8);
+    println_i64((big == null) as i64);
+    println_u64(a.remaining() as u64);
+    a.reset();
+    println_u64(a.used() as u64);
+    let q: *u64 = a.alloc(8, 8) as *u64;
+    *q = 0xDEADBEEF;
+    println_u64(*q);
+    a.free();
+    println_u64(a.capacity() as u64);
+    return 0;
+}

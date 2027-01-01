@@ -1,0 +1,98 @@
+fn swap_i64(a: *i64, b: *i64) -> void {
+    let t: i64 = *a;
+    *a = *b;
+    *b = t;
+}
+
+fn insertion_sort_range(a: *i64, lo: i64, hi: i64) -> void {
+    let mut i: i64 = lo + 1;
+    while i <= hi {
+        let key: i64 = a[i];
+        let mut j: i64 = i - 1;
+        while j >= lo && a[j] > key {
+            a[j + 1] = a[j];
+            j -= 1;
+        }
+        a[j + 1] = key;
+        i += 1;
+    }
+}
+
+fn partition_i64(a: *i64, lo: i64, hi: i64) -> i64 {
+    let mid: i64 = lo + (hi - lo) / 2;
+    if a[mid] < a[lo] {
+        swap_i64(&a[mid], &a[lo]);
+    }
+    if a[hi] < a[lo] {
+        swap_i64(&a[hi], &a[lo]);
+    }
+    if a[hi] < a[mid] {
+        swap_i64(&a[hi], &a[mid]);
+    }
+    let pivot: i64 = a[mid];
+    let mut i: i64 = lo - 1;
+    let mut j: i64 = hi + 1;
+    loop {
+        i += 1;
+        while a[i] < pivot {
+            i += 1;
+        }
+        j -= 1;
+        while a[j] > pivot {
+            j -= 1;
+        }
+        if i >= j {
+            return j;
+        }
+        swap_i64(&a[i], &a[j]);
+    }
+}
+
+fn quicksort_i64(a: *i64, lo: i64, hi: i64) -> void {
+    if lo >= hi {
+        return;
+    }
+    if hi - lo < 16 {
+        insertion_sort_range(a, lo, hi);
+        return;
+    }
+    let p: i64 = partition_i64(a, lo, hi);
+    quicksort_i64(a, lo, p);
+    return quicksort_i64(a, p + 1, hi);
+}
+
+fn sort_i64(a: *i64, n: i64) -> void {
+    if n < 2 {
+        return;
+    }
+    quicksort_i64(a, 0, n - 1);
+}
+
+fn bsearch_i64(a: *i64, n: i64, key: i64) -> i64 {
+    let mut lo: i64 = 0;
+    let mut hi: i64 = n - 1;
+    while lo <= hi {
+        let mid: i64 = lo + (hi - lo) / 2;
+        let v: i64 = a[mid];
+        if v == key {
+            return mid;
+        }
+        if v < key {
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    return -1;
+}
+
+fn is_sorted_i64(a: *i64, n: i64) -> bool {
+    let mut i: i64 = 1;
+    while i < n {
+        if a[i - 1] > a[i] {
+            return false;
+        }
+        i += 1;
+    }
+    return true;
+}

@@ -1,0 +1,17 @@
+import "std/io.dqn";
+import "std/math.dqn";
+
+fn main() -> i32 {
+    let a: f64 = 3.0;
+    let b: f64 = 4.0;
+    println_f64(hypot(a, b));
+    println_f64(sqrt(2.0));
+    println_f64(pow(2.0, 0.5));
+    let r: f64 = 2.5;
+    println_f64(MATH_PI * r * r);
+    println_f64(sin(MATH_PI / 2.0));
+    println_i64((10.0 / 3.0) as i64);
+    let f: f32 = 1.0 as f32 / 3.0 as f32;
+    println_f32(f);
+    return 0;
+}

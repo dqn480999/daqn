@@ -1,0 +1,59 @@
+import "std/io.dqn";
+import "std/arena.dqn";
+
+fn work(fail_early: bool) -> i64 {
+    print("[open]");
+    defer print("[close]");
+    if fail_early {
+        print("[early]");
+        return 1;
+    }
+    {
+        print("[inner-open]");
+        defer print("[inner-close]");
+        print("[inner-body]");
+    }
+    print("[body]");
+    return 2;
+}
+
+fn loop_defers() -> i64 {
+    let mut total: i64 = 0;
+    for i in 0..5 {
+        defer print("<iter-end>");
+        if i == 1 {
+            print("<continue>");
+            continue;
+        }
+        if i == 3 {
+            print("<break>");
+            break;
+        }
+        print("<body>");
+        total += i;
+    }
+    return total;
+}
+
+fn value_kept() -> i64 {
+    let mut x: i64 = 10;
+    defer x = 99;
+    return x + 5;
+}
+
+fn with_arena() -> i64 {
+    let mut a: Arena = Arena.new(128);
+    defer a.free();
+    let p: *i64 = a.alloc(8, 8) as *i64;
+    *p = 123;
+    return *p;
+}
+
+fn main() -> i32 {
+    println_i64(work(false));
+    println_i64(work(true));
+    println_i64(loop_defers());
+    println_i64(value_kept());
+    println_i64(with_arena());
+    return 0;
+}

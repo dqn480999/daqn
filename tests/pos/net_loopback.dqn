@@ -1,0 +1,50 @@
+import "std/io.dqn";
+import "std/net.dqn";
+
+fn main() -> i32 {
+    let mut port: u16 = 0;
+    let listener: i32 = net_listen_ephemeral(&port);
+    println_i64((listener >= 0) as i64);
+    println_i64((port > 0) as i64);
+    if listener < 0 {
+        return 1;
+    }
+    let client: i32 = net_connect("127.0.0.1", port);
+    println_i64((client >= 0) as i64);
+    if client < 0 {
+        net_close(listener);
+        return 1;
+    }
+    let server: i32 = net_accept(listener);
+    println_i64((server >= 0) as i64);
+    if server < 0 {
+        net_close(client);
+        net_close(listener);
+        return 1;
+    }
+    let req: *u8 = "ping from daqn";
+    let sent: i64 = net_write(client, req, 14);
+    println_i64(sent);
+    let mut buf: [u8; 32] = [0; 32];
+    let n: i64 = net_read(server, &buf[0], 32);
+    println_i64(n);
+    println_slice(buf[0..n]);
+    net_write(server, "pong!", 5);
+    let mut reply: [u8; 16] = [0; 16];
+    let n2: i64 = net_read_exact(client, &reply[0], 5);
+    println_i64(n2);
+    println_slice(reply[0..n2]);
+    let mut raw: [u8; 8] = [0; 8];
+    raw[0] = 127;
+    raw[1] = 0;
+    raw[2] = 0;
+    raw[3] = 1;
+    let mut ipbuf: [u8; 32] = [0; 32];
+    let ok: bool = net_addr_to_str(*(&raw[0] as *u32), &ipbuf[0], 32);
+    println_i64(ok as i64);
+    println(&ipbuf[0]);
+    net_close(client);
+    net_close(server);
+    net_close(listener);
+    return 0;
+}

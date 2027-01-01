@@ -1,0 +1,79 @@
+fn sys_write(fd: i64, buf: *u8, count: i64) -> i64 {
+    return syscall(1, fd, buf as i64, count);
+}
+
+fn sys_read(fd: i64, buf: *u8, count: i64) -> i64 {
+    return syscall(0, fd, buf as i64, count);
+}
+
+fn sys_exit(code: i64) -> void {
+    syscall(60, code);
+}
+
+fn sys_open(path: *u8, flags: i64, mode: i64) -> i64 {
+    return syscall(2, path as i64, flags, mode);
+}
+
+fn sys_close(fd: i64) -> i64 {
+    return syscall(3, fd);
+}
+
+fn raw_strlen(s: *u8) -> i64 {
+    let mut n: i64 = 0;
+    while s[n] != 0 {
+        n += 1;
+    }
+    return n;
+}
+
+fn raw_print(s: *u8) -> void {
+    sys_write(1, s, raw_strlen(s));
+}
+
+fn raw_println(s: *u8) -> void {
+    raw_print(s);
+    sys_write(1, "\n", 1);
+}
+
+fn raw_print_u64(x: u64) -> void {
+    let mut buf: [u8; 32] = [0; 32];
+    let mut n: i64 = 0;
+    if x == 0 {
+        buf[0] = 48;
+        n = 1;
+    } else {
+        let mut v: u64 = x;
+        while v > 0 {
+            buf[n] = 48 + (v % 10) as u8;
+            v = v / 10;
+            n += 1;
+        }
+        let mut i: i64 = 0;
+        while i < n / 2 {
+            let t: u8 = buf[i];
+            buf[i] = buf[n - 1 - i];
+            buf[n - 1 - i] = t;
+            i += 1;
+        }
+    }
+    sys_write(1, &buf[0], n);
+}
+
+fn raw_print_i64(x: i64) -> void {
+    if x < 0 {
+        sys_write(1, "-", 1);
+        raw_print_u64((0 as u64) - (x as u64));
+        return;
+    }
+    raw_print_u64(x as u64);
+}
+
+fn raw_println_i64(x: i64) -> void {
+    raw_print_i64(x);
+    sys_write(1, "\n", 1);
+}
+
+fn raw_println_u64(x: u64) -> void {
+    raw_print_u64(x);
+    sys_write(1, "\n", 1);
+}

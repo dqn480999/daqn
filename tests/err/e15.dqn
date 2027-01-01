@@ -1,0 +1,2 @@
+/* unterminated block comment
+fn main() -> i32 { return 0; }

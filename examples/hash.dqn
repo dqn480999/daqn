@@ -1,0 +1,29 @@
+import "std/io.dqn";
+import "std/hash.dqn";
+
+fn hash_str(s: *u8) -> i64 {
+    let mut h: u64 = 1469598103934665603;
+    let mut i: u64 = 0;
+    while s[i] != 0 {
+        h = h ^ (s[i] as u64);
+        h = h * 1099511628211;
+        i += 1;
+    }
+    return h as i64;
+}
+
+fn main() -> i32 {
+    let words: [*u8; 10] = ["the", "quick", "brown", "fox", "jumps", "over", "the", "lazy", "the", "fox"];
+    let mut counts: HashMap = HashMap.new();
+    for w in words {
+        let key: i64 = hash_str(w);
+        let cur: i64 = counts.get_or(key, 0);
+        counts.put(key, cur + 1);
+    }
+    println_u64(counts.size());
+    println_i64(counts.get_or(hash_str("the"), 0));
+    println_i64(counts.get_or(hash_str("fox"), 0));
+    println_i64(counts.get_or(hash_str("cat"), 0));
+    counts.free();
+    return 0;
+}

@@ -1,0 +1,23 @@
+type Vec2 = struct {
+    x: i64,
+    y: i64,
+};
+
+let mut g_scale: i64 = 10;
+
+fn scale_point(p: Vec2) -> Vec2 {
+    return Vec2 { x: p.x * g_scale, y: p.y * g_scale };
+}
+
+fn bump_scale(d: i64) -> i64 {
+    g_scale += d;
+    return g_scale;
+}
+
+fn sum_slice<T>(s: []T) -> T {
+    let mut acc: T = 0 as T;
+    for i in 0..s.len {
+        acc += s[i];
+    }
+    return acc;
+}

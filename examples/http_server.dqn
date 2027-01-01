@@ -1,0 +1,31 @@
+import "std/io.dqn";
+import "std/net.dqn";
+import "std/str.dqn";
+import "std/strbuf.dqn";
+
+fn main(argc: i64, argv: **u8) -> i32 {
+    let mut port: i64 = 8080;
+    if argc >= 2 {
+        port = parse_i64(argv[1]);
+    }
+    let listener: i32 = net_listen(port as u16, 32);
+    if listener < 0 {
+        eprintln("http_server: cannot listen");
+        return 1;
+    }
+    println("http_server: listening");
+    loop {
+        let conn: i32 = net_accept(listener);
+        if conn < 0 {
+            continue;
+        }
+        let mut req: [u8; 2048] = [0; 2048];
+        net_read(conn, &req[0], 2047);
+        let mut out: StrBuf = StrBuf.new();
+        out.append("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 22\r\nConnection: close\r\n\r\nhello from daqn server");
+        net_write(conn, out.cstr(), out.len());
+        out.free();
+        net_close(conn);
+    }
+    return 0;
+}

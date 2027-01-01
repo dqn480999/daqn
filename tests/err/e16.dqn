@@ -1,0 +1,2 @@
+class C { v: i64, fn set(self, x: i64) -> void { self.v = x; } }
+fn main() -> i32 { let c: C = C { v: 1 }; c.set(2); return 0; }

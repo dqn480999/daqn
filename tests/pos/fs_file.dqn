@@ -1,0 +1,48 @@
+import "std/io.dqn";
+import "std/fs.dqn";
+
+fn main(argc: i64, argv: **u8) -> i32 {
+    if argc < 2 {
+        eprintln("need path");
+        return 1;
+    }
+    let mut f: File = File.open_write(argv[1]);
+    if !f.ok() {
+        eprintln("cannot open for write");
+        return 1;
+    }
+    let w: i64 = f.write_str("line one\nline two\n");
+    println_i64(w);
+    f.close();
+    let mut g: File = File.open_read(argv[1]);
+    if !g.ok() {
+        eprintln("cannot open for read");
+        return 1;
+    }
+    println_i64(g.size());
+    let mut buf: [u8; 64] = [0; 64];
+    let n: i64 = g.read(&buf[0], 63);
+    println_i64(n);
+    println(&buf[0]);
+    let pos: i64 = g.seek(5, 0);
+    println_i64(pos);
+    let n2: i64 = g.read(&buf[0], 3);
+    buf[n2 as u64] = 0;
+    println(&buf[0]);
+    g.close();
+    let mut a: File = File.open_append(argv[1]);
+    a.write_str("tail\n");
+    a.close();
+    let mut h: File = File.open_read(argv[1]);
+    println_i64(h.size());
+    let size: i64 = h.size();
+    let mut whole: [u8; 16] = [0; 16];
+    let nr: i64 = h.read(&whole[0], 16);
+    whole[nr as u64] = 0;
+    print("len=");
+    println_i64(nr);
+    h.close();
+    let bad: File = File.open_read("/nonexistent/daqn/file");
+    println_i64(bad.ok() as i64);
+    return 0;
+}

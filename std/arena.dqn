@@ -1,0 +1,72 @@
+import "std/mem.dqn";
+
+class Arena {
+    buf: *u8,
+    cap: u64,
+    offset: u64,
+
+    fn new(capacity: u64) -> Arena {
+        let mut p: *u8 = null;
+        if capacity > 0 {
+            p = malloc(capacity);
+        }
+        return Arena { buf: p, cap: capacity, offset: 0 };
+    }
+
+    fn alloc(self, size: u64, align: u64) -> *u8 {
+        if self.buf == null {
+            return null;
+        }
+        let mut a: u64 = align;
+        if a == 0 {
+            a = 1;
+        }
+        let mut off: u64 = self.offset;
+        let rem: u64 = off % a;
+        if rem != 0 {
+            off += a - rem;
+        }
+        if off > self.cap || size > self.cap - off {
+            return null;
+        }
+        let p: *u8 = self.buf + off;
+        self.offset = off + size;
+        return p;
+    }
+
+    fn alloc_zero(self, size: u64, align: u64) -> *u8 {
+        let p: *u8 = self.alloc(size, align);
+        if p != null {
+            memset(p, 0, size);
+        }
+        return p;
+    }
+
+    fn reset(self) -> void {
+        self.offset = 0;
+    }
+
+    fn used(self) const -> u64 {
+        return self.offset;
+    }
+
+    fn capacity(self) const -> u64 {
+        return self.cap;
+    }
+
+    fn remaining(self) const -> u64 {
+        if self.offset >= self.cap {
+            return 0;
+        }
+        return self.cap - self.offset;
+    }
+
+    fn free(self) -> void {
+        if self.buf != null {
+            free(self.buf);
+        }
+        self.buf = null;
+        self.cap = 0;
+        self.offset = 0;
+    }
+}

@@ -1,0 +1,34 @@
+import "std/io.dqn";
+import "std/fs.dqn";
+
+fn main(argc: i64, argv: **u8) -> i32 {
+    if argc < 3 {
+        eprintln("usage: file_copy <source> <destination>");
+        return 1;
+    }
+    let mut src: File = File.open_read(argv[1]);
+    if !src.ok() {
+        eprintln("file_copy: cannot open source");
+        return 1;
+    }
+    let mut dst: File = File.open_write(argv[2]);
+    if !dst.ok() {
+        eprintln("file_copy: cannot open destination");
+        src.close();
+        return 1;
+    }
+    let mut buf: [u8; 4096] = [0; 4096];
+    let mut total: i64 = 0;
+    loop {
+        let n: i64 = src.read(&buf[0], 4096);
+        if n <= 0 {
+            break;
+        }
+        dst.write(&buf[0], n as u64);
+        total += n;
+    }
+    src.close();
+    dst.close();
+    println_i64(total);
+    return 0;
+}

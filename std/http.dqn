@@ -1,0 +1,104 @@
+import "std/net.dqn";
+import "std/bytes.dqn";
+import "std/str.dqn";
+import "std/strbuf.dqn";
+
+fn http_status(resp: []u8) -> i32 {
+    if resp.len < 12 {
+        return -1;
+    }
+    let mut i: i64 = 0;
+    while i < resp.len && resp[i] != 32 {
+        i += 1;
+    }
+    if i >= resp.len {
+        return -1;
+    }
+    i += 1;
+    let mut status: i32 = 0;
+    let mut digits: i64 = 0;
+    while i < resp.len && digits < 3 && resp[i] >= 48 && resp[i] <= 57 {
+        status = status * 10 + (resp[i] - 48) as i32;
+        i += 1;
+        digits += 1;
+    }
+    if digits != 3 {
+        return -1;
+    }
+    return status;
+}
+
+fn http_header_end(resp: []u8) -> i64 {
+    let mut i: i64 = 0;
+    while i + 3 < resp.len {
+        if resp[i] == 13 && resp[i + 1] == 10 && resp[i + 2] == 13 && resp[i + 3] == 10 {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn http_body(resp: []u8) -> []u8 {
+    let h: i64 = http_header_end(resp);
+    if h < 0 {
+        return resp[resp.len..resp.len];
+    }
+    return resp[h + 4..resp.len];
+}
+
+fn http_bb_append(buf: *StrBuf, s: *u8) -> void {
+    buf.append(s);
+}
+
+fn http_request(method: *u8, host: *u8, port: u16, path: *u8, content_type: *u8, body: *u8, resp: *ByteBuf) -> i32 {
+    let fd: i32 = net_connect_host(host, port);
+    if fd < 0 {
+        return -1;
+    }
+    let mut req: StrBuf = StrBuf.new();
+    http_bb_append(&req, method);
+    http_bb_append(&req, " ");
+    http_bb_append(&req, path);
+    http_bb_append(&req, " HTTP/1.1\r\nHost: ");
+    http_bb_append(&req, host);
+    http_bb_append(&req, "\r\nConnection: close\r\nUser-Agent: daqn/0.21\r\nAccept: */*\r\n");
+    if body != null {
+        let blen: i64 = str_length(body) as i64;
+        if content_type != null {
+            http_bb_append(&req, "Content-Type: ");
+            http_bb_append(&req, content_type);
+            http_bb_append(&req, "\r\n");
+        }
+        http_bb_append(&req, "Content-Length: ");
+        req.append_i64(blen);
+        http_bb_append(&req, "\r\n");
+    }
+    http_bb_append(&req, "\r\n");
+    if body != null {
+        req.append(body);
+    }
+    net_write(fd, req.cstr(), req.len() as u64);
+    req.free();
+    let mut buf: [u8; 4096] = [0; 4096];
+    loop {
+        let n: i64 = net_read(fd, &buf[0], 4096);
+        if n <= 0 {
+            break;
+        }
+        resp.append(&buf[0], n);
+    }
+    net_close(fd);
+    if resp.len() <= 0 {
+        return -1;
+    }
+    return http_status(resp.slice(0, resp.len()));
+}
+
+fn http_get(host: *u8, port: u16, path: *u8, resp: *ByteBuf) -> i32 {
+    return http_request("GET", host, port, path, null, null, resp);
+}
+
+fn http_post(host: *u8, port: u16, path: *u8, content_type: *u8, body: *u8, resp: *ByteBuf) -> i32 {
+    return http_request("POST", host, port, path, content_type, body, resp);
+}

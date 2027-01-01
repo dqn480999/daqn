@@ -1,0 +1,52 @@
+extern fn getenv(name: *u8) -> *u8;
+extern fn setenv(name: *u8, value: *u8, overwrite: i32) -> i32;
+extern fn unsetenv(name: *u8) -> i32;
+extern fn getpid() -> i32;
+extern fn exit(code: i32) -> void;
+extern fn system(cmd: *u8) -> i32;
+extern fn getcwd(buf: *u8, size: u64) -> *u8;
+extern fn chdir(path: *u8) -> i32;
+
+fn env_get(name: *u8) -> *u8 {
+    return getenv(name);
+}
+
+fn env_or(name: *u8, fallback: *u8) -> *u8 {
+    let v: *u8 = getenv(name);
+    if v == null {
+        return fallback;
+    }
+    return v;
+}
+
+fn env_set(name: *u8, value: *u8) -> bool {
+    return setenv(name, value, 1) == 0;
+}
+
+fn env_unset(name: *u8) -> bool {
+    return unsetenv(name) == 0;
+}
+
+fn env_has(name: *u8) -> bool {
+    return getenv(name) != null;
+}
+
+fn process_id() -> i64 {
+    return getpid() as i64;
+}
+
+fn process_exit(code: i32) -> void {
+    exit(code);
+}
+
+fn run_command(cmd: *u8) -> i32 {
+    return system(cmd);
+}
+
+fn current_dir(buf: *u8, cap: u64) -> bool {
+    return getcwd(buf, cap) != null;
+}
+
+fn change_dir(path: *u8) -> bool {
+    return chdir(path) == 0;
+}

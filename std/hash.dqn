@@ -1,0 +1,172 @@
+import "std/mem.dqn";
+
+fn hash_i64(key: i64) -> u64 {
+    let mut x: u64 = key as u64;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EB;
+    x = x ^ (x >> 31);
+    return x;
+}
+
+class HashMap {
+    keys: *i64,
+    vals: *i64,
+    state: *u8,
+    cap: u64,
+    count: u64,
+    filled: u64,
+
+    fn new() -> HashMap {
+        return HashMap.with_capacity(16);
+    }
+
+    fn with_capacity(capacity: u64) -> HashMap {
+        let mut c: u64 = 16;
+        while c < capacity {
+            c = c * 2;
+        }
+        let k: *i64 = calloc(c, 8) as *i64;
+        let v: *i64 = calloc(c, 8) as *i64;
+        let s: *u8 = calloc(c, 1) as *u8;
+        return HashMap { keys: k, vals: v, state: s, cap: c, count: 0, filled: 0 };
+    }
+
+    fn insert_raw(self, key: i64, value: i64) -> void {
+        let mask: u64 = self.cap - 1;
+        let mut i: u64 = hash_i64(key) & mask;
+        let mut first_del: u64 = self.cap;
+        loop {
+            let st: u8 = self.state[i];
+            if st == 0 {
+                let mut pos: u64 = i;
+                if first_del != self.cap {
+                    pos = first_del;
+                }
+                self.keys[pos] = key;
+                self.vals[pos] = value;
+                if self.state[pos] != 1 {
+                    self.filled += 1;
+                }
+                self.state[pos] = 1;
+                self.count += 1;
+                return;
+            }
+            if st == 1 {
+                if self.keys[i] == key {
+                    self.vals[i] = value;
+                    return;
+                }
+            } else if first_del == self.cap {
+                first_del = i;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    fn grow(self) -> void {
+        let old_keys: *i64 = self.keys;
+        let old_vals: *i64 = self.vals;
+        let old_state: *u8 = self.state;
+        let old_cap: u64 = self.cap;
+        let new_cap: u64 = old_cap * 2;
+        self.keys = calloc(new_cap, 8) as *i64;
+        self.vals = calloc(new_cap, 8) as *i64;
+        self.state = calloc(new_cap, 1) as *u8;
+        self.cap = new_cap;
+        self.count = 0;
+        self.filled = 0;
+        let mut i: u64 = 0;
+        while i < old_cap {
+            if old_state[i] == 1 {
+                self.insert_raw(old_keys[i], old_vals[i]);
+            }
+            i += 1;
+        }
+        free(old_keys as *u8);
+        free(old_vals as *u8);
+        free(old_state as *u8);
+    }
+
+    fn put(self, key: i64, value: i64) -> bool {
+        if (self.filled + 1) * 4 >= self.cap * 3 {
+            self.grow();
+        }
+        let before: u64 = self.count;
+        self.insert_raw(key, value);
+        return self.count != before;
+    }
+
+    fn find(self, key: i64) -> u64 {
+        let mask: u64 = self.cap - 1;
+        let mut i: u64 = hash_i64(key) & mask;
+        loop {
+            let st: u8 = self.state[i];
+            if st == 0 {
+                return self.cap;
+            }
+            if st == 1 && self.keys[i] == key {
+                return i;
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    fn has(self, key: i64) const -> bool {
+        return self.find(key) != self.cap;
+    }
+
+    fn get(self, key: i64, out: *i64) -> bool {
+        let idx: u64 = self.find(key);
+        if idx == self.cap {
+            return false;
+        }
+        *out = self.vals[idx];
+        return true;
+    }
+
+    fn get_or(self, key: i64, fallback: i64) const -> i64 {
+        let idx: u64 = self.find(key);
+        if idx == self.cap {
+            return fallback;
+        }
+        return self.vals[idx];
+    }
+
+    fn remove(self, key: i64) -> bool {
+        let idx: u64 = self.find(key);
+        if idx == self.cap {
+            return false;
+        }
+        self.state[idx] = 2;
+        self.count -= 1;
+        return true;
+    }
+
+    fn size(self) const -> u64 {
+        return self.count;
+    }
+
+    fn capacity(self) const -> u64 {
+        return self.cap;
+    }
+
+    fn clear(self) -> void {
+        memset(self.state, 0, self.cap);
+        self.count = 0;
+        self.filled = 0;
+    }
+
+    fn free(self) -> void {
+        if self.keys != null {
+            free(self.keys as *u8);
+            free(self.vals as *u8);
+            free(self.state as *u8);
+        }
+        self.keys = null;
+        self.vals = null;
+        self.state = null;
+        self.cap = 0;
+        self.count = 0;
+        self.filled = 0;
+    }
+}
