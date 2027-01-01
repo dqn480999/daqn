@@ -36,25 +36,34 @@
 - `tests/pos/selfhost_cli.dqn`
 - `tests/pos/selfhost_codegen.dqn`
 - `tests/pos/selfhost_selfcheck.dqn`
+- `tests/pos/selfhost_pipeline.dqn`
+- `tests/pos/selfhost_cli.dqn`
 - общий журнал и целевой файл: `selfhost/CHAT.md`, `selfhost/e2e_test.dqn`
 
 ## Текущий результат
 
 `selfhost/codegen.dqn` компилирует `selfhost/e2e_test.dqn` (`add`, `main`) в
-ELF64-объект (`/tmp/daqn_selfhost_e2e.o` в тесте); после линковки `cc`
-исполняемый файл возвращает 42. `selfhost/selfcheck.dqn` читает и прогоняет
-parse+sema по `lexer.dqn`, `ast.dqn`, `parser.dqn`, `sema.dqn`, `x64.dqn`,
-`elf.dqn`, `driver.dqn`, `codegen.dqn`: 8/8 проходят. Парсер принимает
-ключевые слова как идентификаторы в позициях имён (как C++-парсер).
+ELF64-объект; после линковки `cc` исполняемый файл возвращает 42. Через
+`driver.compile_file` + `codegen` + `cc` успешно собираются и дают верный
+вывод `hello`, `arith`, `classes`, `interfaces`, `generics`, `vec_generic`,
+`tagged_enums`, `closure_capture`, `abstract_methods`, `inheritance`,
+`virtual_methods`, `defer`, `match_ranges`, `floats_basic`,
+`function_pointers`, `registers_lowlevel`, `slices`, `vec`, `stdlib`,
+`bigint`, `math_precision` и другие. `selfhost/selfcheck.dqn` проходит
+parse+sema по всем 8 исходникам `selfhost/*.dqn`. `selfhost/pipeline_check.dqn`
+на 24 файлах даёт 23/24 (остался `lambdas.dqn`: selfhost Sema не считает
+fn-литерал константой в глобальном инициализаторе). `selfhost/driver_cli.dqn`
+и `selfhost/selfhost_main.dqn` реализуют self-host CLI `check`/`build`/`obj`;
+он уже собран текущим daqn и компилирует `e2e_test.dqn` в рабочий бинарник.
 - инструменты: `tests/tools/run.sh` (`daqn test`, `-g`, `.debug_line`).
 
 ## Что осталось
 
-- Полная интеграция `driver_cli` + `codegen` (команда `build`, линковка через
-  `cc`, установка `daqn`), расширение codegen (defer на break/continue,
-  interface upcast, глобальные статические инициализаторы, оптимизации),
-  покрытие большего числа инструкций/директив в x64.
-- Устранение ограничений Sema/codegen, выявленных при компиляции более
-  крупных программ (вложенные захваты, generics и т.д.).
+- Исправить в selfhost Sema: `ExprKind.Lambda` как константа в глобальных
+  инициализаторах/default-параметрах (`lambdas.dqn`), interface upcast
+  `I2 -> I1`, per-FuncInfo значения `sizeof`/`offset_of` для generic-инстансов.
+- Расширять codegen/x64 до компиляции всех `selfhost/*.dqn` и stdlib
+  (bootstrap); глобальные инициализаторы пока выполняются в runtime
+  `__cg_init`, оптимизаций нет.
 - Bootstrap: собрать self-hosted версию компилятора текущим daqn, затем
   самосборка (`daqn` собирает `daqn`, результаты совпадают на тестах).

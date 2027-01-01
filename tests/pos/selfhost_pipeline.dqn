@@ -1,0 +1,6 @@
+import "../../selfhost/pipeline_check.dqn";
+
+fn main() -> i32 {
+    pipeline_check();
+    return 0;
+}

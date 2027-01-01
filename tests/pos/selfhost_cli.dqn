@@ -1,6 +1,9 @@
 import "std/io.dqn";
 import "std/args.dqn";
+import "std/str.dqn";
+import "std/path.dqn";
 import "std/fileio.dqn";
+import "std/process.dqn";
 import "../../selfhost/driver_cli.dqn";
 
 fn run_case(tag: *u8, argc: i32, argv: **u8) -> void {
@@ -12,16 +15,23 @@ fn run_case(tag: *u8, argc: i32, argv: **u8) -> void {
     print("\n");
 }
 
+fn read_rc_file(path: *u8) -> i64 {
+    let mut s: String = file_read_string(path);
+    let v: i64 = parse_i64(s.cstr());
+    s.free();
+    return v;
+}
+
 fn main() -> i32 {
     let mut a1: [*u8; 3] = ["prog", "check", "selfhost/e2e_test.dqn"];
     run_case("check_ok", 3, &a1[0]);
 
-    let badp: *u8 = "/tmp/daqn_cli_fixture_bad.dqn";
-    file_write_cstr(badp, "fn f() -> i64 { return nope; }\n");
     file_write_cstr("/tmp/daqn_cli_fixture_extra.dqn", "fn extra() -> i64 { return 7; }\n");
     let mut am: [*u8; 4] = ["prog", "check", "selfhost/e2e_test.dqn", "/tmp/daqn_cli_fixture_extra.dqn"];
     run_case("check_multi", 4, &am[0]);
 
+    let badp: *u8 = "/tmp/daqn_cli_fixture_bad.dqn";
+    file_write_cstr(badp, "fn f() -> i64 { return nope; }\n");
     let mut a2: [*u8; 3] = ["prog", "check", "/tmp/daqn_cli_fixture_bad.dqn"];
     run_case("check_sema_error", 3, &a2[0]);
 
@@ -50,8 +60,6 @@ fn main() -> i32 {
     run_case("version", 2, &a9[0]);
     let mut a10: [*u8; 2] = ["prog", "frobnicate"];
     run_case("unknown_command", 2, &a10[0]);
-    let mut a11: [*u8; 2] = ["prog", "build"];
-    run_case("build_stub", 2, &a11[0]);
     let mut a12: [*u8; 1] = ["prog"];
     run_case("no_args", 1, &a12[0]);
 
@@ -61,5 +69,35 @@ fn main() -> i32 {
     print("rc=");
     print_i64(rc2 as i64);
     print("\n");
+
+    let mut ab: [*u8; 5] = ["prog", "build", "selfhost/e2e_test.dqn", "-o", "/tmp/daqn_sh_e2e"];
+    run_case("build_e2e", 5, &ab[0]);
+    run_command("/tmp/daqn_sh_e2e; echo $? > /tmp/daqn_sh_e2e.rc");
+    print("e2e_rc=");
+    print_i64(read_rc_file("/tmp/daqn_sh_e2e.rc"));
+    print("\n");
+
+    let mut ae: [*u8; 7] = ["prog", "build", "selfhost/e2e_test.dqn", "--emit-obj", "/tmp/daqn_sh_e2e_emit.o", "-o", "/tmp/daqn_sh_e2e_emit"];
+    run_case("build_emit_obj", 7, &ae[0]);
+    print("emit_obj_exists=");
+    print_bool(path_exists("/tmp/daqn_sh_e2e_emit.o"));
+    print("\n");
+    run_command("/tmp/daqn_sh_e2e_emit; echo $? > /tmp/daqn_sh_e2e_emit.rc");
+    print("e2e_emit_rc=");
+    print_i64(read_rc_file("/tmp/daqn_sh_e2e_emit.rc"));
+    print("\n");
+
+    let mut ao: [*u8; 5] = ["prog", "obj", "selfhost/e2e_test.dqn", "-o", "/tmp/daqn_sh_e2e.o"];
+    run_case("obj_e2e", 5, &ao[0]);
+    print("obj_exists=");
+    print_bool(path_exists("/tmp/daqn_sh_e2e.o"));
+    print("\n");
+
+    let mut abad: [*u8; 5] = ["prog", "build", "/tmp/daqn_cli_fixture_bad.dqn", "-o", "/tmp/daqn_sh_bad"];
+    run_case("build_sema_error", 5, &abad[0]);
+    let mut an: [*u8; 4] = ["prog", "build", "-o", "/tmp/daqn_sh_bad"];
+    run_case("build_no_input", 4, &an[0]);
+    let mut au: [*u8; 4] = ["prog", "build", "selfhost/e2e_test.dqn", "--nope"];
+    run_case("build_unknown_option", 4, &au[0]);
     return 0;
 }

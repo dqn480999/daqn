@@ -1,0 +1,5 @@
+import "selfhost/driver_cli.dqn";
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    return run_cli(argc, argv);
+}

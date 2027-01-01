@@ -4,7 +4,7 @@
 Компилятор написан на C++17, не использует внешний ассемблер и сам
 генерирует машинный код и ELF64-объекты.
 
-Версия: 0.49.0.
+Версия: 0.50.0.
 
 ## Документация
 
@@ -106,7 +106,10 @@
   `selfhost/CHAT.md` и целевой интеграционный файл `selfhost/e2e_test.dqn`
   (см. `docs/SELFHOST.md`). Self-hosted pipeline уже компилирует
   `e2e_test.dqn` в ELF-объект и после линковки даёт рабочий код возврата 42,
-  а selfcheck проводит parse+sema по всем 8 исходникам `selfhost/*.dqn`.
+  self-host CLI (`selfhost/driver_cli.dqn` + `selfhost/selfhost_main.dqn`)
+  умеет `check`/`build`/`obj` и линковать через `cc`; selfcheck проводит
+  parse+sema по всем 8 исходникам `selfhost/*.dqn`, а `pipeline_check`
+  прогоняет driver+codegen по 24 реальным программам (23/24).
 - Инструменты разработки: команда `daqn test` (запуск программ с `main` или
   синтез обвязки для `test_*`, фильтр, `std/test`), отладочная информация
   `-g`/`--debug` (`.loc` и DWARF `.debug_line` в ELF-объектах и исполняемых
@@ -245,9 +248,9 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 
 ## Тесты и примеры
 
-`make test` запускает `tests/run.sh`. Всего 196 тестов:
+`make test` запускает `tests/run.sh`. Всего 197 тестов:
 
-- 89 позитивных программ в `tests/pos`;
+- 90 позитивных программ в `tests/pos`;
 - 5 freestanding-программ в `tests/fs`;
 - 87 негативных тестов диагностики в `tests/err`;
 - 11 специальных проверок: связка с C, несколько объектных файлов, несколько

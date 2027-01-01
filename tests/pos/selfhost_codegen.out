@@ -1,7 +1,7 @@
 [ok] read e2e_test.dqn
 == e2e_test.dqn ==
 [ok] codegen e2e ok
-listing bytes: 769
+listing bytes: 775
 text bytes: 123
 object bytes: 984
 [ok] listing has add label
@@ -37,6 +37,43 @@ linked e2e exit code: 42
 [ok] globals floats externs
 [ok] defer and syscall
 [ok] switch match ranges
+== real programs ==
+e2e_test size=984 hash=3606147486584931295
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+hello size=5672 hash=2954282563748468116
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+arith size=10616 hash=17619816399916176823
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+classes size=7680 hash=6565421483601876289
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+interfaces size=15200 hash=4823451329751399160
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+generics size=18032 hash=14664345892570156046
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+vec_generic size=42056 hash=9717027881769782936
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+tagged_enums size=14584 hash=11853324468909751746
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
+closure_capture size=9840 hash=13317844208119946585
+[ok] real save
+[ok] real ELF/symbols
+[ok] real link+run
 [ok] sema error propagated
 [ok] unsupported asm16 reported
 ALL OK

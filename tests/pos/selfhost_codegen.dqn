@@ -3,6 +3,7 @@ import "std/fs.dqn";
 import "std/string.dqn";
 import "std/fileio.dqn";
 import "std/process.dqn";
+import "../../selfhost/driver.dqn";
 import "../../selfhost/codegen.dqn";
 
 let mut checks_failed: i64 = 0;
@@ -163,6 +164,174 @@ fn parse_rc_file(path: *u8) -> i64 {
     return val;
 }
 
+fn hash_bytes(b: []u8) -> u64 {
+    let mut h: u64 = 14695981039346656037;
+    let mut i: i64 = 0;
+    while i < b.len {
+        h = h ^ (b[i] as u64);
+        h = h * 1099511628211;
+        i += 1;
+    }
+    return h;
+}
+
+fn pick_rel_path(rel: *u8, buf: *String) -> bool {
+    if file_read_string_checked(rel, buf) {
+        return true;
+    }
+    let mut alt: String = String.new();
+    alt.push_str("../../");
+    alt.push_str(rel);
+    let ok: bool = file_read_string_checked(alt.cstr(), buf);
+    return ok;
+}
+
+fn find_path(rel: *u8, out: *String) -> bool {
+    let mut f: File = File.open_read(rel);
+    if f.ok() {
+        f.close();
+        out.set(rel);
+        return true;
+    }
+    let mut alt: String = String.new();
+    alt.push_str("../../");
+    alt.push_str(rel);
+    let mut f2: File = File.open_read(alt.cstr());
+    if f2.ok() {
+        f2.close();
+        out.set(alt.cstr());
+        return true;
+    }
+    return false;
+}
+
+fn parse_ints_file(path: *u8, a: *i64, b: *i64) -> void {
+    let mut s: String = file_read_string(path);
+    let d: []u8 = s.slice(0, s.len());
+    let mut i: i64 = 0;
+    while i < d.len && (d[i] == 32 || d[i] == 10 || d[i] == 13 || d[i] == 9) {
+        i += 1;
+    }
+    let mut n1: i64 = 0;
+    while i < d.len && d[i] >= 48 && d[i] <= 57 {
+        n1 = n1 * 10 + ((d[i] - 48) as i64);
+        i += 1;
+    }
+    while i < d.len && (d[i] == 32 || d[i] == 10 || d[i] == 13 || d[i] == 9) {
+        i += 1;
+    }
+    let mut n2: i64 = 0;
+    while i < d.len && d[i] >= 48 && d[i] <= 57 {
+        n2 = n2 * 10 + ((d[i] - 48) as i64);
+        i += 1;
+    }
+    *a = n1;
+    *b = n2;
+    s.free();
+}
+
+fn check_real_program(name: *u8, rel: *u8, out_rel: *u8, want_rc: i64) -> void {
+    let mut prog_path: String = String.new();
+    if !find_path(rel, &prog_path) {
+        print("missing source ");
+        println(name);
+        check(name, false);
+        return;
+    }
+    let mut dr: DriverResult = compile_file(prog_path.cstr());
+    if !dr.ok {
+        print("driver failed for ");
+        println(name);
+        driver_print_diagnostics(dr);
+        check(name, false);
+        return;
+    }
+    let mut cg: CodegenResult = codegen(dr.prog, &dr.sema);
+    if !cg.ok {
+        print("codegen failed for ");
+        print(name);
+        print(": ");
+        println(cg.message.cstr());
+        check(name, false);
+        return;
+    }
+    let ob: []u8 = cg.object_slice();
+    let h: u64 = hash_bytes(ob);
+    print(name);
+    print(" size=");
+    print_i64(cg.object_len());
+    print(" hash=");
+    println_u64(h);
+    let mut opath: String = String.new();
+    opath.push_str("/tmp/daqn_cg_");
+    opath.push_str(name);
+    opath.push_str(".o");
+    let saved: bool = cg.save_object(opath.cstr());
+    check("real save", saved);
+    let s_text: i64 = find_section(ob, ".text");
+    let s_sym: i64 = find_section(ob, ".symtab");
+    let s_str: i64 = find_section(ob, ".strtab");
+    let e_main: i64 = sym_entry_off(ob, s_sym, s_str, "main");
+    check("real ELF/symbols", s_text > 0 && s_sym > 0 && s_str > 0 && e_main > 0 && h != 0 && cg.object_len() > 64);
+    let mut exe: String = String.new();
+    exe.push_str("/tmp/daqn_cg_");
+    exe.push_str(name);
+    let mut outf: String = String.new();
+    outf.push_str("/tmp/daqn_cg_");
+    outf.push_str(name);
+    outf.push_str(".out");
+    let mut resf: String = String.new();
+    resf.push_str("/tmp/daqn_cg_");
+    resf.push_str(name);
+    resf.push_str(".res");
+    let mut exp_path: String = String.new();
+    if want_rc == 0 {
+        if !find_path(out_rel, &exp_path) {
+            print("missing expected output for ");
+            println(name);
+            check(name, false);
+            return;
+        }
+    }
+    let mut cmd: String = String.new();
+    cmd.push_str("rm -f ");
+    cmd.push_str(resf.cstr());
+    cmd.push_str("; cc -o ");
+    cmd.push_str(exe.cstr());
+    cmd.push_str(" ");
+    cmd.push_str(opath.cstr());
+    cmd.push_str(" && ");
+    cmd.push_str(exe.cstr());
+    cmd.push_str(" > ");
+    cmd.push_str(outf.cstr());
+    cmd.push_str(" 2>/dev/null; r=$?; ");
+    if want_rc == 0 {
+        cmd.push_str("cmp -s ");
+        cmd.push_str(outf.cstr());
+        cmd.push_str(" ");
+        cmd.push_str(exp_path.cstr());
+        cmd.push_str("; pass=$?; echo \"$r $pass\" > ");
+    } else {
+        cmd.push_str("echo \"$r 0\" > ");
+    }
+    cmd.push_str(resf.cstr());
+    cmd.push_str(" 2>/dev/null");
+    let st: i32 = run_command(cmd.cstr());
+    let mut got_rc: i64 = -1;
+    let mut cmp_rc: i64 = -1;
+    parse_ints_file(resf.cstr(), &got_rc, &cmp_rc);
+    let okrun: bool = got_rc == want_rc && cmp_rc == 0;
+    if !okrun {
+        print("run mismatch ");
+        print(name);
+        print(" got rc=");
+        print_i64(got_rc);
+        print(" cmp=");
+        println_i64(cmp_rc);
+    }
+    check("real link+run", okrun);
+}
+
 fn main() -> i32 {
     let mut src: String = String.new();
     let mut path: *u8 = "selfhost/e2e_test.dqn";
@@ -292,6 +461,17 @@ fn main() -> i32 {
     check_compile("switch match ranges",
         "fn main() -> i32 { let x: i64 = 5; match x { 1 => { return 1; } 4..6 => { return 42; } else => { return 0; } } }\n",
         "cmpq");
+
+    println("== real programs ==");
+    check_real_program("e2e_test", "selfhost/e2e_test.dqn", "", 42);
+    check_real_program("hello", "tests/pos/hello.dqn", "tests/pos/hello.out", 0);
+    check_real_program("arith", "tests/pos/arith.dqn", "tests/pos/arith.out", 0);
+    check_real_program("classes", "tests/pos/classes.dqn", "tests/pos/classes.out", 0);
+    check_real_program("interfaces", "tests/pos/interfaces.dqn", "tests/pos/interfaces.out", 0);
+    check_real_program("generics", "tests/pos/generics.dqn", "tests/pos/generics.out", 0);
+    check_real_program("vec_generic", "tests/pos/vec_generic.dqn", "tests/pos/vec_generic.out", 0);
+    check_real_program("tagged_enums", "tests/pos/tagged_enums.dqn", "tests/pos/tagged_enums.out", 0);
+    check_real_program("closure_capture", "tests/pos/closure_capture.dqn", "tests/pos/closure_capture.out", 0);
 
     let mut bad: CodegenResult = generate_source("fn main() -> i32 { return missing; }\n");
     let mut badn: i64 = 0;

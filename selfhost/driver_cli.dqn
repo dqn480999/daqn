@@ -1,6 +1,12 @@
 import "std/io.dqn";
 import "std/args.dqn";
+import "std/str.dqn";
+import "std/strbuf.dqn";
+import "std/process.dqn";
 import "selfhost/driver.dqn";
+import "selfhost/codegen.dqn";
+
+extern fn unlink(path: *u8) -> i32;
 
 fn driver_cli_version() -> *u8 {
     return "daqn-selfhost 0.1.0";
@@ -11,12 +17,16 @@ fn driver_cli_print_help() -> void {
     print("\n");
     print("usage:\n");
     print("  daqn check <file.dqn> [more.dqn] [-I dir]...\n");
-    print("  daqn build <file.dqn> [more.dqn] [-I dir]...\n");
+    print("  daqn build <file.dqn> [more.dqn] [-I dir]... [-o output] [--emit-obj file.o] [--protect]\n");
+    print("  daqn obj <file.dqn> [more.dqn] [-I dir]... [-o file.o]\n");
     print("  daqn --help\n");
     print("  daqn --version\n");
     print("\n");
     print("options:\n");
     print("  -I, --include <dir>   add import search directory\n");
+    print("  -o, --output <path>   output path (build default: a.out)\n");
+    print("  --emit-obj <file.o>   keep object file while linking\n");
+    print("  --protect             accepted and ignored\n");
     print("  -h, --help            show this help\n");
     print("  -V, --version         show version\n");
 }
@@ -40,12 +50,7 @@ fn driver_cli_print_summary(r: DriverResult, errors: i64) -> void {
     print(" error(s)\n");
 }
 
-fn driver_cli_handle_check(files: Vector<*u8>, includes: Vector<*u8>) -> i32 {
-    let r: DriverResult = compile_project(files, includes);
-    if r.ok {
-        driver_cli_print_summary(r, 0);
-        return 0;
-    }
+fn driver_cli_report_compile_error(r: DriverResult) -> void {
     let mut d: String = driver_diagnostics(r);
     print(d.cstr());
     d.free();
@@ -55,12 +60,316 @@ fn driver_cli_handle_check(files: Vector<*u8>, includes: Vector<*u8>) -> i32 {
         n = 1;
     }
     driver_cli_print_summary(r, n);
+}
+
+fn driver_cli_shell_quote(sb: *StrBuf, s: *u8) -> void {
+    sb.push(39);
+    let mut i: u64 = 0;
+    while s[i] != 0 {
+        if s[i] == 39 {
+            sb.append("'\\''");
+        } else {
+            sb.push(s[i]);
+        }
+        i += 1;
+    }
+    sb.push(39);
+}
+
+fn driver_cli_handle_check(files: Vector<*u8>, includes: Vector<*u8>) -> i32 {
+    let r: DriverResult = compile_project(files, includes);
+    if r.ok {
+        driver_cli_print_summary(r, 0);
+        return 0;
+    }
+    driver_cli_report_compile_error(r);
     return 1;
 }
 
+fn driver_cli_make_temp_obj() -> String {
+    let mut sb: StrBuf = StrBuf.new();
+    sb.append("/tmp/daqn_sh_");
+    sb.append_i64(process_id());
+    sb.append(".o");
+    let mut s: String = String.from_cstr(sb.cstr());
+    sb.free();
+    return s;
+}
+
+fn driver_cli_build_files(files: Vector<*u8>, includes: Vector<*u8>, output: *u8, emit_obj: *u8) -> i32 {
+    let r: DriverResult = compile_project(files, includes);
+    if !r.ok {
+        driver_cli_report_compile_error(r);
+        return 1;
+    }
+    let mut sema: SemaResult = r.sema;
+    let mut cg: CodegenResult = codegen(r.prog, &sema);
+    if !cg.ok {
+        print("error: codegen failed");
+        if cg.line > 0 {
+            print(" at line ");
+            print_i64(cg.line);
+        }
+        print(": ");
+        println(cg.message.cstr());
+        return 1;
+    }
+    let keep_obj: bool = emit_obj != null;
+    let mut objstr: String = String.new();
+    if keep_obj {
+        objstr = String.from_cstr(emit_obj);
+    } else {
+        objstr = driver_cli_make_temp_obj();
+    }
+    let objp: *u8 = objstr.cstr();
+    if !cg.save_object(objp) {
+        driver_cli_print_error("cannot write object file", objp);
+        objstr.free();
+        return 1;
+    }
+    let mut sb: StrBuf = StrBuf.new();
+    sb.append("cc -o ");
+    driver_cli_shell_quote(&sb, output);
+    sb.append(" ");
+    driver_cli_shell_quote(&sb, objp);
+    sb.append(" -lm");
+    let st: i32 = run_command(sb.cstr());
+    sb.free();
+    if !keep_obj {
+        unlink(objp);
+    }
+    if st != 0 {
+        driver_cli_print_error("link failed", output);
+        objstr.free();
+        return 1;
+    }
+    print("built: ");
+    println(output);
+    objstr.free();
+    return 0;
+}
+
 fn driver_cli_handle_build(args: *Args) -> i32 {
-    driver_cli_print_error("'build' is not implemented yet", null);
-    return 1;
+    let mut files: Vector<*u8> = Vector<*u8>.new();
+    let mut includes: Vector<*u8> = Vector<*u8>.new();
+    let mut output: *u8 = "a.out";
+    let mut emit_obj: *u8 = null;
+    let count: i64 = args.count();
+    let mut i: i64 = 1;
+    let mut end_opts: bool = false;
+    while i < count {
+        let tok: *u8 = args.get(i);
+        if !end_opts && str_eq(tok, "--") {
+            end_opts = true;
+            i += 1;
+            continue;
+        }
+        if !end_opts && (str_eq(tok, "-h") || str_eq(tok, "--help")) {
+            driver_cli_print_help();
+            return 0;
+        }
+        if !end_opts && (str_eq(tok, "-I") || str_eq(tok, "--include")) {
+            if i + 1 >= count {
+                driver_cli_print_error("option requires an argument", tok);
+                return 1;
+            }
+            includes.push(args.get(i + 1));
+            i += 2;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "--include=") {
+            let dir: *u8 = tok + 10;
+            if dir[0] == 0 {
+                driver_cli_print_error("option requires an argument", "--include");
+                return 1;
+            }
+            includes.push(dir);
+            i += 1;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "-I") && tok[2] != 0 {
+            includes.push(tok + 2);
+            i += 1;
+            continue;
+        }
+        if !end_opts && (str_eq(tok, "-o") || str_eq(tok, "--output")) {
+            if i + 1 >= count {
+                driver_cli_print_error("option requires an argument", tok);
+                return 1;
+            }
+            output = args.get(i + 1);
+            i += 2;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "--output=") {
+            let out: *u8 = tok + 9;
+            if out[0] == 0 {
+                driver_cli_print_error("option requires an argument", "--output");
+                return 1;
+            }
+            output = out;
+            i += 1;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "-o") && tok[2] != 0 {
+            output = tok + 2;
+            i += 1;
+            continue;
+        }
+        if !end_opts && str_eq(tok, "--emit-obj") {
+            if i + 1 >= count {
+                driver_cli_print_error("option requires an argument", tok);
+                return 1;
+            }
+            emit_obj = args.get(i + 1);
+            i += 2;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "--emit-obj=") {
+            let obj: *u8 = tok + 11;
+            if obj[0] == 0 {
+                driver_cli_print_error("option requires an argument", "--emit-obj");
+                return 1;
+            }
+            emit_obj = obj;
+            i += 1;
+            continue;
+        }
+        if !end_opts && str_eq(tok, "--protect") {
+            i += 1;
+            continue;
+        }
+        if !end_opts && tok[0] == 45 && tok[1] != 0 {
+            driver_cli_print_error("unknown option", tok);
+            return 1;
+        }
+        files.push(tok);
+        i += 1;
+    }
+    if files.size() == 0 {
+        driver_cli_print_error("no input files", null);
+        return 1;
+    }
+    return driver_cli_build_files(files, includes, output, emit_obj);
+}
+
+fn driver_cli_handle_obj(args: *Args) -> i32 {
+    let mut files: Vector<*u8> = Vector<*u8>.new();
+    let mut includes: Vector<*u8> = Vector<*u8>.new();
+    let mut output: *u8 = null;
+    let count: i64 = args.count();
+    let mut i: i64 = 1;
+    let mut end_opts: bool = false;
+    while i < count {
+        let tok: *u8 = args.get(i);
+        if !end_opts && str_eq(tok, "--") {
+            end_opts = true;
+            i += 1;
+            continue;
+        }
+        if !end_opts && (str_eq(tok, "-h") || str_eq(tok, "--help")) {
+            driver_cli_print_help();
+            return 0;
+        }
+        if !end_opts && (str_eq(tok, "-I") || str_eq(tok, "--include")) {
+            if i + 1 >= count {
+                driver_cli_print_error("option requires an argument", tok);
+                return 1;
+            }
+            includes.push(args.get(i + 1));
+            i += 2;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "--include=") {
+            let dir: *u8 = tok + 10;
+            if dir[0] == 0 {
+                driver_cli_print_error("option requires an argument", "--include");
+                return 1;
+            }
+            includes.push(dir);
+            i += 1;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "-I") && tok[2] != 0 {
+            includes.push(tok + 2);
+            i += 1;
+            continue;
+        }
+        if !end_opts && (str_eq(tok, "-o") || str_eq(tok, "--output")) {
+            if i + 1 >= count {
+                driver_cli_print_error("option requires an argument", tok);
+                return 1;
+            }
+            output = args.get(i + 1);
+            i += 2;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "--output=") {
+            let out: *u8 = tok + 9;
+            if out[0] == 0 {
+                driver_cli_print_error("option requires an argument", "--output");
+                return 1;
+            }
+            output = out;
+            i += 1;
+            continue;
+        }
+        if !end_opts && str_starts_with(tok, "-o") && tok[2] != 0 {
+            output = tok + 2;
+            i += 1;
+            continue;
+        }
+        if !end_opts && tok[0] == 45 && tok[1] != 0 {
+            driver_cli_print_error("unknown option", tok);
+            return 1;
+        }
+        files.push(tok);
+        i += 1;
+    }
+    if files.size() == 0 {
+        driver_cli_print_error("no input files", null);
+        return 1;
+    }
+    let mut objstr: String = String.new();
+    if output != null {
+        objstr = String.from_cstr(output);
+    } else {
+        let mut stem: String = path_stem(files.get(0));
+        let mut sb: StrBuf = StrBuf.new();
+        sb.append(stem.cstr());
+        sb.append(".o");
+        objstr = String.from_cstr(sb.cstr());
+        sb.free();
+        stem.free();
+    }
+    let r: DriverResult = compile_project(files, includes);
+    if !r.ok {
+        driver_cli_report_compile_error(r);
+        objstr.free();
+        return 1;
+    }
+    let mut sema: SemaResult = r.sema;
+    let mut cg: CodegenResult = codegen(r.prog, &sema);
+    if !cg.ok {
+        print("error: codegen failed");
+        if cg.line > 0 {
+            print(" at line ");
+            print_i64(cg.line);
+        }
+        print(": ");
+        println(cg.message.cstr());
+        objstr.free();
+        return 1;
+    }
+    if !cg.save_object(objstr.cstr()) {
+        driver_cli_print_error("cannot write object file", objstr.cstr());
+        objstr.free();
+        return 1;
+    }
+    print("object: ");
+    println(objstr.cstr());
+    objstr.free();
+    return 0;
 }
 
 fn driver_cli_handle_check_args(args: *Args) -> i32 {
@@ -139,6 +448,9 @@ fn run_cli_args(args: *Args) -> i32 {
     }
     if str_eq(cmd, "build") {
         return driver_cli_handle_build(args);
+    }
+    if str_eq(cmd, "obj") {
+        return driver_cli_handle_obj(args);
     }
     driver_cli_print_error("unknown command", cmd);
     return 1;

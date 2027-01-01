@@ -1,0 +1,99 @@
+selfhost pipeline check
+PASS selfhost/e2e_test.dqn read ok
+PASS selfhost/e2e_test.dqn driver ok
+PASS selfhost/e2e_test.dqn codegen ok bytes=984
+PASS selfhost/e2e_test.dqn elf ok
+PASS tests/pos/hello.dqn read ok
+PASS tests/pos/hello.dqn driver ok
+PASS tests/pos/hello.dqn codegen ok bytes=5672
+PASS tests/pos/hello.dqn elf ok
+PASS tests/pos/arith.dqn read ok
+PASS tests/pos/arith.dqn driver ok
+PASS tests/pos/arith.dqn codegen ok bytes=10616
+PASS tests/pos/arith.dqn elf ok
+PASS tests/pos/classes.dqn read ok
+PASS tests/pos/classes.dqn driver ok
+PASS tests/pos/classes.dqn codegen ok bytes=7680
+PASS tests/pos/classes.dqn elf ok
+PASS tests/pos/interfaces.dqn read ok
+PASS tests/pos/interfaces.dqn driver ok
+PASS tests/pos/interfaces.dqn codegen ok bytes=15200
+PASS tests/pos/interfaces.dqn elf ok
+PASS tests/pos/generics.dqn read ok
+PASS tests/pos/generics.dqn driver ok
+PASS tests/pos/generics.dqn codegen ok bytes=18032
+PASS tests/pos/generics.dqn elf ok
+PASS tests/pos/generic_classes.dqn read ok
+PASS tests/pos/generic_classes.dqn driver ok
+PASS tests/pos/generic_classes.dqn codegen ok bytes=12304
+PASS tests/pos/generic_classes.dqn elf ok
+PASS tests/pos/generic_structs.dqn read ok
+PASS tests/pos/generic_structs.dqn driver ok
+PASS tests/pos/generic_structs.dqn codegen ok bytes=11448
+PASS tests/pos/generic_structs.dqn elf ok
+PASS tests/pos/generic_methods.dqn read ok
+PASS tests/pos/generic_methods.dqn driver ok
+PASS tests/pos/generic_methods.dqn codegen ok bytes=12440
+PASS tests/pos/generic_methods.dqn elf ok
+PASS tests/pos/tagged_enums.dqn read ok
+PASS tests/pos/tagged_enums.dqn driver ok
+PASS tests/pos/tagged_enums.dqn codegen ok bytes=14584
+PASS tests/pos/tagged_enums.dqn elf ok
+PASS tests/pos/tagged_enum_globals.dqn read ok
+PASS tests/pos/tagged_enum_globals.dqn driver ok
+PASS tests/pos/tagged_enum_globals.dqn codegen ok bytes=7664
+PASS tests/pos/tagged_enum_globals.dqn elf ok
+PASS tests/pos/closure_capture.dqn read ok
+PASS tests/pos/closure_capture.dqn driver ok
+PASS tests/pos/closure_capture.dqn codegen ok bytes=9840
+PASS tests/pos/closure_capture.dqn elf ok
+PASS tests/pos/lambdas.dqn read ok
+FAIL tests/pos/lambdas.dqn driver tests/pos/lambdas.dqn:21:5: error: global initializer must be a compile-time constant
+  tests/pos/lambdas.dqn tests/pos/lambdas.dqn:21:5: error: global initializer must be a compile-time constant
+  tests/pos/lambdas.dqn tests/pos/lambdas.dqn:22:5: error: global initializer must be a compile-time constant
+PASS tests/pos/vec_generic.dqn read ok
+PASS tests/pos/vec_generic.dqn driver ok
+PASS tests/pos/vec_generic.dqn codegen ok bytes=42056
+PASS tests/pos/vec_generic.dqn elf ok
+PASS tests/pos/vec.dqn read ok
+PASS tests/pos/vec.dqn driver ok
+PASS tests/pos/vec.dqn codegen ok bytes=11200
+PASS tests/pos/vec.dqn elf ok
+PASS tests/pos/slices.dqn read ok
+PASS tests/pos/slices.dqn driver ok
+PASS tests/pos/slices.dqn codegen ok bytes=28736
+PASS tests/pos/slices.dqn elf ok
+PASS tests/pos/control.dqn read ok
+PASS tests/pos/control.dqn driver ok
+PASS tests/pos/control.dqn codegen ok bytes=11584
+PASS tests/pos/control.dqn elf ok
+PASS tests/pos/defer.dqn read ok
+PASS tests/pos/defer.dqn driver ok
+PASS tests/pos/defer.dqn codegen ok bytes=10904
+PASS tests/pos/defer.dqn elf ok
+PASS tests/pos/inheritance.dqn read ok
+PASS tests/pos/inheritance.dqn driver ok
+PASS tests/pos/inheritance.dqn codegen ok bytes=10136
+PASS tests/pos/inheritance.dqn elf ok
+PASS tests/pos/virtual_methods.dqn read ok
+PASS tests/pos/virtual_methods.dqn driver ok
+PASS tests/pos/virtual_methods.dqn codegen ok bytes=13216
+PASS tests/pos/virtual_methods.dqn elf ok
+PASS tests/pos/interface_cast.dqn read ok
+PASS tests/pos/interface_cast.dqn driver ok
+PASS tests/pos/interface_cast.dqn codegen ok bytes=7312
+PASS tests/pos/interface_cast.dqn elf ok
+PASS tests/pos/function_pointers.dqn read ok
+PASS tests/pos/function_pointers.dqn driver ok
+PASS tests/pos/function_pointers.dqn codegen ok bytes=8896
+PASS tests/pos/function_pointers.dqn elf ok
+PASS tests/pos/enums_match.dqn read ok
+PASS tests/pos/enums_match.dqn driver ok
+PASS tests/pos/enums_match.dqn codegen ok bytes=9000
+PASS tests/pos/enums_match.dqn elf ok
+PASS tests/pos/floats_basic.dqn read ok
+PASS tests/pos/floats_basic.dqn driver ok
+PASS tests/pos/floats_basic.dqn codegen ok bytes=13160
+PASS tests/pos/floats_basic.dqn elf ok
+summary: read 24/24 driver 23/24 codegen 23/24 elf 23/24
+23/24 passed

@@ -42,9 +42,9 @@ parse: ok
 decls: 37
 sema: ok funcs=708 types=705 structs=78
 == selfhost/codegen.dqn
-size: 136040 bytes
-tokens: 27962
+size: 157343 bytes
+tokens: 32273
 parse: ok
-decls: 102
-sema: ok funcs=892 types=854 structs=95
+decls: 114
+sema: ok funcs=908 types=870 structs=97
 selfhost selfcheck: 8/8 files passed

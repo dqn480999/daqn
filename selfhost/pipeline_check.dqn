@@ -1,0 +1,246 @@
+import "std/io.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+import "std/fileio.dqn";
+import "selfhost/parser.dqn";
+import "selfhost/sema.dqn";
+import "selfhost/driver.dqn";
+import "selfhost/codegen.dqn";
+
+const PC_MAX_ERROR_LINES: i64 = 30;
+const PC_MAX_ERRORS_PER_FILE: i64 = 3;
+
+class PipelineStats {
+    total: i64,
+    read_ok: i64,
+    driver_ok: i64,
+    codegen_ok: i64,
+    elf_ok: i64,
+    failed_lines: i64,
+}
+
+fn pc_resolve(rel: *u8, out: *String) -> bool {
+    let mut s: String = String.new();
+    if file_read_string_checked(rel, &s) {
+        *out = String.from_cstr(rel);
+        s.free();
+        return true;
+    }
+    s.free();
+    let mut sb: StrBuf = StrBuf.new();
+    sb.append("../../");
+    sb.append(rel);
+    let mut alt: String = String.from_cstr(sb.cstr());
+    let mut s2: String = String.new();
+    if file_read_string_checked(alt.cstr(), &s2) {
+        *out = String.from_cstr(alt.cstr());
+        s2.free();
+        alt.free();
+        return true;
+    }
+    s2.free();
+    alt.free();
+    return false;
+}
+
+fn pc_fail(st: *PipelineStats, rel: *u8, stage: *u8, msg: *u8) -> void {
+    if st.failed_lines < PC_MAX_ERROR_LINES {
+        print("FAIL ");
+        print(rel);
+        print(" ");
+        print(stage);
+        print(" ");
+        println(msg);
+        st.failed_lines += 1;
+    }
+}
+
+fn pc_print_driver_errors(dr: DriverResult, rel: *u8) -> void {
+    let nerr: i64 = driver_error_count(dr);
+    let mut shown: i64 = 0;
+    let mut i: i64 = 0;
+    while i < nerr && shown < PC_MAX_ERRORS_PER_FILE {
+        let e: *DriverError = driver_error_at(dr, i);
+        if e != null {
+            print("  ");
+            print(rel);
+            print(" ");
+            println(driver_format_error(e).cstr());
+            shown += 1;
+        }
+        i += 1;
+    }
+    if nerr > shown {
+        print("  ");
+        print(rel);
+        print(" ... ");
+        print_i64(nerr - shown);
+        print(" more error(s)\n");
+    }
+}
+
+fn pc_is_elf(ob: []u8) -> bool {
+    if ob.len < 64 {
+        return false;
+    }
+    if (ob[0] as i64) != 127 {
+        return false;
+    }
+    if (ob[1] as i64) != 69 {
+        return false;
+    }
+    if (ob[2] as i64) != 76 {
+        return false;
+    }
+    if (ob[3] as i64) != 70 {
+        return false;
+    }
+    if (ob[4] as i64) != 2 {
+        return false;
+    }
+    if (ob[5] as i64) != 1 {
+        return false;
+    }
+    return true;
+}
+
+fn pc_check_one(st: *PipelineStats, rel: *u8) -> void {
+    st.total += 1;
+    let mut actual: String = String.new();
+    if !pc_resolve(rel, &actual) {
+        pc_fail(st, rel, "read", "file not found");
+        actual.free();
+        return;
+    }
+    let mut src: String = String.new();
+    if !file_read_string_checked(actual.cstr(), &src) {
+        pc_fail(st, rel, "read", "cannot read source");
+        src.free();
+        actual.free();
+        return;
+    }
+    src.free();
+    st.read_ok += 1;
+    print("PASS ");
+    print(rel);
+    print(" read ok\n");
+
+    let dr: DriverResult = compile_file(actual.cstr());
+    actual.free();
+    if !dr.ok {
+        if driver_error_count(dr) > 0 {
+            let e0: *DriverError = driver_error_at(dr, 0);
+            if e0 != null {
+                let mut msg: String = driver_format_error(e0);
+                pc_fail(st, rel, "driver", msg.cstr());
+                msg.free();
+            } else {
+                pc_fail(st, rel, "driver", "compile failed");
+            }
+        } else {
+            pc_fail(st, rel, "driver", dr.message.cstr());
+        }
+        pc_print_driver_errors(dr, rel);
+        return;
+    }
+    st.driver_ok += 1;
+    print("PASS ");
+    print(rel);
+    print(" driver ok\n");
+
+    let mut cg: CodegenResult = codegen(dr.prog, &dr.sema);
+    if !cg.ok {
+        if cg.message.len() > 0 {
+            pc_fail(st, rel, "codegen", cg.message.cstr());
+        } else {
+            pc_fail(st, rel, "codegen", "codegen failed");
+        }
+        return;
+    }
+    st.codegen_ok += 1;
+    print("PASS ");
+    print(rel);
+    print(" codegen ok bytes=");
+    print_i64(cg.object_len());
+    print("\n");
+
+    let mut ob: []u8 = cg.object_slice();
+    if !pc_is_elf(ob) {
+        pc_fail(st, rel, "elf", "bad ELF magic/header");
+        return;
+    }
+    st.elf_ok += 1;
+    print("PASS ");
+    print(rel);
+    print(" elf ok\n");
+}
+
+fn pipeline_check() -> i64 {
+    let mut files: [*u8; 24] = [
+        "selfhost/e2e_test.dqn",
+        "tests/pos/hello.dqn",
+        "tests/pos/arith.dqn",
+        "tests/pos/classes.dqn",
+        "tests/pos/interfaces.dqn",
+        "tests/pos/generics.dqn",
+        "tests/pos/generic_classes.dqn",
+        "tests/pos/generic_structs.dqn",
+        "tests/pos/generic_methods.dqn",
+        "tests/pos/tagged_enums.dqn",
+        "tests/pos/tagged_enum_globals.dqn",
+        "tests/pos/closure_capture.dqn",
+        "tests/pos/lambdas.dqn",
+        "tests/pos/vec_generic.dqn",
+        "tests/pos/vec.dqn",
+        "tests/pos/slices.dqn",
+        "tests/pos/control.dqn",
+        "tests/pos/defer.dqn",
+        "tests/pos/inheritance.dqn",
+        "tests/pos/virtual_methods.dqn",
+        "tests/pos/interface_cast.dqn",
+        "tests/pos/function_pointers.dqn",
+        "tests/pos/enums_match.dqn",
+        "tests/pos/floats_basic.dqn"
+    ];
+    let mut st: PipelineStats = PipelineStats {
+        total: 0,
+        read_ok: 0,
+        driver_ok: 0,
+        codegen_ok: 0,
+        elf_ok: 0,
+        failed_lines: 0
+    };
+    println("selfhost pipeline check");
+    let mut i: i64 = 0;
+    while i < 24 {
+        pc_check_one(&st, files[i]);
+        i += 1;
+    }
+    if st.failed_lines >= PC_MAX_ERROR_LINES {
+        print("... failure output truncated at ");
+        print_i64(PC_MAX_ERROR_LINES);
+        print(" lines\n");
+    }
+    print("summary: read ");
+    print_i64(st.read_ok);
+    print("/");
+    print_i64(st.total);
+    print(" driver ");
+    print_i64(st.driver_ok);
+    print("/");
+    print_i64(st.total);
+    print(" codegen ");
+    print_i64(st.codegen_ok);
+    print("/");
+    print_i64(st.total);
+    print(" elf ");
+    print_i64(st.elf_ok);
+    print("/");
+    print_i64(st.total);
+    print("\n");
+    print_i64(st.elf_ok);
+    print("/");
+    print_i64(st.total);
+    print(" passed\n");
+    return st.elf_ok;
+}
