@@ -1,0 +1,24 @@
+aligned(4096) let mut page_tables: [u64; 1536] = [0; 1536];
+aligned(8) let gdt: [u64; 3] = [0, 0x00AF9A000000FFFF, 0x00CF92000000FFFF];
+aligned(16) let mut kernel_stack: [u8; 4096] = [0; 4096];
+
+naked fn _start() -> void {
+    asm32("cli\ncld\nmovw $0x10, %ax\nmovw %ax, %ds\nmovw %ax, %es\nmovw %ax, %ss\nmovl $page_tables, %edi\nxorl %eax, %eax\nmovl $12288, %ecx\nrep stosb\nmovl $page_tables+4096, %eax\norl $3, %eax\nmovl $page_tables, %edi\nmovl %eax, (%edi)\nmovl $0, 4(%edi)\nmovl $page_tables+8192, %eax\norl $3, %eax\nmovl $page_tables+4096, %edi\nmovl %eax, (%edi)\nmovl $0, 4(%edi)\nmovl $page_tables+8192, %edi\nmovl $0x83, %eax\nmovl $512, %ecx\npd_loop:\nmovl %eax, (%edi)\nmovl $0, 4(%edi)\naddl $0x200000, %eax\naddl $8, %edi\nsubl $1, %ecx\njnz pd_loop\nmovl $page_tables, %eax\nmovl %eax, %cr3\nmovl %cr4, %eax\norl $0x20, %eax\nmovl %eax, %cr4\nmovl $0xC0000080, %ecx\nrdmsr\norl $0x100, %eax\nwrmsr\nmovl %cr0, %eax\norl $0x80000001, %eax\nmovl %eax, %cr0\nsubl $8, %esp\nmovw $23, (%esp)\nmovl $gdt, 2(%esp)\nlgdt (%esp)\nmovw $0x10, %ax\nmovw %ax, %ds\nmovw %ax, %es\nmovw %ax, %ss\nmovl $kernel_stack+4096, %esp\npushl $0x08\npushl $start64\nlret\n.code64\nstart64:\ncall kernel_main\ncli\nhlt");
+}
+
+naked fn serial_putc(c: u8) -> void {
+    asm("movb %dil, %al; movw $0x3F8, %dx; outb %al, %dx; ret");
+}
+
+fn kernel_main() -> void {
+    let msg: *u8 = "daqn kernel64\n";
+    let mut i: i64 = 0;
+    while msg[i] != 0 {
+        serial_putc(msg[i]);
+        i += 1;
+    }
+    asm("movw $0x0501, %dx; movw $0x0025, %ax; outw %ax, %dx");
+    loop {
+        asm("hlt");
+    }
+}

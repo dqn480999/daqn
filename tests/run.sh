@@ -174,5 +174,63 @@ else
     fi
 fi
 
+"$DAQN" build "$ROOT/tests/boot/boot_sector.dqn" --freestanding --format bin --base 0x7c00 -o "$TMP/boot.bin" 2> "$TMP/boot.err"
+boot_build_ok=0
+if [ $? -ne 0 ]; then
+    bad "boot/flat" "flat binary build failed: $(head -1 "$TMP/boot.err")"
+else
+    size=$(wc -c < "$TMP/boot.bin")
+    sig=$(od -An -tx1 -j 510 -N 2 "$TMP/boot.bin" | tr -d ' \n')
+    if [ "$size" -ne 512 ] || [ "$sig" != "55aa" ]; then
+        bad "boot/flat" "wrong image size or boot signature (size=$size sig=$sig)"
+    else
+        ok "boot/flat"
+        boot_build_ok=1
+    fi
+fi
+
+"$DAQN" build "$ROOT/tests/boot/multiboot_kernel.dqn" --freestanding --multiboot1 --base 0x100000 -o "$TMP/mb.elf" 2> "$TMP/mb.err"
+mb_build_ok=0
+if [ $? -ne 0 ]; then
+    bad "boot/multiboot" "multiboot ELF build failed: $(head -1 "$TMP/mb.err")"
+else
+    mb_magic=$(od -An -tx1 -j 512 -N 4 "$TMP/mb.elf" | tr -d ' \n')
+    if [ "$mb_magic" != "02b0ad1b" ]; then
+        bad "boot/multiboot" "multiboot header not found at file offset 0x200 (got $mb_magic)"
+    else
+        ok "boot/multiboot"
+        mb_build_ok=1
+    fi
+fi
+
+if command -v qemu-system-x86_64 > /dev/null 2>&1; then
+    if [ $boot_build_ok -eq 1 ]; then
+        rm -f "$TMP/serial_boot.txt"
+        timeout 10 qemu-system-x86_64 -accel tcg -display none -monitor none -serial file:"$TMP/serial_boot.txt" -no-reboot -device isa-debug-exit,iobase=0x501,iosize=0x04 -drive format=raw,file="$TMP/boot.bin" > /dev/null 2> "$TMP/qemu_boot.err"
+        rc=$?
+        if [ $rc -ne 75 ]; then
+            bad "boot/qemu_sector" "QEMU exited with $rc, expected 75: $(head -1 "$TMP/qemu_boot.err")"
+        elif ! diff -q "$TMP/serial_boot.txt" "$ROOT/tests/boot/boot_sector.out" > /dev/null; then
+            bad "boot/qemu_sector" "unexpected serial output"
+        else
+            ok "boot/qemu_sector"
+        fi
+    fi
+    if [ $mb_build_ok -eq 1 ]; then
+        rm -f "$TMP/serial_mb.txt"
+        timeout 10 qemu-system-x86_64 -accel tcg -display none -monitor none -serial file:"$TMP/serial_mb.txt" -no-reboot -device isa-debug-exit,iobase=0x501,iosize=0x04 -kernel "$TMP/mb.elf" > /dev/null 2> "$TMP/qemu_mb.err"
+        rc=$?
+        if [ $rc -ne 75 ]; then
+            bad "boot/qemu_kernel" "QEMU exited with $rc, expected 75: $(head -1 "$TMP/qemu_mb.err")"
+        elif ! diff -q "$TMP/serial_mb.txt" "$ROOT/tests/boot/multiboot_kernel.out" > /dev/null; then
+            bad "boot/qemu_kernel" "unexpected serial output"
+        else
+            ok "boot/qemu_kernel"
+        fi
+    fi
+else
+    printf '  skip boot/qemu (qemu-system-x86_64 not found)\n'
+fi
+
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

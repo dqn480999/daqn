@@ -2277,7 +2277,7 @@ void Sema::check_func(Func* f) {
                 for (Stmt* c : s->stmts) only_asm(c);
                 return;
             }
-            fail(s->loc, "a naked function may only contain asm(...) statements");
+            fail(s->loc, "a naked function may only contain asm(...), asm16(...) or asm32(...) statements");
         };
         only_asm(f->body);
     }

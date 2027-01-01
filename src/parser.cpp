@@ -677,7 +677,8 @@ Stmt* Parser::parse_stmt() {
         accept(TokKind::Semi);
         return s;
     }
-    if (at_ident("asm")) {
+    if (at_ident("asm") || at_ident("asm16") || at_ident("asm32")) {
+        int bits = at_ident("asm16") ? 16 : (at_ident("asm32") ? 32 : 0);
         next();
         expect(TokKind::LParen, "'(' after asm");
         std::string text;
@@ -694,6 +695,7 @@ Stmt* Parser::parse_stmt() {
         expect(TokKind::Semi, "';' after asm statement");
         Stmt* s = prog.new_stmt(StmtKind::Asm, loc);
         s->name = text;
+        s->asm_bits = bits;
         return s;
     }
     if (at_ident("return")) {

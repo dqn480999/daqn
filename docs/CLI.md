@@ -30,7 +30,9 @@ daqn help
 | `-I <dir>` | все команды компиляции | дополнительный каталог поиска импортов |
 | `-O0`, `--no-inline` | `build`, `check`, `listing`, `run` | отключает встраивание функций |
 | `--freestanding` | `build`, `run` | создаёт автономный статический ELF без libc и без вызова `cc` |
-| `--base <addr>` | `--freestanding` | база загрузки ELF, по умолчанию `0x400000`; адрес должен быть кратен `0x1000` и не меньше `0x10000` |
+| `--base <addr>` | `--freestanding` | база загрузки; для ELF по умолчанию `0x400000`, адрес должен быть кратен `0x1000` и не меньше `0x10000`; для `--format bin` допустим любой адрес, например `0x7c00` |
+| `--format elf\|bin` | `build`, `--freestanding` | формат результата: ELF64 (по умолчанию) или плоский бинарный образ без заголовков |
+| `--multiboot1` | `build`, `--freestanding` ELF | записывает заголовок Multiboot1 по смещению `0x200`; несовместим с `--format bin` |
 | `-c` | `build` | сохраняет объектный файл рядом с исходником (`<имя>.o`) |
 | `--emit-obj <path>` | `build` | сохраняет объектный файл по указанному пути |
 | `-L <dir>` | `build` | передаёт `-L<dir>` линкеру `cc` |
@@ -66,6 +68,11 @@ daqn help
 статический ELF `ET_EXEC` с точкой входа `_start` (сгенерированной или
 определённой в программе). Параметры `-L`, `-l` и дополнительные входы
 линкера с `--freestanding` несовместимы.
+
+С `--format bin` вместо ELF записывается плоский образ: `.text` по смещению 0,
+затем `.rodata`, `.data.rel.ro`, `.data`; `.bss` в файл не входит. Функция
+`_start` должна находиться по смещению 0. С `--multiboot1` в ELF по смещению
+`0x200` записывается 12-байтный заголовок Multiboot1.
 
 ## Поиск импортов
 
@@ -107,5 +114,7 @@ daqn obj module.dqn -o module.o
 daqn build main.dqn module.o -o app
 daqn listing examples/hello.dqn -o hello.lst
 daqn build tests/fs/bare.dqn --freestanding --base 0x200000 -o bare
+daqn build examples/boot_sector.dqn --freestanding --format bin --base 0x7c00 -o boot.bin
+daqn build examples/multiboot_kernel.dqn --freestanding --multiboot1 --base 0x100000 -o kernel.elf
 daqn run examples/http_get.dqn -- example.com /
 ```

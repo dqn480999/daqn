@@ -1985,6 +1985,8 @@ void Codegen::gen_stmt(Stmt* s) {
             return;
         }
         case StmtKind::Asm: {
+            if (s->asm_bits == 16) out += "\x01.code16\n";
+            else if (s->asm_bits == 32) out += "\x01.code32\n";
             const std::string& text = s->name;
             std::string cur;
             auto flush = [&]() {
@@ -2004,6 +2006,7 @@ void Codegen::gen_stmt(Stmt* s) {
                 else cur.push_back(c);
             }
             flush();
+            if (s->asm_bits != 0) out += "\x01.code64\n";
             return;
         }
         case StmtKind::Return: {
@@ -2572,5 +2575,5 @@ std::string Codegen::run() {
         x64.select(X64::SEC_TEXT);
         x64.assemble(start);
     }
-    return x64.finalize(freestanding, image_base);
+    return x64.finalize(freestanding, image_base, flat_bin, multiboot1);
 }

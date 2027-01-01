@@ -34,6 +34,10 @@ examples: $(BIN)
 		if [ "$$name" = "c_calls_daqn" ]; then continue; fi; \
 		if [ "$$name" = "c_interop" ]; then \
 			$(BIN) build $$f examples/c_math.c -o $(BUILD_DIR)/examples/$$name || exit 1; \
+		elif [ "$$name" = "boot_sector" ]; then \
+			$(BIN) build $$f --freestanding --format bin --base 0x7c00 -o $(BUILD_DIR)/examples/$$name.bin || exit 1; \
+		elif [ "$$name" = "multiboot_kernel" ]; then \
+			$(BIN) build $$f --freestanding --multiboot1 --base 0x100000 -o $(BUILD_DIR)/examples/$$name.elf || exit 1; \
 		else \
 			$(BIN) build $$f -o $(BUILD_DIR)/examples/$$name || exit 1; \
 		fi; \

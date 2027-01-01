@@ -6,7 +6,7 @@
 #include <climits>
 #include <sys/stat.h>
 
-static const char* DAQN_VERSION = "0.23.0";
+static const char* DAQN_VERSION = "0.24.0";
 
 static std::string dir_of(const std::string& path) {
     size_t slash = path.find_last_of('/');
@@ -52,7 +52,7 @@ static std::string temp_base() {
     return base;
 }
 
-static std::string compile_to_object(const std::vector<std::string>& paths, bool freestanding, uint64_t base, bool no_inline, std::string* listing = nullptr) {
+static std::string compile_to_object(const std::vector<std::string>& paths, bool freestanding, uint64_t base, bool no_inline, std::string* listing = nullptr, bool flat_bin = false, bool multiboot1 = false) {
     Program prog;
     Parser parser(prog);
     SourceLoc root{-1, 1, 1};
@@ -60,7 +60,7 @@ static std::string compile_to_object(const std::vector<std::string>& paths, bool
     Sema sema(parser.prog);
     sema.enable_inline = !no_inline;
     sema.run();
-    Codegen cg(parser.prog, freestanding, base);
+    Codegen cg(parser.prog, freestanding, base, flat_bin, multiboot1);
     std::string obj = cg.run();
     if (listing) *listing = cg.listing;
     return obj;
@@ -96,13 +96,14 @@ static void print_usage(FILE* f) {
     std::fprintf(f,
         "daqn %s - systems programming language, compiled directly to x86-64 machine code\n\n"
         "usage:\n"
-        "  daqn build <file.dqn> [more.dqn ...] [-o <output>] [--freestanding [--base <addr>]] [--emit-obj <file.o>] [-I <dir>] [link inputs...]\n"
+        "  daqn build <file.dqn> [more.dqn ...] [-o <output>] [--freestanding [--base <addr>] [--format elf|bin] [--multiboot1]] [--emit-obj <file.o>] [-I <dir>] [link inputs...]\n"
         "  daqn obj   <file.dqn> [-o <file.o>] [-I <dir>]\n"
         "  daqn check <file.dqn> [-I <dir>] [-O0]\n"
         "  daqn listing <file.dqn> [-o <file>] [-I <dir>] [-O0]\n"
         "  daqn run   <file.dqn> [--freestanding [--base <addr>]] [-I <dir>] [-O0] [-- <program args>]\n"
         "  options: extra .dqn arguments are compiled together as one unit; -O0 / --no-inline\n"
-        "           disables function inlining; -c / --emit-obj keeps the ELF object\n"
+        "           disables function inlining; -c / --emit-obj keeps the ELF object;\n"
+        "           --format bin writes a flat binary image (requires --freestanding)\n"
         "  daqn version\n"
         "  daqn help\n",
         DAQN_VERSION);
@@ -128,6 +129,8 @@ int main(int argc, char** argv) {
     std::string output;
     std::string obj_path;
     bool freestanding = false;
+    bool flat_bin = false;
+    bool multiboot1 = false;
     bool keep_obj = false;
     bool no_inline = false;
     uint64_t base = 0x400000;
@@ -146,6 +149,20 @@ int main(int argc, char** argv) {
         }
         if (a == "--freestanding") {
             freestanding = true;
+        } else if (a == "--format") {
+            if (i + 1 >= argc) {
+                std::fprintf(stderr, "daqn: --format requires 'elf' or 'bin'\n");
+                return 1;
+            }
+            std::string fmt = argv[++i];
+            if (fmt == "bin") flat_bin = true;
+            else if (fmt == "elf") flat_bin = false;
+            else {
+                std::fprintf(stderr, "daqn: unknown format '%s' (expected 'elf' or 'bin')\n", fmt.c_str());
+                return 1;
+            }
+        } else if (a == "--multiboot1") {
+            multiboot1 = true;
         } else if (a == "--emit-obj") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "daqn: --emit-obj requires a file argument\n");
@@ -163,10 +180,6 @@ int main(int argc, char** argv) {
                 return 1;
             }
             base = strtoull(argv[++i], nullptr, 0);
-            if (base < 0x10000 || base % 0x1000 != 0) {
-                std::fprintf(stderr, "daqn: --base must be a page-aligned address >= 0x10000\n");
-                return 1;
-            }
         } else if (a == "-o") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "daqn: -o requires a file argument\n");
@@ -204,13 +217,29 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "daqn: unknown command '%s'\n", cmd.c_str());
         return 1;
     }
+    if (flat_bin && !freestanding) {
+        std::fprintf(stderr, "daqn: --format bin requires --freestanding\n");
+        return 1;
+    }
+    if (multiboot1 && (!freestanding || flat_bin)) {
+        std::fprintf(stderr, "daqn: --multiboot1 requires --freestanding ELF output\n");
+        return 1;
+    }
+    if (freestanding && !flat_bin && (base < 0x10000 || base % 0x1000 != 0)) {
+        std::fprintf(stderr, "daqn: --base must be a page-aligned address >= 0x10000 for ELF output\n");
+        return 1;
+    }
+    if (flat_bin && (cmd == "obj" || cmd == "run")) {
+        std::fprintf(stderr, "daqn: --format bin is supported only by 'daqn build'\n");
+        return 1;
+    }
     try {
         bool standalone = freestanding && cmd != "obj";
         std::string listing;
         std::vector<std::string> sources;
         sources.push_back(input);
         for (const auto& es : extra_sources) sources.push_back(es);
-        std::string obj_bytes = compile_to_object(sources, standalone, base, no_inline, cmd == "listing" ? &listing : nullptr);
+        std::string obj_bytes = compile_to_object(sources, standalone, base, no_inline, cmd == "listing" ? &listing : nullptr, flat_bin, multiboot1);
         if (cmd == "check") {
             return 0;
         }
@@ -236,7 +265,7 @@ int main(int argc, char** argv) {
         }
         if (standalone) {
             write_file_or_fail(output, obj_bytes);
-            if (chmod(output.c_str(), 0755) != 0) {
+            if (!flat_bin && chmod(output.c_str(), 0755) != 0) {
                 std::fprintf(stderr, "daqn: cannot mark '%s' executable\n", output.c_str());
                 if (is_run) unlink(output.c_str());
                 return 1;

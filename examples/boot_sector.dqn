@@ -1,0 +1,3 @@
+naked fn _start() -> void {
+    asm16("cli\nxorw %ax, %ax\nmovw %ax, %ds\nmovw %ax, %ss\nmovw $0x7C00, %sp\nmovw $msg, %si\nmovw $0x3F8, %dx\nmsg_loop:\nlodsb\ntestb %al, %al\njz done\noutb %al, %dx\njmp msg_loop\ndone:\nmovw $0x0501, %dx\nmovw $0x0025, %ax\noutw %ax, %dx\nhlt\nmsg:\n.asciz \"daqn boot\\n\"\n.org 510\n.word 0xAA55");
+}

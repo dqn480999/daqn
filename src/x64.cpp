@@ -73,8 +73,11 @@ struct Op {
     int index = -1;
     int scale = 1;
     int64_t disp = 0;
+    int base_size = 0;
+    int index_size = 0;
     bool rip = false;
     bool got = false;
+    bool symbolic = false;
     std::string sym;
     int64_t sym_addend = 0;
 };
@@ -86,7 +89,16 @@ Op parse_operand(const std::string& raw) {
     if (s[0] == '*') s = trim(s.substr(1));
     if (s[0] == '$') {
         op.kind = Op::IMM;
-        parse_number(s.substr(1), &op.imm);
+        std::string rest = trim(s.substr(1));
+        if (parse_number(rest, &op.imm)) return op;
+        op.symbolic = true;
+        op.sym = rest;
+        op.sym_addend = 0;
+        size_t cut = rest.find_first_of("+", 1);
+        if (cut != std::string::npos) {
+            op.sym = rest.substr(0, cut);
+            parse_number(rest.substr(cut), &op.sym_addend);
+        }
         return op;
     }
     size_t lp = s.find('(');
@@ -122,8 +134,14 @@ Op parse_operand(const std::string& raw) {
         }
         int code = 0;
         int size = 0;
-        if (parts.size() >= 1 && !parts[0].empty() && find_reg(parts[0], &code, &size)) op.base = code;
-        if (parts.size() >= 2 && !parts[1].empty() && find_reg(parts[1], &code, &size)) op.index = code;
+        if (parts.size() >= 1 && !parts[0].empty() && find_reg(parts[0], &code, &size)) {
+            op.base = code;
+            op.base_size = size;
+        }
+        if (parts.size() >= 2 && !parts[1].empty() && find_reg(parts[1], &code, &size)) {
+            op.index = code;
+            op.index_size = size;
+        }
         if (parts.size() >= 3) op.scale = (int)strtol(parts[2].c_str(), nullptr, 10);
         if (!disp.empty()) parse_number(disp, &op.disp);
         return op;
@@ -179,12 +197,62 @@ std::vector<std::string> split_operands(const std::string& rest) {
 void put_rex(X64& x, bool w, int reg, int rmcode, int idx, bool force) {
     if (reg < 0) reg = 0;
     if (rmcode < 0) rmcode = 0;
+    if (x.code_bits != 64) {
+        if (w) fail(SourceLoc{}, "x64: 64-bit instruction is not allowed in 16/32-bit mode");
+        if (reg >= 8 || rmcode >= 8 || (idx >= 0 && idx >= 8)) {
+            fail(SourceLoc{}, "x64: registers r8-r15 are not available in 16/32-bit mode");
+        }
+        return;
+    }
     int rex = 0x40 | (w ? 8 : 0) | (((reg >> 3) & 1) << 2) | ((idx >= 0 ? ((idx >> 3) & 1) : 0) << 1) | ((rmcode >> 3) & 1);
     bool need = w || reg >= 8 || (idx >= 0 && idx >= 8) || rmcode >= 8 || force;
     if (need) x.emit8((uint8_t)rex);
 }
 
+void put_modrm_mem16(X64& x, int reg, const Op& m) {
+    int base = m.base;
+    int index = m.index;
+    int rm = -1;
+    bool has_disp16 = false;
+    if (base == 3 && index == 6) rm = 0;
+    else if (base == 3 && index == 7) rm = 1;
+    else if (base == 5 && index == 6) rm = 2;
+    else if (base == 5 && index == 7) rm = 3;
+    else if (base == 6 && index < 0) rm = 4;
+    else if (base == 7 && index < 0) rm = 5;
+    else if (base == 3 && index < 0) rm = 7;
+    else if (base == 5 && index < 0) {
+        rm = 6;
+    } else {
+        fail(SourceLoc{}, "x64: unsupported 16-bit addressing mode");
+    }
+    if (base == 5 && index < 0) {
+        bool fits8 = m.disp >= -128 && m.disp <= 127;
+        int mod = fits8 ? 1 : 2;
+        x.emit8((uint8_t)((mod << 6) | ((reg & 7) << 3) | rm));
+        if (mod == 1) x.emit8((uint8_t)(int8_t)m.disp);
+        else x.emit16((uint16_t)m.disp);
+        return;
+    }
+    int mod = 0;
+    if (m.disp == 0) mod = 0;
+    else if (m.disp >= -128 && m.disp <= 127) mod = 1;
+    else {
+        mod = 2;
+        has_disp16 = true;
+    }
+    x.emit8((uint8_t)((mod << 6) | ((reg & 7) << 3) | rm));
+    if (mod == 1) x.emit8((uint8_t)(int8_t)m.disp);
+    else if (mod == 2) {
+        if (has_disp16) x.emit16((uint16_t)m.disp);
+    }
+}
+
 void put_modrm_mem(X64& x, int reg, const Op& m) {
+    if (x.code_bits == 16 && m.base_size != 32 && m.index_size != 32) {
+        put_modrm_mem16(x, reg, m);
+        return;
+    }
     if (m.rip) {
         x.emit8((uint8_t)(((reg & 7) << 3) | 5));
         x.add_fixup(m.got ? 3 : 1, m.sym, m.sym_addend);
@@ -290,8 +358,22 @@ int suffix_size(const std::string& mn) {
 void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
     auto op = [&](size_t i) -> const Op& { return ops[i]; };
     int sz = suffix_size(mn);
-    bool w = sz == 64;
-    bool p66 = sz == 16;
+    bool code16 = x.code_bits == 16;
+    bool code32 = x.code_bits == 32;
+    if (x.code_bits != 64 && sz == 64) {
+        fail(SourceLoc{}, "x64: 64-bit instruction '" + mn + "' is not allowed in " + std::to_string(x.code_bits) + "-bit mode");
+    }
+    bool w = x.code_bits == 64 && sz == 64;
+    bool p66 = code16 ? (sz == 32) : (sz == 16);
+    if (x.code_bits != 64) {
+        bool need67 = false;
+        for (const auto& o : ops) {
+            if (o.kind != Op::MEM) continue;
+            if (code16 && ((o.base >= 0 && o.base_size == 32) || (o.index >= 0 && o.index_size == 32))) need67 = true;
+            if (code32 && ((o.base >= 0 && o.base_size == 16) || (o.index >= 0 && o.index_size == 16))) need67 = true;
+        }
+        if (need67) x.emit8(0x67);
+    }
 
     if (mn == "ret") { x.emit8(0xC3); return; }
     if (mn == "leave") { x.emit8(0xC9); return; }
@@ -353,6 +435,10 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
         char szc = mn[is_in ? 2 : 3];
         bool is_byte = szc == 'b';
         bool is_word = szc == 'w';
+        if (!is_byte) {
+            bool need66 = code16 ? !is_word : is_word;
+            if (need66) x.emit8(0x66);
+        }
         const Op& a = op(0);
         const Op& b = op(1);
         if (is_in) {
@@ -394,9 +480,36 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
 
     if (mn == "rep") {
         const Op& a = op(0);
-        if (a.sym == "movsb") { x.emit8(0xF3); x.emit8(0xA4); return; }
-        if (a.sym == "stosb") { x.emit8(0xF3); x.emit8(0xAA); return; }
+        struct RepIns { const char* name; uint8_t opc; bool word; };
+        static const RepIns REPS[] = {
+            {"movsb", 0xA4, false}, {"movsw", 0xA5, true}, {"stosb", 0xAA, false}, {"stosw", 0xAB, true},
+            {"lodsb", 0xAC, false}, {"lodsw", 0xAD, true}, {"scasb", 0xAE, false}, {"scasw", 0xAF, true},
+            {"cmpsb", 0xA6, false}, {"cmpsw", 0xA7, true}
+        };
+        for (const auto& ri : REPS) {
+            if (a.sym == ri.name) {
+                x.emit8(0xF3);
+                if (ri.word && x.code_bits != 16) x.emit8(0x66);
+                x.emit8(ri.opc);
+                return;
+            }
+        }
         fail(SourceLoc{}, "x64: unsupported rep instruction '" + a.sym + "'");
+    }
+    {
+        struct StrIns { const char* name; uint8_t opc; bool word; };
+        static const StrIns STRS[] = {
+            {"movsb", 0xA4, false}, {"movsw", 0xA5, true}, {"stosb", 0xAA, false}, {"stosw", 0xAB, true},
+            {"lodsb", 0xAC, false}, {"lodsw", 0xAD, true}, {"scasb", 0xAE, false}, {"scasw", 0xAF, true},
+            {"cmpsb", 0xA6, false}, {"cmpsw", 0xA7, true}
+        };
+        for (const auto& si : STRS) {
+            if (mn == si.name) {
+                if (si.word && x.code_bits != 16) x.emit8(0x66);
+                x.emit8(si.opc);
+                return;
+            }
+        }
     }
 
     if (mn == "jmp") {
@@ -406,6 +519,7 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             put_modrm(x, 4, op(0));
             return;
         }
+        if (code16) x.emit8(0x66);
         x.emit8(0xE9);
         std::string sym = op(0).sym;
         if (sym.size() > 4 && sym.compare(sym.size() - 4, 4, "@PLT") == 0) sym = sym.substr(0, sym.size() - 4);
@@ -414,6 +528,7 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
     }
     int jc = jcc_code(mn);
     if (jc >= 0) {
+        if (code16) x.emit8(0x66);
         x.emit8(0x0F);
         x.emit8((uint8_t)jc);
         x.add_fixup(0, op(0).sym, 0);
@@ -572,21 +687,30 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             put_modrm(x, 2, op(0));
             return;
         }
+        if (code16) x.emit8(0x66);
         x.emit8(0xE8);
         std::string sym = op(0).sym;
         if (sym.size() > 4 && sym.compare(sym.size() - 4, 4, "@PLT") == 0) sym = sym.substr(0, sym.size() - 4);
         x.add_fixup(0, sym, 0);
         return;
     }
-    if (mn == "pushq") {
+    if (mn == "pushq" || mn == "pushl" || mn == "pushw") {
         const Op& a = op(0);
+        int psz = suffix_size(mn);
+        bool pp66 = code16 ? psz == 32 : psz == 16;
+        if (pp66) x.emit8(0x66);
         if (a.kind == Op::IMM) {
-            if (a.imm >= -128 && a.imm <= 127) {
+            if (psz == 16 && !a.symbolic) {
+                x.emit8(0x68);
+                x.emit16((uint16_t)a.imm);
+            } else if (a.imm >= -128 && a.imm <= 127 && !a.symbolic) {
                 x.emit8(0x6A);
                 x.emit8((uint8_t)a.imm);
             } else {
                 x.emit8(0x68);
-                x.emit32((uint32_t)(int32_t)a.imm);
+                if (a.symbolic) x.abs_ref(psz == 16 ? 2 : 4, a.sym, a.sym_addend);
+                else if (psz == 16) x.emit16((uint16_t)a.imm);
+                else x.emit32((uint32_t)(int32_t)a.imm);
             }
             return;
         }
@@ -594,17 +718,23 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
         x.emit8((uint8_t)(0x50 + (a.reg & 7)));
         return;
     }
-    if (mn == "popq") {
+    if (mn == "popq" || mn == "popl" || mn == "popw") {
+        int psz = suffix_size(mn);
+        bool pp66 = code16 ? psz == 32 : psz == 16;
+        if (pp66) x.emit8(0x66);
         const Op& a = op(0);
         if (a.reg >= 8) x.emit8(0x41);
         x.emit8((uint8_t)(0x58 + (a.reg & 7)));
         return;
     }
+    if (mn == "lret" || mn == "lretl") { x.emit8(0xCB); return; }
+    if (mn == "lretq") { x.emit8(0x48); x.emit8(0xCB); return; }
     if (mn == "movabsq") {
         const Op& dst = op(1);
         put_rex(x, true, 0, dst.reg, -1, false);
         x.emit8((uint8_t)(0xB8 + (dst.reg & 7)));
-        x.emit64((uint64_t)op(0).imm);
+        if (op(0).symbolic) x.quad_ref(op(0).sym, op(0).sym_addend);
+        else x.emit64((uint64_t)op(0).imm);
         return;
     }
     if (mn == "movq" || mn == "movl" || mn == "movw" || mn == "movb") {
@@ -619,7 +749,7 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
                     put_modrm_reg(x, src.specode, dst.reg);
                     return;
                 }
-                put_rex(x, true, src.specode, dst.reg, -1, false);
+                put_rex(x, x.code_bits == 64, src.specode, dst.reg, -1, false);
                 x.emit8(0x0F);
                 x.emit8(src.special == 1 ? 0x20 : 0x21);
                 put_modrm_reg(x, src.specode, dst.reg);
@@ -633,7 +763,7 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
                     put_modrm_reg(x, dst.specode, src.reg);
                     return;
                 }
-                put_rex(x, true, dst.specode, src.reg, -1, false);
+                put_rex(x, x.code_bits == 64, dst.specode, src.reg, -1, false);
                 x.emit8(0x0F);
                 x.emit8(dst.special == 1 ? 0x22 : 0x23);
                 put_modrm_reg(x, dst.specode, src.reg);
@@ -642,6 +772,26 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             fail(SourceLoc{}, "x64: unsupported special register move '" + mn + "'");
         }
         if (dst.kind == Op::REG && src.kind == Op::IMM) {
+            if (src.symbolic) {
+                if (sz == 64) {
+                    put_rex(x, true, 0, dst.reg, -1, false);
+                    x.emit8((uint8_t)(0xB8 + (dst.reg & 7)));
+                    x.quad_ref(src.sym, src.sym_addend);
+                } else if (sz == 32) {
+                    if (p66) x.emit8(0x66);
+                    put_rex(x, false, 0, dst.reg, -1, false);
+                    x.emit8((uint8_t)(0xB8 + (dst.reg & 7)));
+                    x.abs_ref(4, src.sym, src.sym_addend);
+                } else if (sz == 16) {
+                    if (p66) x.emit8(0x66);
+                    put_rex(x, false, 0, dst.reg, -1, false);
+                    x.emit8((uint8_t)(0xB8 + (dst.reg & 7)));
+                    x.abs_ref(2, src.sym, src.sym_addend);
+                } else {
+                    fail(SourceLoc{}, "x64: symbolic immediate requires movw, movl, movq or movabsq");
+                }
+                return;
+            }
             if (sz == 64 && src.imm >= INT32_MIN && src.imm <= INT32_MAX) {
                 put_rex(x, true, 0, dst.reg, -1, false);
                 x.emit8(0xC7);
@@ -652,11 +802,12 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
                 x.emit8((uint8_t)(0xB8 + (dst.reg & 7)));
                 x.emit64((uint64_t)src.imm);
             } else if (sz == 32) {
+                if (p66) x.emit8(0x66);
                 put_rex(x, false, 0, dst.reg, -1, false);
                 x.emit8((uint8_t)(0xB8 + (dst.reg & 7)));
                 x.emit32((uint32_t)src.imm);
             } else if (sz == 16) {
-                x.emit8(0x66);
+                if (p66) x.emit8(0x66);
                 put_rex(x, false, 0, dst.reg, -1, false);
                 x.emit8((uint8_t)(0xB8 + (dst.reg & 7)));
                 x.emit16((uint16_t)src.imm);
@@ -688,7 +839,10 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
             put_rex(x, w, 0, dst.base, dst.index, false);
             x.emit8(sz == 8 ? 0xC6 : 0xC7);
             put_modrm_mem(x, 0, dst);
-            if (sz == 8) x.emit8((uint8_t)src.imm);
+            if (src.symbolic) {
+                if (sz == 8) fail(SourceLoc{}, "x64: symbolic immediate requires movw, movl or movq");
+                x.abs_ref(sz == 16 ? 2 : (sz == 64 ? 8 : 4), src.sym, src.sym_addend);
+            } else if (sz == 8) x.emit8((uint8_t)src.imm);
             else if (sz == 16) x.emit16((uint16_t)src.imm);
             else x.emit32((uint32_t)(int32_t)src.imm);
             return;
@@ -762,18 +916,26 @@ void encode_ins(X64& x, const std::string& mn, const std::vector<Op>& ops) {
         }
         fail(SourceLoc{}, "x64: unsupported alu form '" + mn + "'");
     }
-    if (mn == "testq" || mn == "testl") {
+    if (mn == "testq" || mn == "testl" || mn == "testw" || mn == "testb") {
         const Op& src = op(0);
         const Op& dst = op(1);
+        int tsz = suffix_size(mn);
+        bool tw = !code16 && tsz == 64;
+        bool tp66 = code16 ? tsz == 32 : tsz == 16;
         if (src.kind == Op::IMM) {
-            put_rex(x, w, 0, rm_code(dst), rm_index(dst), false);
-            x.emit8(0xF7);
+            if (tp66) x.emit8(0x66);
+            put_rex(x, tw, 0, rm_code(dst), rm_index(dst), false);
+            x.emit8(tsz == 8 ? 0xF6 : 0xF7);
             put_modrm(x, 0, dst);
-            x.emit32((uint32_t)(int32_t)src.imm);
+            if (tsz == 8) x.emit8((uint8_t)src.imm);
+            else if (tsz == 16) x.emit16((uint16_t)src.imm);
+            else x.emit32((uint32_t)(int32_t)src.imm);
             return;
         }
-        put_rex(x, w, src.reg, rm_code(dst), rm_index(dst), false);
-        x.emit8(0x85);
+        bool force = tsz == 8 ? byte_force(dst, src.reg, true) : false;
+        if (tp66) x.emit8(0x66);
+        put_rex(x, tw, src.reg, rm_code(dst), rm_index(dst), force);
+        x.emit8(tsz == 8 ? 0x84 : 0x85);
         put_modrm(x, src.reg, dst);
         return;
     }
@@ -1019,6 +1181,21 @@ void X64::quad_ref(const std::string& sym, int64_t addend) {
     emit64(0);
 }
 
+void X64::abs_ref(int bytes, const std::string& sym, int64_t addend) {
+    if (sym.empty()) {
+        for (int i = 0; i < bytes; i++) emit8(0);
+        return;
+    }
+    ObjFixup f;
+    f.offset = sections[cur].data.size();
+    f.kind = bytes == 8 ? 2 : (bytes == 4 ? 4 : 5);
+    f.section = cur;
+    f.symbol = sym;
+    f.addend = addend;
+    fixups.push_back(f);
+    for (int i = 0; i < bytes; i++) emit8(0);
+}
+
 void X64::define_label(const std::string& name) {
     LabelInfo& li = labels[name];
     li.section = cur;
@@ -1053,6 +1230,96 @@ void X64::parse_instruction(const std::string& raw) {
         return;
     }
     if (s[0] == '.') {
+        if (s == ".code16") { code_bits = 16; return; }
+        if (s == ".code32") { code_bits = 32; return; }
+        if (s == ".code64") { code_bits = 64; return; }
+        auto dir_arg = [&](const char* d) -> std::string {
+            size_t n = strlen(d);
+            if (s.size() > n && s.compare(0, n, d) == 0 && (s[n] == ' ' || s[n] == '\t')) return trim(s.substr(n));
+            return std::string();
+        };
+        if (s.compare(0, 5, ".byte") == 0 || s.compare(0, 5, ".word") == 0 ||
+            s.compare(0, 5, ".long") == 0 || s.compare(0, 5, ".quad") == 0) {
+            int bytes = s[1] == 'b' ? 1 : s[1] == 'w' ? 2 : s[1] == 'l' ? 4 : 8;
+            std::string rest = trim(s.substr(5));
+            if (rest.empty()) fail(SourceLoc{}, "x64: '" + s.substr(0, 5) + "' requires operands");
+            size_t start = 0;
+            while (start <= rest.size()) {
+                size_t comma = rest.find(',', start);
+                if (comma == std::string::npos) comma = rest.size();
+                std::string item = trim(rest.substr(start, comma - start));
+                int64_t v = 0;
+                if (parse_number(item, &v)) {
+                    if (bytes == 1) emit8((uint8_t)v);
+                    else if (bytes == 2) emit16((uint16_t)v);
+                    else if (bytes == 4) emit32((uint32_t)v);
+                    else emit64((uint64_t)v);
+                } else {
+                    std::string sym = item;
+                    int64_t add = 0;
+                    size_t cut = item.find_first_of("+-", 1);
+                    if (cut != std::string::npos) {
+                        sym = trim(item.substr(0, cut));
+                        parse_number(trim(item.substr(cut)), &add);
+                    }
+                    if (bytes == 8) quad_ref(sym, add);
+                    else if (bytes == 4 || bytes == 2) abs_ref(bytes, sym, add);
+                    else fail(SourceLoc{}, "x64: .byte requires numeric operands");
+                }
+                start = comma + 1;
+            }
+            return;
+        }
+        if (s.compare(0, 8, ".asciiz ") == 0 || s.compare(0, 7, ".asciz ") == 0 || s.compare(0, 7, ".ascii ") == 0) {
+            bool z = s.compare(0, 8, ".asciiz ") == 0 || s.compare(0, 7, ".asciz ") == 0;
+            size_t q = s.find('"');
+            if (q == std::string::npos || s.back() != '"') fail(SourceLoc{}, "x64: .ascii requires a quoted string");
+            std::string raw = s.substr(q + 1, s.size() - q - 2);
+            for (size_t i = 0; i < raw.size(); i++) {
+                char c = raw[i];
+                if (c == '\\' && i + 1 < raw.size()) {
+                    char e = raw[++i];
+                    if (e == 'n') c = '\n';
+                    else if (e == 'r') c = '\r';
+                    else if (e == 't') c = '\t';
+                    else if (e == '0') c = '\0';
+                    else if (e == '\\') c = '\\';
+                    else if (e == '"') c = '"';
+                    else if (e == 'x' && i + 2 < raw.size()) {
+                        char hex[3] = {raw[i + 1], raw[i + 2], 0};
+                        c = (char)strtol(hex, nullptr, 16);
+                        i += 2;
+                    } else c = e;
+                }
+                emit8((uint8_t)c);
+            }
+            if (z) emit8(0);
+            return;
+        }
+        {
+            std::string z = dir_arg(".zero");
+            if (!z.empty()) {
+                int64_t n = 0;
+                if (!parse_number(z, &n) || n < 0) fail(SourceLoc{}, "x64: invalid .zero size");
+                zero(n);
+                return;
+            }
+            std::string o = dir_arg(".org");
+            if (!o.empty()) {
+                int64_t n = 0;
+                if (!parse_number(o, &n) || n < 0) fail(SourceLoc{}, "x64: invalid .org offset");
+                if ((int64_t)sections[cur].data.size() > n) fail(SourceLoc{}, "x64: .org moves backwards");
+                while ((int64_t)sections[cur].data.size() < n) emit8(0);
+                return;
+            }
+            std::string a = dir_arg(".align");
+            if (!a.empty()) {
+                int64_t n = 0;
+                if (!parse_number(a, &n) || n <= 0) fail(SourceLoc{}, "x64: invalid .align value");
+                align_to(n);
+                return;
+            }
+        }
         if (s.compare(0, 7, ".globl ") == 0 || s.compare(0, 8, ".global ") == 0) {
             std::string name = trim(s.substr(s.find(' ') + 1));
             mark_global(name, 2);
@@ -1117,7 +1384,63 @@ static void elf_write64(std::string& out, uint64_t v) {
     for (int i = 0; i < 8; i++) out.push_back((char)((v >> (8 * i)) & 0xff));
 }
 
-static std::string build_standalone(X64& x, uint64_t base) {
+static std::string build_flat(X64& x, uint64_t base) {
+    auto align_up64 = [](uint64_t v, uint64_t a) { return (v + a - 1) / a * a; };
+    uint64_t text_off = 0;
+    uint64_t ro_off = align_up64(text_off + x.sections[0].data.size(), (uint64_t)std::max<int64_t>(1, x.sections[1].align));
+    uint64_t relro_off = align_up64(ro_off + x.sections[1].data.size(), (uint64_t)std::max<int64_t>(1, x.sections[2].align));
+    uint64_t dat_off = align_up64(relro_off + x.sections[2].data.size(), (uint64_t)std::max<int64_t>(1, x.sections[3].align));
+    uint64_t end = dat_off + x.sections[3].data.size();
+    uint64_t sec_off[5] = {text_off, ro_off, relro_off, dat_off, end};
+    auto sym_addr = [&](const std::string& name) -> uint64_t {
+        auto it = x.labels.find(name);
+        if (it == x.labels.end() || !it->second.defined) {
+            fail(SourceLoc{}, "undefined symbol '" + name + "' in flat binary image");
+        }
+        if (it->second.section == X64::SEC_BSS) {
+            uint64_t bss_off = align_up64(end, (uint64_t)std::max<int64_t>(1, x.sections[4].align));
+            return base + bss_off + it->second.offset;
+        }
+        return base + sec_off[it->second.section] + it->second.offset;
+    };
+    auto entry_it = x.labels.find("_start");
+    if (entry_it == x.labels.end() || !entry_it->second.defined) {
+        fail(SourceLoc{}, "flat binary image requires an entry point (_start)");
+    }
+    if (entry_it->second.section != X64::SEC_TEXT || entry_it->second.offset != 0) {
+        fail(SourceLoc{}, "flat binary requires '_start' at offset 0; declare _start before any other code");
+    }
+    for (const auto& f : x.fixups) {
+        if (f.kind == 3) {
+            fail(SourceLoc{}, "external symbol '" + f.symbol + "' cannot be used in a flat binary image");
+        }
+        uint64_t target = sym_addr(f.symbol);
+        uint64_t at = base + sec_off[f.section] + f.offset;
+        uint8_t* d = x.sections[f.section].data.data() + f.offset;
+        if (f.kind == 2 || f.kind == 4 || f.kind == 5) {
+            uint64_t val = target + (uint64_t)f.addend;
+            int n = f.kind == 2 ? 8 : (f.kind == 4 ? 4 : 2);
+            if (n == 2 && val > 0xFFFF) fail(SourceLoc{}, "16-bit absolute relocation overflow for symbol '" + f.symbol + "'");
+            for (int i = 0; i < n; i++) d[i] = (uint8_t)((val >> (8 * i)) & 0xff);
+        } else {
+            int64_t rel = (int64_t)(target + (uint64_t)f.addend) - (int64_t)(at + 4);
+            int32_t r32 = (int32_t)rel;
+            for (int i = 0; i < 4; i++) d[i] = (uint8_t)((r32 >> (8 * i)) & 0xff);
+        }
+    }
+    std::string out;
+    auto append_sec = [&](int idx, uint64_t off) {
+        if (out.size() < off) out.append((size_t)(off - out.size()), '\0');
+        out.append((const char*)x.sections[idx].data.data(), x.sections[idx].data.size());
+    };
+    append_sec(0, text_off);
+    append_sec(1, ro_off);
+    append_sec(2, relro_off);
+    append_sec(3, dat_off);
+    return out;
+}
+
+static std::string build_standalone(X64& x, uint64_t base, bool multiboot1) {
     auto align_up64 = [](uint64_t v, uint64_t a) { return (v + a - 1) / a * a; };
     uint64_t text_off = 0x1000;
     uint64_t ro_off = align_up64(text_off + x.sections[0].data.size(), (uint64_t)std::max<int64_t>(16, x.sections[1].align));
@@ -1146,9 +1469,11 @@ static std::string build_standalone(X64& x, uint64_t base) {
         uint64_t target = sym_addr(f.symbol);
         uint64_t at = base + sec_off[f.section] + f.offset;
         uint8_t* d = x.sections[f.section].data.data() + f.offset;
-        if (f.kind == 2) {
+        if (f.kind == 2 || f.kind == 4 || f.kind == 5) {
             uint64_t val = target + (uint64_t)f.addend;
-            for (int i = 0; i < 8; i++) d[i] = (uint8_t)((val >> (8 * i)) & 0xff);
+            int n = f.kind == 2 ? 8 : (f.kind == 4 ? 4 : 2);
+            if (n == 2 && val > 0xFFFF) fail(SourceLoc{}, "16-bit absolute relocation overflow for symbol '" + f.symbol + "'");
+            for (int i = 0; i < n; i++) d[i] = (uint8_t)((val >> (8 * i)) & 0xff);
         } else {
             int64_t rel = (int64_t)(target + (uint64_t)f.addend) - (int64_t)(at + 4);
             int32_t r32 = (int32_t)rel;
@@ -1203,6 +1528,17 @@ static std::string build_standalone(X64& x, uint64_t base) {
     };
     put_phdr(64, 1, 5, 0, base, ro_off + x.sections[1].data.size(), ro_off + x.sections[1].data.size(), 0x1000);
     put_phdr(64 + 56, 1, 6, relro_off, base + relro_off, end - relro_off, bss_end - relro_off, 0x1000);
+    if (multiboot1) {
+        size_t hdr = 0x200;
+        if (out.size() < hdr + 12) fail(SourceLoc{}, "internal error: ELF file too small for multiboot header");
+        uint32_t magic = 0x1BADB002u;
+        uint32_t flags = 0x00000003u;
+        uint32_t checksum = (uint32_t)(-(int64_t)(magic + flags));
+        uint32_t vals[3] = {magic, flags, checksum};
+        for (int i = 0; i < 3; i++) {
+            for (int b = 0; b < 4; b++) out[hdr + i * 4 + b] = (char)((vals[i] >> (8 * b)) & 0xff);
+        }
+    }
     return out;
 }
 
@@ -1211,7 +1547,8 @@ static void elf_pad(std::string& out, size_t align) {
     while (out.size() % align != 0) out.push_back('\0');
 }
 
-std::string X64::finalize(bool standalone, uint64_t base) {
+std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool multiboot1) {
+    if (flat_bin) return build_flat(*this, base);
     struct SymRec {
         std::string name;
         bool defined = false;
@@ -1286,6 +1623,10 @@ std::string X64::finalize(bool standalone, uint64_t base) {
             }
         } else if (f.kind == 3) {
             relocs[fsec].push_back({f.offset, f.symbol, 9, f.addend - 4});
+        } else if (f.kind == 4) {
+            relocs[fsec].push_back({f.offset, f.symbol, 10, f.addend});
+        } else if (f.kind == 5) {
+            relocs[fsec].push_back({f.offset, f.symbol, 14, f.addend});
         } else if (f.kind == 1) {
             if (rec->defined && rec->section == fsec) {
                 int64_t rel = (int64_t)rec->value + f.addend - (int64_t)(f.offset + 4);
@@ -1353,7 +1694,7 @@ std::string X64::finalize(bool standalone, uint64_t base) {
         shstrtab.push_back('\0');
     }
 
-    if (standalone) return build_standalone(*this, base);
+    if (standalone) return build_standalone(*this, base, multiboot1);
     std::string out;
     out.append(64, '\0');
     uint64_t off[14] = {0};

@@ -192,6 +192,7 @@ struct Stmt {
     TypeNode* type_node = nullptr;
     bool mutable_ = false;
     bool foreach = false;
+    int asm_bits = 0;
     std::string pinned_reg;
     Var* var = nullptr;
     Var* var2 = nullptr;
@@ -591,18 +592,22 @@ public:
     void reserve_nobits(uint64_t n);
     void define_label(const std::string& name);
     void mark_global(const std::string& name, int symtype);
+    int code_bits = 64;
     void parse_instruction(const std::string& line);
     void assemble(const std::string& text);
     void add_fixup(int kind, const std::string& sym, int64_t addend);
     void quad_ref(const std::string& sym, int64_t addend);
+    void abs_ref(int bytes, const std::string& sym, int64_t addend);
     void mark_hidden(const std::string& name);
     void mark_weak(const std::string& name);
-    std::string finalize(bool standalone = false, uint64_t base = 0x400000);
+    std::string finalize(bool standalone = false, uint64_t base = 0x400000, bool flat_bin = false, bool multiboot1 = false);
 };
 
 struct Codegen {
     Program& prog;
     bool freestanding = false;
+    bool flat_bin = false;
+    bool multiboot1 = false;
     X64 x64;
     std::string out;
     std::string listing;
@@ -623,7 +628,7 @@ struct Codegen {
     std::vector<size_t> loop_defer_depth;
     bool cur_can_tco = true;
 
-    explicit Codegen(Program& prog, bool freestanding, uint64_t base = 0x400000) : prog(prog), freestanding(freestanding), image_base(base) {}
+    explicit Codegen(Program& prog, bool freestanding, uint64_t base = 0x400000, bool flat_bin = false, bool multiboot1 = false) : prog(prog), freestanding(freestanding), flat_bin(flat_bin), multiboot1(multiboot1), image_base(base) {}
     std::string run();
     void gen_program();
     void gen_func(Func* f);
