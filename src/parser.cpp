@@ -168,7 +168,6 @@ void Parser::parse_struct(Token name, SourceLoc loc, bool packed, std::vector<st
     }
     expect(TokKind::RBrace, "'}' to close struct body");
     expect(TokKind::Semi, "';' after struct definition");
-    if (sd->fields.empty()) fail(name.loc, "struct '" + name.text + "' must have at least one field");
     if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.generic_alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
     if (sd->is_generic) prog.generic_struct_map[sd->name] = sd.get();
     else prog.struct_map[sd->name] = sd.get();
@@ -365,6 +364,9 @@ void Parser::parse_class(SourceLoc loc) {
     sd->is_class = true;
     sd->type_params = type_params;
     sd->is_generic = !type_params.empty();
+    if (accept(TokKind::Colon)) {
+        sd->base_tn = parse_type();
+    }
     expect(TokKind::LBrace, "'{' to open class body");
     while (!at(TokKind::RBrace)) {
         if (at(TokKind::End)) error_here("unterminated class definition");
@@ -454,7 +456,6 @@ void Parser::parse_class(SourceLoc loc) {
     }
     expect(TokKind::RBrace, "'}' to close class body");
     accept(TokKind::Semi);
-    if (sd->fields.empty()) fail(name.loc, "class '" + name.text + "' must have at least one field");
     if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.generic_alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
     if (sd->is_generic) prog.generic_struct_map[sd->name] = sd.get();
     else prog.struct_map[sd->name] = sd.get();
@@ -1205,20 +1206,17 @@ Expr* Parser::parse_primary() {
             }
             return e;
         }
-        if (at(TokKind::LBrace, 1) && peek(2).kind == TokKind::Ident && peek(3).kind == TokKind::Colon) {
+        if (at(TokKind::LBrace, 1) && ((peek(2).kind == TokKind::Ident && peek(3).kind == TokKind::Colon) || peek(2).kind == TokKind::RBrace)) {
             next();
             next();
             Expr* e = prog.new_expr(ExprKind::StructLit, loc);
             e->name = t.text;
-            for (;;) {
+            while (!at(TokKind::RBrace)) {
                 Token fname = expect(TokKind::Ident, "field name in struct literal");
                 expect(TokKind::Colon, "':' after field name");
                 e->field_names.push_back(fname.text);
                 e->args.push_back(parse_expr());
-                if (accept(TokKind::Comma)) {
-                    if (at(TokKind::RBrace)) break;
-                    continue;
-                }
+                if (accept(TokKind::Comma)) continue;
                 break;
             }
             expect(TokKind::RBrace, "'}' to close struct literal");
@@ -1232,7 +1230,7 @@ Expr* Parser::parse_primary() {
             try {
                 next();
                 targs = parse_type_arg_list();
-                if (at(TokKind::LBrace) && peek(1).kind == TokKind::Ident && peek(2).kind == TokKind::Colon) {
+                if (at(TokKind::LBrace) && ((peek(1).kind == TokKind::Ident && peek(2).kind == TokKind::Colon) || peek(1).kind == TokKind::RBrace)) {
                     is_struct_lit = true;
                 }
             } catch (const CompileError&) {
@@ -1243,15 +1241,12 @@ Expr* Parser::parse_primary() {
                 Expr* e = prog.new_expr(ExprKind::StructLit, loc);
                 e->name = t.text;
                 e->type_args = targs;
-                for (;;) {
+                while (!at(TokKind::RBrace)) {
                     Token fname = expect(TokKind::Ident, "field name in struct literal");
                     expect(TokKind::Colon, "':' after field name");
                     e->field_names.push_back(fname.text);
                     e->args.push_back(parse_expr());
-                    if (accept(TokKind::Comma)) {
-                        if (at(TokKind::RBrace)) break;
-                        continue;
-                    }
+                    if (accept(TokKind::Comma)) continue;
                     break;
                 }
                 expect(TokKind::RBrace, "'}' to close struct literal");

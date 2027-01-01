@@ -1,0 +1,11 @@
+class A : B {
+    x: i64,
+}
+
+class B : A {
+    y: i64,
+}
+
+fn main() -> i32 {
+    return 0;
+}

@@ -1,0 +1,149 @@
+import "std/io.dqn";
+
+type Empty = struct {};
+class EmptyClass {
+}
+
+class Base {
+    x: i64,
+
+    fn new(x: i64) -> Base {
+        return Base { x: x };
+    }
+
+    fn get(self) const -> i64 {
+        return self.x;
+    }
+
+    fn bump(self, d: i64) -> void {
+        self.x += d;
+    }
+
+    fn twice_get(self) const -> i64 {
+        return self.get() * 2;
+    }
+
+    fn make_pair_value(self) -> Base {
+        return Base { x: self.x + 1 };
+    }
+}
+
+class Derived : Base {
+    y: i64,
+
+    fn new(x: i64, y: i64) -> Derived {
+        return Derived { x: x, y: y };
+    }
+
+    fn get(self) const -> i64 {
+        return self.x * 10 + self.y;
+    }
+
+    fn sum(self) const -> i64 {
+        return self.x + self.y;
+    }
+
+    fn base_get(self) const -> i64 {
+        return super.get();
+    }
+
+    fn bump_both(self) -> void {
+        super.bump(2);
+        self.y += 1;
+    }
+
+    fn base_twice(self) const -> i64 {
+        return super.twice_get();
+    }
+}
+
+class Box<T> {
+    value: T,
+
+    fn new(v: T) -> Box<T> {
+        return Box<T> { value: v };
+    }
+
+    fn get(self) const -> T {
+        return self.value;
+    }
+
+    fn set(self, v: T) -> void {
+        self.value = v;
+    }
+
+    fn map<U>(self, f: fn(T) -> U) const -> Box<U> {
+        return Box<U>.new(f(self.value));
+    }
+}
+
+class NamedBox<T> : Box<T> {
+    name: i64,
+
+    fn new(v: T, n: i64) -> NamedBox<T> {
+        return NamedBox<T> { value: v, name: n };
+    }
+
+    fn label(self) const -> i64 {
+        return self.name + (self.value as i64);
+    }
+}
+
+class Third : Derived {
+    z: i64,
+
+    fn new(x: i64, y: i64, z: i64) -> Third {
+        return Third { x: x, y: y, z: z };
+    }
+
+    fn all(self) const -> i64 {
+        return self.x + self.y + self.z;
+    }
+}
+
+static_assert(sizeof(Empty) == 1);
+static_assert(sizeof(EmptyClass) == 1);
+static_assert(sizeof(Base) == 8);
+static_assert(sizeof(Derived) == 16);
+static_assert(sizeof(Third) == 24);
+
+fn main() -> i32 {
+    let e: Empty = Empty {};
+    let ec: EmptyClass = EmptyClass {};
+    println_i64((&e == &e) as i64);
+    println_i64((&ec == &ec) as i64);
+    let mut d: Derived = Derived.new(3, 4);
+    println_i64(d.get());
+    println_i64(d.sum());
+    println_i64(d.base_get());
+    let b: *Base = &d;
+    println_i64(b.get());
+    println_i64(d.twice_get());
+    println_i64(d.base_twice());
+    d.bump_both();
+    println_i64(d.x);
+    println_i64(d.y);
+    println_i64(d.get());
+    d.bump(5);
+    println_i64(d.x);
+    let bv: Base = d.make_pair_value();
+    println_i64(bv.x);
+    let mut nb: NamedBox<i64> = NamedBox<i64>.new(5, 9);
+    println_i64(nb.get());
+    nb.set(7);
+    println_i64(nb.get());
+    println_i64(nb.label());
+    let m: Box<i64> = nb.map(fn(x: i64) -> i64 { return x * 2; });
+    println_i64(m.get());
+    let bb: *Box<i64> = &nb;
+    println_i64(bb.get());
+    let mut t: Third = Third.new(1, 2, 3);
+    println_i64(t.all());
+    println_i64(t.get());
+    println_i64(t.base_get());
+    let tb: *Derived = &t;
+    println_i64(tb.sum());
+    let bb2: *Base = &t;
+    println_i64(bb2.get());
+    return 0;
+}

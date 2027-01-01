@@ -244,6 +244,8 @@ struct StructDef {
     bool is_generic = false;
     bool is_instantiation = false;
     bool methods_instantiated = false;
+    TypeNode* base_tn = nullptr;
+    StructDef* base = nullptr;
     StructDef* generic_origin = nullptr;
     std::vector<Type*> type_args;
     std::unordered_map<std::string, Type*> subst;
@@ -493,7 +495,7 @@ struct Sema {
     Type* resolve_struct(StructDef* sd);
     StructDef* instantiate_struct(StructDef* gen, const std::vector<Type*>& args, SourceLoc loc);
     Func* instantiate_class_method(StructDef* inst, const std::string& mname);
-    Func* lookup_method_template(StructDef* sd, const std::string& mname);
+    Func* lookup_method_template(StructDef* sd, const std::string& mname, StructDef** out_sd = nullptr);
     Func* resolve_generic_method(StructDef* sd, Func* genm, Expr* call, size_t first_param, SourceLoc loc);
     Func* instantiate_generic_method(StructDef* sd, Func* genm, std::unordered_map<std::string, Type*>& msubst, SourceLoc loc);
     std::vector<std::unique_ptr<Type>> owned_struct_types;

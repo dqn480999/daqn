@@ -1,0 +1,11 @@
+type Base = struct {
+    x: i64,
+};
+
+class Derived : Base {
+    y: i64,
+}
+
+fn main() -> i32 {
+    return 0;
+}

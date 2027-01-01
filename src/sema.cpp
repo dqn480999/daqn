@@ -2,6 +2,21 @@
 
 static std::string mangle_type(Type* t);
 
+static bool is_derived_from(Type* child, Type* anc) {
+    if (!child || !anc || child->kind != TypeKind::Struct || anc->kind != TypeKind::Struct) return false;
+    StructDef* c = child->sdef;
+    StructDef* a = anc->sdef;
+    if (!c || !a) return false;
+    if (c == a) return true;
+    StructDef* p = c->base;
+    int guard = 0;
+    while (p && guard++ < 1024) {
+        if (p == a) return true;
+        p = p->base;
+    }
+    return false;
+}
+
 static std::string exp_name(const char* ctx) {
     return std::string(ctx);
 }
@@ -80,40 +95,90 @@ Type* Sema::resolve_struct(StructDef* sd) {
         owned_struct_types.push_back(std::move(t));
         sd->ty = owned_struct_types.back().get();
     }
-    if (sd->resolving) fail(sd->loc, "struct '" + sd->name + "' contains itself by value");
+    if (sd->resolving) fail(sd->loc, "type '" + sd->name + "' contains itself by value or has cyclic inheritance");
     sd->resolving = true;
     auto saved_subst = type_subst;
     for (const auto& kv : sd->subst) type_subst[kv.first] = kv.second;
-    int64_t offset = 0;
-    int64_t max_align = 1;
-    for (auto& f : sd->fields) {
-        Type* ft = resolve_type(f.type_node);
-        if (ft->kind == TypeKind::Void) fail(f.loc, "struct field '" + f.name + "' cannot have type void");
-        f.ty = ft;
-        int64_t fa = sd->packed ? 1 : type_align(ft);
-        int64_t fs = type_size(ft);
-        offset = (offset + fa - 1) / fa * fa;
-        f.offset = offset;
-        offset += fs;
-        if (fa > max_align) max_align = fa;
+    if (sd->base_tn) {
+        if (!sd->is_class) fail(sd->loc, "only classes can inherit from another class");
+        Type* bt = resolve_type(sd->base_tn);
+        if (bt->kind != TypeKind::Struct || !bt->sdef || !bt->sdef->is_class) {
+            fail(sd->base_tn->loc, "base type of class '" + sd->name + "' must be a class");
+        }
+        StructDef* base = bt->sdef;
+        if (base == sd) fail(sd->loc, "class '" + sd->name + "' cannot inherit from itself");
+        for (StructDef* p = base; p; p = p->base) {
+            if (p == sd) fail(sd->loc, "cyclic inheritance involving class '" + sd->name + "'");
+        }
+        if (base->resolving) fail(sd->loc, "cyclic inheritance involving class '" + sd->name + "'");
+        resolve_struct(base);
+        sd->base = base;
+        for (const auto& own : sd->fields) {
+            for (const auto& bf : base->fields) {
+                if (bf.name == own.name) {
+                    fail(own.loc, "field '" + own.name + "' in class '" + sd->name + "' duplicates inherited field");
+                }
+            }
+        }
+        std::vector<Field> own = std::move(sd->fields);
+        sd->fields.clear();
+        for (const auto& bf : base->fields) sd->fields.push_back(bf);
+        int64_t offset = base->size;
+        int64_t max_align = base->align;
+        for (auto& f : own) {
+            Type* ft = resolve_type(f.type_node);
+            if (ft->kind == TypeKind::Void) fail(f.loc, "struct field '" + f.name + "' cannot have type void");
+            f.ty = ft;
+            int64_t fa = type_align(ft);
+            int64_t fs = type_size(ft);
+            offset = (offset + fa - 1) / fa * fa;
+            f.offset = offset;
+            offset += fs;
+            if (fa > max_align) max_align = fa;
+            sd->fields.push_back(f);
+        }
+        sd->align = max_align;
+        sd->size = (offset + max_align - 1) / max_align * max_align;
+        if (sd->size == 0) sd->size = 1;
+    } else {
+        int64_t offset = 0;
+        int64_t max_align = 1;
+        for (auto& f : sd->fields) {
+            Type* ft = resolve_type(f.type_node);
+            if (ft->kind == TypeKind::Void) fail(f.loc, "struct field '" + f.name + "' cannot have type void");
+            f.ty = ft;
+            int64_t fa = sd->packed ? 1 : type_align(ft);
+            int64_t fs = type_size(ft);
+            offset = (offset + fa - 1) / fa * fa;
+            f.offset = offset;
+            offset += fs;
+            if (fa > max_align) max_align = fa;
+        }
+        sd->align = max_align;
+        sd->size = sd->packed ? offset : (offset + max_align - 1) / max_align * max_align;
+        if (sd->size == 0) sd->size = 1;
     }
-    sd->align = max_align;
-    sd->size = sd->packed ? offset : (offset + max_align - 1) / max_align * max_align;
-    if (sd->size == 0) sd->size = 1;
-    type_subst = saved_subst;
     sd->resolved = true;
     sd->resolving = false;
+    type_subst = saved_subst;
     return sd->ty;
 }
 
-Func* Sema::lookup_method_template(StructDef* sd, const std::string& mname) {
+Func* Sema::lookup_method_template(StructDef* sd, const std::string& mname, StructDef** out_sd) {
     if (!sd) return nullptr;
     auto it = sd->methods.find(mname);
-    if (it != sd->methods.end()) return it->second;
+    if (it != sd->methods.end()) {
+        if (out_sd) *out_sd = sd;
+        return it->second;
+    }
     if (sd->is_instantiation && sd->generic_origin) {
         auto git = sd->generic_origin->methods.find(mname);
-        if (git != sd->generic_origin->methods.end()) return git->second;
+        if (git != sd->generic_origin->methods.end()) {
+            if (out_sd) *out_sd = sd;
+            return git->second;
+        }
     }
+    if (sd->base) return lookup_method_template(sd->base, mname, out_sd);
     return nullptr;
 }
 
@@ -296,6 +361,7 @@ StructDef* Sema::instantiate_struct(StructDef* gen, const std::vector<Type*>& ar
     inst->is_class = gen->is_class;
     inst->is_instantiation = true;
     inst->generic_origin = gen;
+    inst->base_tn = gen->base_tn;
     inst->type_args = args;
     for (size_t i = 0; i < args.size(); i++) inst->subst[gen->type_params[i]] = args[i];
     for (const auto& f : gen->fields) {
@@ -776,6 +842,10 @@ void Sema::coerce_to(Expr* e, Type* target, const char* ctx) {
         fail(e->loc, mismatch_msg(ctx, target, e->ty));
     }
     if (!type_eq(e->ty, target)) {
+        if (target->kind == TypeKind::Ptr && e->ty->kind == TypeKind::Ptr && is_derived_from(e->ty->base, target->base)) {
+            e->ty = target;
+            return;
+        }
         fail(e->loc, mismatch_msg(ctx, target, e->ty));
     }
 }
@@ -799,7 +869,11 @@ void Sema::finalize_expr(Expr* e, Type* expected, const char* ctx) {
             fail(e->loc, mismatch_msg(ctx, expected, e->ty));
         }
     } else if (expected && !type_eq(e->ty, expected)) {
-        fail(e->loc, mismatch_msg(ctx, expected, e->ty));
+        if (expected->kind == TypeKind::Ptr && e->ty->kind == TypeKind::Ptr && is_derived_from(e->ty->base, expected->base)) {
+            e->ty = expected;
+        } else {
+            fail(e->loc, mismatch_msg(ctx, expected, e->ty));
+        }
     }
 }
 
@@ -1358,7 +1432,8 @@ void Sema::check_call(Expr* e) {
                 }
             }
             if (sd && sd->is_class) {
-                Func* tpl = lookup_method_template(sd, m->name);
+                StructDef* target = nullptr;
+                Func* tpl = lookup_method_template(sd, m->name, &target);
                 if (!tpl) {
                     fail(m->loc, "class '" + sd->name + "' has no method '" + m->name + "'");
                 }
@@ -1370,9 +1445,9 @@ void Sema::check_call(Expr* e) {
                 }
                 Func* f = nullptr;
                 if (tpl->is_generic) {
-                    f = resolve_generic_method(sd, tpl, e, 0, m->loc);
+                    f = resolve_generic_method(target ? target : sd, tpl, e, 0, m->loc);
                 } else if (tpl->owner && tpl->owner->is_generic) {
-                    f = instantiate_class_method(sd, m->name);
+                    f = instantiate_class_method(target ? target : sd, m->name);
                 } else {
                     f = tpl;
                 }
@@ -1399,7 +1474,8 @@ void Sema::check_call(Expr* e) {
             ptr_mode = true;
         }
         if (sd && sd->is_class) {
-            Func* tpl = lookup_method_template(sd, m->name);
+            StructDef* target = nullptr;
+            Func* tpl = lookup_method_template(sd, m->name, &target);
             if (tpl && !tpl->is_instance) {
                 fail(m->loc, "'" + m->name + "' is an associated function of class '" + sd->name + "'; call it as " + sd->name + "." + m->name + "(...)");
             }
@@ -1409,9 +1485,9 @@ void Sema::check_call(Expr* e) {
             Func* f = nullptr;
             if (tpl) {
                 if (tpl->is_generic) {
-                    f = resolve_generic_method(sd, tpl, e, 1, m->loc);
+                    f = resolve_generic_method(target ? target : sd, tpl, e, 1, m->loc);
                 } else if (tpl->owner && tpl->owner->is_generic) {
-                    f = instantiate_class_method(sd, m->name);
+                    f = instantiate_class_method(target ? target : sd, m->name);
                 } else {
                     f = tpl;
                 }
@@ -1594,6 +1670,23 @@ Type* Sema::check_expr_raw(Expr* e) {
             return e->ty;
         }
         case ExprKind::Ident: {
+            if (e->name == "super") {
+                if (!cur_func || !cur_func->is_method || !cur_func->owner || !cur_func->owner->base) {
+                    fail(e->loc, "'super' is only allowed in methods of derived classes");
+                }
+                Var* self_var = lookup_var("self");
+                if (!self_var) fail(e->loc, "'super' requires an instance method with 'self'");
+                Expr* se = prog.new_expr(ExprKind::Ident, e->loc);
+                se->name = "self";
+                se->var = self_var;
+                se->ty = self_var->ty;
+                se->lvalue = true;
+                se->mutable_ = true;
+                e->kind = ExprKind::Cast;
+                e->lhs = se;
+                e->ty = make_ptr(cur_func->owner->base->ty);
+                return e->ty;
+            }
             Var* v = lookup_var(e->name);
             if (!v && cur_enum) {
                 for (const auto& item : cur_enum->items) {

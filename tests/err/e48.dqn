@@ -1,0 +1,11 @@
+class Base {
+    x: i64,
+}
+
+class Derived : Base {
+    x: i64,
+}
+
+fn main() -> i32 {
+    return 0;
+}
