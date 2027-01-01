@@ -1,0 +1,322 @@
+const I64_MIN_VALUE: i64 = -9223372036854775807 - 1;
+const I64_MAX_VALUE: i64 = 9223372036854775807;
+const U64_MAX_VALUE: u64 = (0 as u64) - 1;
+const I32_MIN_VALUE: i32 = -2147483648;
+const I32_MAX_VALUE: i32 = 2147483647;
+const U32_MAX_VALUE: u32 = 4294967295;
+
+fn checked_add_i64(a: i64, b: i64, out: *i64) -> bool {
+    let s: i64 = a + b;
+    let ov: u64 = (((a as u64) ^ (s as u64)) & ((b as u64) ^ (s as u64))) >> 63;
+    if ov != 0 {
+        return false;
+    }
+    *out = s;
+    return true;
+}
+
+fn checked_sub_i64(a: i64, b: i64, out: *i64) -> bool {
+    let s: i64 = a - b;
+    let ov: u64 = (((a as u64) ^ (b as u64)) & ((a as u64) ^ (s as u64))) >> 63;
+    if ov != 0 {
+        return false;
+    }
+    *out = s;
+    return true;
+}
+
+fn checked_mul_i64(a: i64, b: i64, out: *i64) -> bool {
+    if a == 0 || b == 0 {
+        *out = 0;
+        return true;
+    }
+    if (a == I64_MIN_VALUE && b == -1) || (b == I64_MIN_VALUE && a == -1) {
+        return false;
+    }
+    let p: i64 = a * b;
+    if (p / b) != a {
+        return false;
+    }
+    *out = p;
+    return true;
+}
+
+fn checked_div_i64(a: i64, b: i64, out: *i64) -> bool {
+    if b == 0 {
+        return false;
+    }
+    if a == I64_MIN_VALUE && b == -1 {
+        return false;
+    }
+    *out = a / b;
+    return true;
+}
+
+fn checked_mod_i64(a: i64, b: i64, out: *i64) -> bool {
+    if b == 0 {
+        return false;
+    }
+    if a == I64_MIN_VALUE && b == -1 {
+        return false;
+    }
+    *out = a % b;
+    return true;
+}
+
+fn checked_neg_i64(a: i64, out: *i64) -> bool {
+    if a == I64_MIN_VALUE {
+        return false;
+    }
+    *out = -a;
+    return true;
+}
+
+fn checked_abs_i64(a: i64, out: *i64) -> bool {
+    if a == I64_MIN_VALUE {
+        return false;
+    }
+    if a < 0 {
+        *out = -a;
+    } else {
+        *out = a;
+    }
+    return true;
+}
+
+fn checked_add_u64(a: u64, b: u64, out: *u64) -> bool {
+    let s: u64 = a + b;
+    if s < a {
+        return false;
+    }
+    *out = s;
+    return true;
+}
+
+fn checked_sub_u64(a: u64, b: u64, out: *u64) -> bool {
+    if a < b {
+        return false;
+    }
+    *out = a - b;
+    return true;
+}
+
+fn checked_mul_u64(a: u64, b: u64, out: *u64) -> bool {
+    if a == 0 || b == 0 {
+        *out = 0;
+        return true;
+    }
+    let p: u64 = a * b;
+    if (p / a) != b {
+        return false;
+    }
+    *out = p;
+    return true;
+}
+
+fn checked_div_u64(a: u64, b: u64, out: *u64) -> bool {
+    if b == 0 {
+        return false;
+    }
+    *out = a / b;
+    return true;
+}
+
+fn checked_mod_u64(a: u64, b: u64, out: *u64) -> bool {
+    if b == 0 {
+        return false;
+    }
+    *out = a % b;
+    return true;
+}
+
+fn checked_add_i32(a: i32, b: i32, out: *i32) -> bool {
+    let r: i64 = (a as i64) + (b as i64);
+    if r < (I32_MIN_VALUE as i64) || r > (I32_MAX_VALUE as i64) {
+        return false;
+    }
+    *out = r as i32;
+    return true;
+}
+
+fn checked_sub_i32(a: i32, b: i32, out: *i32) -> bool {
+    let r: i64 = (a as i64) - (b as i64);
+    if r < (I32_MIN_VALUE as i64) || r > (I32_MAX_VALUE as i64) {
+        return false;
+    }
+    *out = r as i32;
+    return true;
+}
+
+fn checked_mul_i32(a: i32, b: i32, out: *i32) -> bool {
+    let r: i64 = (a as i64) * (b as i64);
+    if r < (I32_MIN_VALUE as i64) || r > (I32_MAX_VALUE as i64) {
+        return false;
+    }
+    *out = r as i32;
+    return true;
+}
+
+fn checked_div_i32(a: i32, b: i32, out: *i32) -> bool {
+    if b == 0 {
+        return false;
+    }
+    if a == I32_MIN_VALUE && b == -1 {
+        return false;
+    }
+    *out = a / b;
+    return true;
+}
+
+fn checked_add_u32(a: u32, b: u32, out: *u32) -> bool {
+    let r: u64 = (a as u64) + (b as u64);
+    if r > (U32_MAX_VALUE as u64) {
+        return false;
+    }
+    *out = r as u32;
+    return true;
+}
+
+fn checked_sub_u32(a: u32, b: u32, out: *u32) -> bool {
+    if a < b {
+        return false;
+    }
+    *out = a - b;
+    return true;
+}
+
+fn checked_mul_u32(a: u32, b: u32, out: *u32) -> bool {
+    let r: u64 = (a as u64) * (b as u64);
+    if r > (U32_MAX_VALUE as u64) {
+        return false;
+    }
+    *out = r as u32;
+    return true;
+}
+
+fn checked_shl_u64(a: u64, shift: u64, out: *u64) -> bool {
+    if shift >= 64 {
+        return false;
+    }
+    if shift == 0 {
+        *out = a;
+        return true;
+    }
+    if (a >> (64 - shift)) != 0 {
+        return false;
+    }
+    *out = a << shift;
+    return true;
+}
+
+fn checked_shr_u64(a: u64, shift: u64, out: *u64) -> bool {
+    if shift >= 64 {
+        return false;
+    }
+    *out = a >> shift;
+    return true;
+}
+
+fn checked_pow_i64(base: i64, exp: u64, out: *i64) -> bool {
+    let mut result: i64 = 1;
+    let mut b: i64 = base;
+    let mut e: u64 = exp;
+    while e > 0 {
+        if (e & 1) != 0 {
+            if !checked_mul_i64(result, b, &result) {
+                return false;
+            }
+        }
+        e = e >> 1;
+        if e > 0 {
+            if !checked_mul_i64(b, b, &b) {
+                return false;
+            }
+        }
+    }
+    *out = result;
+    return true;
+}
+
+fn checked_sum_i64(s: []i64, out: *i64) -> bool {
+    let mut acc: i64 = 0;
+    for i in 0..s.len {
+        if !checked_add_i64(acc, s[i], &acc) {
+            return false;
+        }
+    }
+    *out = acc;
+    return true;
+}
+
+fn checked_cast_i64_to_i32(x: i64, out: *i32) -> bool {
+    if x < (I32_MIN_VALUE as i64) || x > (I32_MAX_VALUE as i64) {
+        return false;
+    }
+    *out = x as i32;
+    return true;
+}
+
+fn checked_cast_i64_to_u32(x: i64, out: *u32) -> bool {
+    if x < 0 || x > (U32_MAX_VALUE as i64) {
+        return false;
+    }
+    *out = x as u32;
+    return true;
+}
+
+fn checked_cast_u64_to_i64(x: u64, out: *i64) -> bool {
+    if x > (I64_MAX_VALUE as u64) {
+        return false;
+    }
+    *out = x as i64;
+    return true;
+}
+
+fn checked_cast_i64_to_u64(x: i64, out: *u64) -> bool {
+    if x < 0 {
+        return false;
+    }
+    *out = x as u64;
+    return true;
+}
+
+fn sat_add_i64(a: i64, b: i64) -> i64 {
+    let mut r: i64 = 0;
+    if checked_add_i64(a, b, &r) {
+        return r;
+    }
+    if a > 0 {
+        return I64_MAX_VALUE;
+    }
+    return I64_MIN_VALUE;
+}
+
+fn sat_sub_i64(a: i64, b: i64) -> i64 {
+    let mut r: i64 = 0;
+    if checked_sub_i64(a, b, &r) {
+        return r;
+    }
+    if a >= 0 {
+        return I64_MAX_VALUE;
+    }
+    return I64_MIN_VALUE;
+}
+
+fn sat_mul_i64(a: i64, b: i64) -> i64 {
+    let mut r: i64 = 0;
+    if checked_mul_i64(a, b, &r) {
+        return r;
+    }
+    let neg: bool = (a < 0) != (b < 0);
+    if neg {
+        return I64_MIN_VALUE;
+    }
+    return I64_MAX_VALUE;
+}
+
+fn sat_neg_i64(a: i64) -> i64 {
+    if a == I64_MIN_VALUE {
+        return I64_MAX_VALUE;
+    }
+    return -a;
+}

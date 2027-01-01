@@ -19,17 +19,69 @@ extern fn round(x: f64) -> f64;
 extern fn trunc(x: f64) -> f64;
 extern fn fmod(x: f64, y: f64) -> f64;
 extern fn hypot(x: f64, y: f64) -> f64;
+extern fn cbrt(x: f64) -> f64;
+extern fn log1p(x: f64) -> f64;
+extern fn expm1(x: f64) -> f64;
+extern fn sinh(x: f64) -> f64;
+extern fn cosh(x: f64) -> f64;
+extern fn tanh(x: f64) -> f64;
+extern fn asinh(x: f64) -> f64;
+extern fn acosh(x: f64) -> f64;
+extern fn atanh(x: f64) -> f64;
+extern fn erf(x: f64) -> f64;
+extern fn erfc(x: f64) -> f64;
+extern fn tgamma(x: f64) -> f64;
+extern fn lgamma(x: f64) -> f64;
+extern fn copysign(x: f64, y: f64) -> f64;
+extern fn nextafter(x: f64, y: f64) -> f64;
+extern fn scalbn(x: f64, n: i32) -> f64;
+extern fn ldexp(x: f64, n: i32) -> f64;
+extern fn remainder(x: f64, y: f64) -> f64;
+extern fn nearbyint(x: f64) -> f64;
+extern fn rint(x: f64) -> f64;
+extern fn fma(x: f64, y: f64, z: f64) -> f64;
+extern fn fmin(x: f64, y: f64) -> f64;
+extern fn fmax(x: f64, y: f64) -> f64;
+extern fn ilogb(x: f64) -> i32;
 extern fn sqrtf(x: f32) -> f32;
 extern fn sinf(x: f32) -> f32;
 extern fn cosf(x: f32) -> f32;
+extern fn tanf(x: f32) -> f32;
+extern fn asinf(x: f32) -> f32;
+extern fn acosf(x: f32) -> f32;
+extern fn atanf(x: f32) -> f32;
+extern fn atan2f(y: f32, x: f32) -> f32;
+extern fn expf(x: f32) -> f32;
+extern fn logf(x: f32) -> f32;
 extern fn fabsf(x: f32) -> f32;
 extern fn floorf(x: f32) -> f32;
 extern fn ceilf(x: f32) -> f32;
+extern fn roundf(x: f32) -> f32;
+extern fn truncf(x: f32) -> f32;
+extern fn fmodf(x: f32, y: f32) -> f32;
+extern fn hypotf(x: f32, y: f32) -> f32;
 extern fn powf(x: f32, y: f32) -> f32;
+extern fn cbrtf(x: f32) -> f32;
+extern fn log1pf(x: f32) -> f32;
+extern fn expm1f(x: f32) -> f32;
+extern fn sinhf(x: f32) -> f32;
+extern fn coshf(x: f32) -> f32;
+extern fn tanhf(x: f32) -> f32;
+extern fn fmaf(x: f32, y: f32, z: f32) -> f32;
+extern fn copysignf(x: f32, y: f32) -> f32;
+extern fn fminf(x: f32, y: f32) -> f32;
+extern fn fmaxf(x: f32, y: f32) -> f32;
 
 const MATH_PI: f64 = 3.14159265358979323846;
 const MATH_E: f64 = 2.71828182845904523536;
 const MATH_TAU: f64 = 6.28318530717958647692;
+const MATH_LN2: f64 = 0.69314718055994530942;
+const MATH_SQRT2: f64 = 1.41421356237309504880;
+
+type FPair = struct {
+    hi: f64,
+    lo: f64,
+};
 
 fn math_abs(x: f64) -> f64 {
     if x < 0.0 {
@@ -60,4 +112,159 @@ fn math_clamp(x: f64, lo: f64, hi: f64) -> f64 {
         return hi;
     }
     return x;
+}
+
+fn math_isnan(x: f64) -> bool {
+    return x != x;
+}
+
+fn math_isinf(x: f64) -> bool {
+    if math_isnan(x) {
+        return false;
+    }
+    return (x - x) != 0.0;
+}
+
+fn math_isfinite(x: f64) -> bool {
+    return (x - x) == 0.0;
+}
+
+fn math_sign(x: f64) -> f64 {
+    if math_isnan(x) {
+        return x;
+    }
+    if x > 0.0 {
+        return 1.0;
+    }
+    if x < 0.0 {
+        return -1.0;
+    }
+    return x;
+}
+
+fn math_ulp(x: f64) -> f64 {
+    let a: f64 = math_abs(x);
+    if math_isinf(a) || math_isnan(a) {
+        return a;
+    }
+    if a == 0.0 {
+        return 5e-324;
+    }
+    return nextafter(a, a * 2.0) - a;
+}
+
+fn math_deg2rad(deg: f64) -> f64 {
+    return deg * (MATH_PI / 180.0);
+}
+
+fn math_rad2deg(rad: f64) -> f64 {
+    return rad * (180.0 / MATH_PI);
+}
+
+fn math_lerp(a: f64, b: f64, t: f64) -> f64 {
+    return fma(t, b - a, a);
+}
+
+fn math_two_sum(a: f64, b: f64) -> FPair {
+    let s: f64 = a + b;
+    let bb: f64 = s - a;
+    let err: f64 = (a - (s - bb)) + (b - bb);
+    return FPair { hi: s, lo: err };
+}
+
+fn math_two_diff(a: f64, b: f64) -> FPair {
+    let s: f64 = a - b;
+    let bb: f64 = s - a;
+    let err: f64 = (a - (s - bb)) - (b + bb);
+    return FPair { hi: s, lo: err };
+}
+
+fn math_quick_two_sum(a: f64, b: f64) -> FPair {
+    let s: f64 = a + b;
+    let err: f64 = b - (s - a);
+    return FPair { hi: s, lo: err };
+}
+
+fn math_two_prod(a: f64, b: f64) -> FPair {
+    let p: f64 = a * b;
+    let err: f64 = fma(a, b, -p);
+    return FPair { hi: p, lo: err };
+}
+
+fn math_compensated_sum(s: []f64) -> f64 {
+    let mut sum: f64 = 0.0;
+    let mut corr: f64 = 0.0;
+    let mut i: i64 = 0;
+    while i < s.len {
+        let x: f64 = s[i];
+        let t: f64 = sum + x;
+        if math_abs(sum) >= math_abs(x) {
+            corr += (sum - t) + x;
+        } else {
+            corr += (x - t) + sum;
+        }
+        sum = t;
+        i += 1;
+    }
+    return sum + corr;
+}
+
+fn math_compensated_dot(a: []f64, b: []f64) -> f64 {
+    let mut n: i64 = a.len;
+    if b.len < n {
+        n = b.len;
+    }
+    let mut sum: f64 = 0.0;
+    let mut corr: f64 = 0.0;
+    let mut i: i64 = 0;
+    while i < n {
+        let pr: FPair = math_two_prod(a[i], b[i]);
+        let t: f64 = sum + pr.hi;
+        if math_abs(sum) >= math_abs(pr.hi) {
+            corr += (sum - t) + pr.hi;
+        } else {
+            corr += (pr.hi - t) + sum;
+        }
+        sum = t;
+        corr += pr.lo;
+        i += 1;
+    }
+    return sum + corr;
+}
+
+fn math_mean(s: []f64) -> f64 {
+    if s.len == 0 {
+        return 0.0;
+    }
+    return math_compensated_sum(s) / (s.len as f64);
+}
+
+fn math_population_variance(s: []f64) -> f64 {
+    if s.len == 0 {
+        return 0.0;
+    }
+    let mean: f64 = math_mean(s);
+    let mut sum: f64 = 0.0;
+    let mut corr: f64 = 0.0;
+    let mut i: i64 = 0;
+    while i < s.len {
+        let d: f64 = s[i] - mean;
+        let sq: f64 = d * d;
+        let t: f64 = sum + sq;
+        if math_abs(sum) >= math_abs(sq) {
+            corr += (sum - t) + sq;
+        } else {
+            corr += (sq - t) + sum;
+        }
+        sum = t;
+        i += 1;
+    }
+    return (sum + corr) / (s.len as f64);
+}
+
+fn math_sample_variance(s: []f64) -> f64 {
+    if s.len < 2 {
+        return 0.0;
+    }
+    return math_population_variance(s) * (s.len as f64) / ((s.len - 1) as f64);
 }

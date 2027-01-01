@@ -1,0 +1,115 @@
+import "std/io.dqn";
+import "std/bigint.dqn";
+
+fn print_big(label: *u8, x: *BigInt) -> void {
+    let mut buf: [u8; 512] = [0; 512];
+    let n: u64 = x.to_str(&buf[0], 512);
+    print(label);
+    print(" ");
+    print(&buf[0]);
+    print(" ");
+    println_u64(n);
+}
+
+fn main() -> i32 {
+    let mut a: BigInt = BigInt.from_u64_new(12345678901234567890);
+    let mut b: BigInt = BigInt.from_i64_new(-987654321098765432);
+    print_big("a", &a);
+    print_big("b", &b);
+
+    let mut c: BigInt = a.clone();
+    c.add(b);
+    print_big("add", &c);
+    c.sub(b);
+    print_big("sub", &c);
+    c.mul(b);
+    print_big("mul", &c);
+
+    let mut d: BigInt = BigInt.from_u64_new(9876543210987654321);
+    let mut e: BigInt = a.clone();
+    e.mul(d);
+    print_big("bigmul", &e);
+
+    let mut fac: BigInt = big_factorial(100);
+    print_big("fact100", &fac);
+
+    let mut f: BigInt = big_fib(100);
+    print_big("fib100", &f);
+    let mut f300: BigInt = big_fib(300);
+    print_big("fib300", &f300);
+
+    let mut p: BigInt = big_pow(2, 200);
+    print_big("pow2_200", &p);
+
+    let mut parsed: BigInt = big_from_str("-123456789012345678901234567890");
+    print_big("parsed", &parsed);
+    let mut parsed2: BigInt = big_from_str("9999999999999999999999999999999999999999");
+    print_big("parsed2", &parsed2);
+
+    let mut u: BigInt = BigInt.from_u64_new(18446744073709551615);
+    let mut out_u: u64 = 0;
+    let ok_u: bool = u.to_u64(&out_u);
+    print("tou64 ");
+    print_bool(ok_u);
+    print(" ");
+    println_u64(out_u);
+    u.add_small(1);
+    print("tou64_ov ");
+    print_bool(u.to_u64(&out_u));
+    print("\n");
+
+    let mut mi: BigInt = BigInt.from_i64_new(-9223372036854775807 - 1);
+    let mut out_i: i64 = 0;
+    print("toi64_min ");
+    print_bool(mi.to_i64(&out_i));
+    print(" ");
+    println_i64(out_i);
+    mi.sub(BigInt.from_u64_new(1));
+    print("toi64_under ");
+    print_bool(mi.to_i64(&out_i));
+    print("\n");
+    let mut bigi: BigInt = big_pow(10, 25);
+    print("toi64_big ");
+    print_bool(bigi.to_i64(&out_i));
+    print("\n");
+
+    let mut cmp1: BigInt = BigInt.from_i64_new(-5);
+    let mut cmp2: BigInt = BigInt.from_i64_new(3);
+    print("cmp ");
+    println_i64(cmp1.cmp(cmp2) as i64);
+    cmp1.neg();
+    println_i64(cmp1.cmp(cmp2) as i64);
+    println_i64(cmp1.cmp(cmp1) as i64);
+    println_i64(cmp1.cmp(BigInt.from_u64_new(5)) as i64);
+
+    let mut zero: BigInt = BigInt.from_u64_new(0);
+    let mut z: BigInt = zero.clone();
+    print("zero ");
+    print_bool(z.is_zero());
+    print(" ");
+    z.add_small(0);
+    z.neg();
+    println_i64(z.cmp(zero) as i64);
+
+    print_big("cloned", &f);
+
+    a.free();
+    b.free();
+    c.free();
+    d.free();
+    e.free();
+    fac.free();
+    f.free();
+    f300.free();
+    p.free();
+    parsed.free();
+    parsed2.free();
+    u.free();
+    mi.free();
+    bigi.free();
+    cmp1.free();
+    cmp2.free();
+    zero.free();
+    z.free();
+    return 0;
+}

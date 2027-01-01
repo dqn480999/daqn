@@ -1,0 +1,77 @@
+import "std/io.dqn";
+import "std/math.dqn";
+
+fn main() -> i32 {
+    let a: f64 = 1.0 + 2.220446049250313e-16;
+    let b: f64 = 1.0 - 2.220446049250313e-16;
+
+    let pr: FPair = math_two_prod(a, b);
+    printf("twoprod %.17g %.17g\n", pr.hi, pr.lo);
+    printf("fma %.17g\n", fma(a, b, -1.0));
+
+    let ts: FPair = math_two_sum(1e16, 1.0);
+    printf("twosum %.17g %.17g\n", ts.hi, ts.lo);
+    let td: FPair = math_two_diff(1e16, 1.0);
+    printf("twodiff %.17g %.17g\n", td.hi, td.lo);
+    let qs: FPair = math_quick_two_sum(1.0, 1e-17);
+    printf("quicksum %.17g %.17g\n", qs.hi, qs.lo);
+
+    let cancel: [f64; 3] = [1e16, 1.0, -1e16];
+    printf("sum_naive %.17g\n", cancel[0] + cancel[1] + cancel[2]);
+    printf("sum_comp %.17g\n", math_compensated_sum(cancel[0..3]));
+
+    let tenths: [f64; 10] = [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1];
+    printf("tenths %.17g\n", math_compensated_sum(tenths[0..10]));
+
+    let va: [f64; 3] = [1e16, 1.0, -1e16];
+    let vb: [f64; 3] = [1.0, 1.0, 1.0];
+    printf("dot_naive %.17g\n", va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2]);
+    printf("dot_comp %.17g\n", math_compensated_dot(va[0..3], vb[0..3]));
+
+    let big: [f64; 4] = [1e8, 1.0, 1.0, 1.0];
+    printf("mean %.17g\n", math_mean(big[0..4]));
+    let data: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
+    printf("varpop %.17g\n", math_population_variance(data[0..4]));
+    printf("varsamp %.17g\n", math_sample_variance(data[0..4]));
+
+    printf("cbrt %.17g\n", cbrt(27.0));
+    printf("log1p %.17g\n", log1p(0.0));
+    printf("expm1 %.17g\n", expm1(0.0));
+    printf("sinh %.17g\n", sinh(1.0));
+    printf("cosh %.17g\n", cosh(1.0));
+    printf("tanh %.17g\n", tanh(1.0));
+    printf("asinh %.17g\n", asinh(1.0));
+    printf("acosh %.17g\n", acosh(2.0));
+    printf("atanh %.17g\n", atanh(0.5));
+    printf("erf %.17g\n", erf(1.0));
+    printf("erfc %.17g\n", erfc(1.0));
+    printf("gamma %.17g\n", tgamma(6.0));
+    printf("lgamma %.17g\n", lgamma(6.0));
+    printf("copysign %.17g %.17g\n", copysign(2.0, -1.0), copysign(-2.0, 1.0));
+    let nx: f64 = nextafter(1.0, 2.0);
+    printf("nextafter %.17g\n", nx);
+    printf("scalbn %.17g\n", scalbn(1.5, 4));
+    printf("ldexp %.17g\n", ldexp(1.5, 3));
+    printf("remainder %.17g\n", remainder(7.0, 2.0));
+    printf("nearbyint %.17g %.17g\n", nearbyint(2.5), rint(3.5));
+    printf("minmax %.17g %.17g\n", fmin(1.0, -3.0), fmax(1.0, -3.0));
+    let nanv: f64 = 0.0 / 0.0;
+    let infv: f64 = 1.0 / 0.0;
+    print("flags ");
+    print_bool(math_isnan(nanv));
+    print(" ");
+    print_bool(math_isinf(infv));
+    print(" ");
+    print_bool(math_isfinite(nanv));
+    print(" ");
+    print_bool(math_isfinite(infv));
+    print(" ");
+    println_i64(math_isfinite(1.5) as i64);
+    printf("sign %.17g %.17g %.17g\n", math_sign(-2.0), math_sign(0.0), math_sign(3.0));
+    printf("ulp %.17g\n", math_ulp(1.0));
+    printf("deg %.17g\n", math_deg2rad(180.0));
+    printf("rad %.17g\n", math_rad2deg(MATH_PI));
+    printf("lerp %.17g\n", math_lerp(1.0, 2.0, 0.25));
+    printf("sqrt2 %.17g\n", MATH_SQRT2);
+    return 0;
+}

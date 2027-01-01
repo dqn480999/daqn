@@ -543,13 +543,27 @@ fn http_post(host: *u8, port: u16, path: *u8, content_type: *u8, body: *u8, resp
 
 ## std/math.dqn
 
-Обёртки над libm и математические константы.
+Обёртки над libm, математические константы и алгоритмы повышения точности
+плавающих вычислений.
+
+Константы и тип:
 
 ```daqn
 const MATH_PI: f64 = 3.14159265358979323846;
 const MATH_E: f64 = 2.71828182845904523536;
 const MATH_TAU: f64 = 6.28318530717958647692;
+const MATH_LN2: f64 = 0.69314718055994530942;
+const MATH_SQRT2: f64 = 1.41421356237309504880;
 
+type FPair = struct {
+    hi: f64,
+    lo: f64,
+};
+```
+
+Функции `f64`:
+
+```daqn
 fn sqrt(x: f64) -> f64;
 fn sin(x: f64) -> f64;
 fn cos(x: f64) -> f64;
@@ -571,23 +585,183 @@ fn round(x: f64) -> f64;
 fn trunc(x: f64) -> f64;
 fn fmod(x: f64, y: f64) -> f64;
 fn hypot(x: f64, y: f64) -> f64;
-fn sqrtf(x: f32) -> f32;
-fn sinf(x: f32) -> f32;
-fn cosf(x: f32) -> f32;
-fn fabsf(x: f32) -> f32;
-fn floorf(x: f32) -> f32;
-fn ceilf(x: f32) -> f32;
-fn powf(x: f32, y: f32) -> f32;
+fn cbrt(x: f64) -> f64;
+fn log1p(x: f64) -> f64;
+fn expm1(x: f64) -> f64;
+fn sinh(x: f64) -> f64;
+fn cosh(x: f64) -> f64;
+fn tanh(x: f64) -> f64;
+fn asinh(x: f64) -> f64;
+fn acosh(x: f64) -> f64;
+fn atanh(x: f64) -> f64;
+fn erf(x: f64) -> f64;
+fn erfc(x: f64) -> f64;
+fn tgamma(x: f64) -> f64;
+fn lgamma(x: f64) -> f64;
+fn copysign(x: f64, y: f64) -> f64;
+fn nextafter(x: f64, y: f64) -> f64;
+fn scalbn(x: f64, n: i32) -> f64;
+fn ldexp(x: f64, n: i32) -> f64;
+fn remainder(x: f64, y: f64) -> f64;
+fn nearbyint(x: f64) -> f64;
+fn rint(x: f64) -> f64;
+fn fma(x: f64, y: f64, z: f64) -> f64;
+fn fmin(x: f64, y: f64) -> f64;
+fn fmax(x: f64, y: f64) -> f64;
+fn ilogb(x: f64) -> i32;
+```
+
+Для `f32` доступны варианты `sqrtf`, `sinf`, `cosf`, `tanf`, `asinf`,
+`acosf`, `atanf`, `atan2f`, `expf`, `logf`, `fabsf`, `floorf`, `ceilf`,
+`roundf`, `truncf`, `fmodf`, `hypotf`, `powf`, `cbrtf`, `log1pf`, `expm1f`,
+`sinhf`, `coshf`, `tanhf`, `fmaf`, `copysignf`, `fminf`, `fmaxf`.
+
+Проверка значений и служебные функции:
+
+```daqn
 fn math_abs(x: f64) -> f64;
 fn math_min(a: f64, b: f64) -> f64;
 fn math_max(a: f64, b: f64) -> f64;
 fn math_clamp(x: f64, lo: f64, hi: f64) -> f64;
+fn math_isnan(x: f64) -> bool;
+fn math_isinf(x: f64) -> bool;
+fn math_isfinite(x: f64) -> bool;
+fn math_sign(x: f64) -> f64;
+fn math_ulp(x: f64) -> f64;
+fn math_deg2rad(deg: f64) -> f64;
+fn math_rad2deg(rad: f64) -> f64;
+fn math_lerp(a: f64, b: f64, t: f64) -> f64;
 ```
 
-Линкер подключает `-lm` автоматически для всех программ, собираемых через
+Компенсированные алгоритмы:
+
+```daqn
+fn math_two_sum(a: f64, b: f64) -> FPair;
+fn math_two_diff(a: f64, b: f64) -> FPair;
+fn math_quick_two_sum(a: f64, b: f64) -> FPair;
+fn math_two_prod(a: f64, b: f64) -> FPair;
+fn math_compensated_sum(s: []f64) -> f64;
+fn math_compensated_dot(a: []f64, b: []f64) -> f64;
+fn math_mean(s: []f64) -> f64;
+fn math_population_variance(s: []f64) -> f64;
+fn math_sample_variance(s: []f64) -> f64;
+```
+
+- `math_two_sum(a, b)` возвращает `FPair { hi, lo }` с точной суммой `hi + lo`.
+- `math_two_prod(a, b)` использует `fma` и возвращает точное произведение
+  `hi + lo`.
+- `math_compensated_sum` реализует алгоритм Неймайера: для `[1e16, 1, -1e16]`
+  возвращает `1.0`, тогда как наивная сумма даёт `0.0`.
+- `math_compensated_dot` учитывает младшие части произведений через `fma` и
+  компенсирует накопление.
+- `math_population_variance` и `math_sample_variance` используют два прохода с
+  компенсированным средним и компенсированной суммой квадратов отклонений.
+- `math_ulp(x)` возвращает расстояние от `x` до следующего представимого
+  числа; для `0` возвращает `5e-324`.
+- `math_lerp` использует `fma(t, b - a, a)`.
+
+Линкер подключает `-lm` автоматически для программ, собираемых через
 `daqn build` и `daqn run`.
 
-## std/raw.dqn
+## std/checked.dqn
+
+Проверяемые целочисленные операции. Функции с выходным указателем возвращают
+`true` при успехе и записывают результат в `out`, либо возвращают `false` без
+записи при переполнении, делении на ноль или недопустимом приведении.
+
+```daqn
+fn checked_add_i64(a: i64, b: i64, out: *i64) -> bool;
+fn checked_sub_i64(a: i64, b: i64, out: *i64) -> bool;
+fn checked_mul_i64(a: i64, b: i64, out: *i64) -> bool;
+fn checked_div_i64(a: i64, b: i64, out: *i64) -> bool;
+fn checked_mod_i64(a: i64, b: i64, out: *i64) -> bool;
+fn checked_neg_i64(a: i64, out: *i64) -> bool;
+fn checked_abs_i64(a: i64, out: *i64) -> bool;
+fn checked_add_u64(a: u64, b: u64, out: *u64) -> bool;
+fn checked_sub_u64(a: u64, b: u64, out: *u64) -> bool;
+fn checked_mul_u64(a: u64, b: u64, out: *u64) -> bool;
+fn checked_div_u64(a: u64, b: u64, out: *u64) -> bool;
+fn checked_mod_u64(a: u64, b: u64, out: *u64) -> bool;
+fn checked_add_i32(a: i32, b: i32, out: *i32) -> bool;
+fn checked_sub_i32(a: i32, b: i32, out: *i32) -> bool;
+fn checked_mul_i32(a: i32, b: i32, out: *i32) -> bool;
+fn checked_div_i32(a: i32, b: i32, out: *i32) -> bool;
+fn checked_add_u32(a: u32, b: u32, out: *u32) -> bool;
+fn checked_sub_u32(a: u32, b: u32, out: *u32) -> bool;
+fn checked_mul_u32(a: u32, b: u32, out: *u32) -> bool;
+fn checked_shl_u64(a: u64, shift: u64, out: *u64) -> bool;
+fn checked_shr_u64(a: u64, shift: u64, out: *u64) -> bool;
+fn checked_pow_i64(base: i64, exp: u64, out: *i64) -> bool;
+fn checked_sum_i64(s: []i64, out: *i64) -> bool;
+fn checked_cast_i64_to_i32(x: i64, out: *i32) -> bool;
+fn checked_cast_i64_to_u32(x: i64, out: *u32) -> bool;
+fn checked_cast_u64_to_i64(x: u64, out: *i64) -> bool;
+fn checked_cast_i64_to_u64(x: i64, out: *u64) -> bool;
+```
+
+Насыщающие операции:
+
+```daqn
+fn sat_add_i64(a: i64, b: i64) -> i64;
+fn sat_sub_i64(a: i64, b: i64) -> i64;
+fn sat_mul_i64(a: i64, b: i64) -> i64;
+fn sat_neg_i64(a: i64) -> i64;
+```
+
+Константы `I64_MIN_VALUE`, `I64_MAX_VALUE`, `U64_MAX_VALUE`, `I32_MIN_VALUE`,
+`I32_MAX_VALUE`, `U32_MAX_VALUE` задают границы типов.
+
+## std/bigint.dqn
+
+Класс `BigInt`: знаковые целые произвольной точности. Число хранится как знак
+и массив 32-битных лимбов little-endian. Копирование значения `BigInt`
+копирует дескриптор и разделяет буфер лимбов; для независимой копии
+используйте `clone()`, освобождение выполняйте через `free()`.
+
+```daqn
+class BigInt {
+    fn new() -> BigInt;
+    fn from_u64_new(v: u64) -> BigInt;
+    fn from_i64_new(v: i64) -> BigInt;
+    fn from_u64(self, v: u64) -> void;
+    fn from_i64(self, v: i64) -> void;
+    fn clone(self) const -> BigInt;
+    fn copy_from(self, o: BigInt) -> void;
+    fn free(self) -> void;
+    fn is_zero(self) const -> bool;
+    fn neg(self) -> void;
+    fn cmp(self, o: BigInt) const -> i32;
+    fn add(self, o: BigInt) -> void;
+    fn sub(self, o: BigInt) -> void;
+    fn mul(self, o: BigInt) -> void;
+    fn mul_small(self, m: u64) -> void;
+    fn add_small(self, v: u64) -> void;
+    fn div_small_u32(self, d: u32) -> u32;
+    fn pow_u64(self, exp: u64) -> void;
+    fn to_u64(self, out: *u64) -> bool;
+    fn to_i64(self, out: *i64) -> bool;
+    fn to_str(self, buf: *u8, cap: u64) -> u64;
+}
+```
+
+Функции модуля:
+
+```daqn
+fn big_from_str(s: *u8) -> BigInt;
+fn big_factorial(n: u64) -> BigInt;
+fn big_fib(n: u64) -> BigInt;
+fn big_pow(base: u64, exp: u64) -> BigInt;
+```
+
+- `add`, `sub`, `mul` работают со знаковыми числами произвольной длины;
+  `mul_small` и `add_small` умножают и прибавляют 64-битное значение.
+- `pow_u64` возводит число в неотрицательную степень.
+- `to_str` записывает десятичное представление с завершающим нулём, если
+  `cap > длина_без_нуля`, и возвращает длину без нуля.
+- `big_from_str` разбирает десятичную строку с необязательным знаком минус.
+- `to_u64` и `to_i64` проверяют представимость результата.
+
+## std/raw.dqn## std/raw.dqn
 
 Системные вызовы Linux x86-64 напрямую, без libc.
 

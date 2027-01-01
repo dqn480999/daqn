@@ -1,0 +1,513 @@
+extern fn malloc(size: u64) -> *u8;
+extern fn realloc(p: *u8, size: u64) -> *u8;
+extern fn free(p: *u8) -> void;
+
+const BIG_BASE_MASK: u64 = 4294967295;
+
+class BigInt {
+    sign: i32,
+    len: i64,
+    cap: i64,
+    limbs: *u32,
+
+    fn new() -> BigInt {
+        return BigInt { sign: 0, len: 0, cap: 0, limbs: null };
+    }
+
+    fn from_u64_new(v: u64) -> BigInt {
+        let mut r: BigInt = BigInt.new();
+        r.from_u64(v);
+        return r;
+    }
+
+    fn from_i64_new(v: i64) -> BigInt {
+        let mut r: BigInt = BigInt.new();
+        r.from_i64(v);
+        return r;
+    }
+
+    fn reserve(self, need: i64) -> void {
+        if need <= self.cap {
+            return;
+        }
+        let mut newcap: i64 = 4;
+        if self.cap > 0 {
+            newcap = self.cap;
+        }
+        while newcap < need {
+            newcap *= 2;
+        }
+        if self.limbs == null {
+            self.limbs = malloc((newcap as u64) * 4) as *u32;
+        } else {
+            self.limbs = realloc(self.limbs as *u8, (newcap as u64) * 4) as *u32;
+        }
+        self.cap = newcap;
+    }
+
+    fn normalize(self) -> void {
+        while self.len > 0 && self.limbs[self.len - 1] == 0 {
+            self.len -= 1;
+        }
+        if self.len == 0 {
+            self.sign = 0;
+        }
+    }
+
+    fn clear(self) -> void {
+        self.len = 0;
+        self.sign = 0;
+    }
+
+    fn free(self) -> void {
+        if self.limbs != null {
+            free(self.limbs as *u8);
+        }
+        self.limbs = null;
+        self.len = 0;
+        self.cap = 0;
+        self.sign = 0;
+    }
+
+    fn from_u64(self, v: u64) -> void {
+        if v == 0 {
+            self.len = 0;
+            self.sign = 0;
+            return;
+        }
+        self.reserve(2);
+        self.limbs[0] = (v & BIG_BASE_MASK) as u32;
+        let hi: u32 = (v >> 32) as u32;
+        self.limbs[1] = hi;
+        self.len = 2;
+        self.sign = 1;
+        self.normalize();
+    }
+
+    fn from_i64(self, v: i64) -> void {
+        if v < 0 {
+            let mag: u64 = (0 as u64) - (v as u64);
+            self.from_u64(mag);
+            self.sign = -1;
+        } else {
+            self.from_u64(v as u64);
+        }
+    }
+
+    fn clone(self) const -> BigInt {
+        let mut r: BigInt = BigInt.new();
+        if self.len > 0 {
+            r.reserve(self.len);
+            let mut i: i64 = 0;
+            while i < self.len {
+                r.limbs[i] = self.limbs[i];
+                i += 1;
+            }
+        }
+        r.len = self.len;
+        r.sign = self.sign;
+        return r;
+    }
+
+    fn copy_from(self, o: BigInt) -> void {
+        if self.limbs == o.limbs {
+            self.len = o.len;
+            self.sign = o.sign;
+            self.cap = o.cap;
+            return;
+        }
+        if o.len > 0 {
+            self.reserve(o.len);
+            let mut i: i64 = 0;
+            while i < o.len {
+                self.limbs[i] = o.limbs[i];
+                i += 1;
+            }
+        }
+        self.len = o.len;
+        self.sign = o.sign;
+    }
+
+    fn abs_cmp(self, o: BigInt) const -> i32 {
+        if self.len != o.len {
+            if self.len < o.len {
+                return -1;
+            }
+            return 1;
+        }
+        let mut i: i64 = self.len - 1;
+        while i >= 0 {
+            if self.limbs[i] != o.limbs[i] {
+                if self.limbs[i] < o.limbs[i] {
+                    return -1;
+                }
+                return 1;
+            }
+            i -= 1;
+        }
+        return 0;
+    }
+
+    fn cmp(self, o: BigInt) const -> i32 {
+        if self.sign != o.sign {
+            if self.sign < o.sign {
+                return -1;
+            }
+            return 1;
+        }
+        if self.sign == 0 {
+            return 0;
+        }
+        let c: i32 = self.abs_cmp(o);
+        if self.sign > 0 {
+            return c;
+        }
+        return -c;
+    }
+
+    fn is_zero(self) const -> bool {
+        return self.sign == 0;
+    }
+
+    fn neg(self) -> void {
+        if self.sign != 0 {
+            self.sign = -self.sign;
+        }
+    }
+
+    fn add(self, o: BigInt) -> void {
+        if o.sign == 0 {
+            return;
+        }
+        if self.sign == 0 {
+            self.copy_from(o);
+            return;
+        }
+        if self.sign == o.sign {
+            let mut m: i64 = self.len;
+            if o.len > m {
+                m = o.len;
+            }
+            let newp: *u32 = malloc(((m + 1) as u64) * 4) as *u32;
+            let mut carry: u64 = 0;
+            let mut i: i64 = 0;
+            while i < m {
+                let mut av: u64 = 0;
+                if i < self.len {
+                    av = self.limbs[i] as u64;
+                }
+                let mut bv: u64 = 0;
+                if i < o.len {
+                    bv = o.limbs[i] as u64;
+                }
+                let s: u64 = av + bv + carry;
+                newp[i] = (s & BIG_BASE_MASK) as u32;
+                carry = s >> 32;
+                i += 1;
+            }
+            newp[m] = carry as u32;
+            if self.limbs != null {
+                free(self.limbs as *u8);
+            }
+            self.limbs = newp;
+            self.len = m + 1;
+            self.cap = m + 1;
+            self.normalize();
+            return;
+        }
+        let c: i32 = self.abs_cmp(o);
+        if c == 0 {
+            if self.limbs != null {
+                free(self.limbs as *u8);
+            }
+            self.limbs = null;
+            self.len = 0;
+            self.cap = 0;
+            self.sign = 0;
+            return;
+        }
+        let mut ap: *u32 = self.limbs;
+        let mut al: i64 = self.len;
+        let mut bp: *u32 = o.limbs;
+        let mut bl: i64 = o.len;
+        let mut new_sign: i32 = self.sign;
+        if c < 0 {
+            ap = o.limbs;
+            al = o.len;
+            bp = self.limbs;
+            bl = self.len;
+            new_sign = o.sign;
+        }
+        let newp: *u32 = malloc((al as u64) * 4) as *u32;
+        let mut borrow: u64 = 0;
+        let mut i: i64 = 0;
+        while i < al {
+            let av: i64 = ap[i] as i64;
+            let mut bv: i64 = 0;
+            if i < bl {
+                bv = bp[i] as i64;
+            }
+            let mut d: i64 = av - bv - (borrow as i64);
+            if d < 0 {
+                d += 4294967296;
+                borrow = 1;
+            } else {
+                borrow = 0;
+            }
+            newp[i] = d as u32;
+            i += 1;
+        }
+        if self.limbs != null {
+            free(self.limbs as *u8);
+        }
+        self.limbs = newp;
+        self.len = al;
+        self.cap = al;
+        self.sign = new_sign;
+        self.normalize();
+    }
+
+    fn sub(self, o: BigInt) -> void {
+        if o.sign == 0 {
+            return;
+        }
+        let t: BigInt = BigInt { sign: -o.sign, len: o.len, cap: o.cap, limbs: o.limbs };
+        self.add(t);
+    }
+
+    fn mul(self, o: BigInt) -> void {
+        if self.sign == 0 || o.sign == 0 {
+            if self.limbs != null {
+                free(self.limbs as *u8);
+            }
+            self.limbs = null;
+            self.len = 0;
+            self.cap = 0;
+            self.sign = 0;
+            return;
+        }
+        let mut an: i64 = self.len;
+        let mut bn: i64 = o.len;
+        let ap: *u32 = self.limbs;
+        let bp: *u32 = o.limbs;
+        let newlen: i64 = an + bn;
+        let newp: *u32 = malloc((newlen as u64) * 4) as *u32;
+        let mut k: i64 = 0;
+        while k < newlen {
+            newp[k] = 0;
+            k += 1;
+        }
+        let mut i: i64 = 0;
+        while i < an {
+            let ai: u64 = ap[i] as u64;
+            let mut carry: u64 = 0;
+            let mut j: i64 = 0;
+            while j < bn {
+                let cur: u64 = (newp[i + j] as u64) + ai * (bp[j] as u64) + carry;
+                newp[i + j] = (cur & BIG_BASE_MASK) as u32;
+                carry = cur >> 32;
+                j += 1;
+            }
+            newp[i + bn] = carry as u32;
+            i += 1;
+        }
+        let new_sign: i32 = self.sign * o.sign;
+        if self.limbs != null {
+            free(self.limbs as *u8);
+        }
+        self.limbs = newp;
+        self.len = newlen;
+        self.cap = newlen;
+        self.sign = new_sign;
+        self.normalize();
+    }
+
+    fn mul_small(self, m: u64) -> void {
+        let mut t: BigInt = BigInt.from_u64_new(m);
+        self.mul(t);
+        t.free();
+    }
+
+    fn add_small(self, v: u64) -> void {
+        let mut t: BigInt = BigInt.from_u64_new(v);
+        self.add(t);
+        t.free();
+    }
+
+    fn div_small_u32(self, d: u32) -> u32 {
+        if d == 0 || self.len == 0 {
+            return 0;
+        }
+        let du: u64 = d as u64;
+        let mut rem: u64 = 0;
+        let mut i: i64 = self.len - 1;
+        while i >= 0 {
+            let cur: u64 = (rem << 32) | (self.limbs[i] as u64);
+            self.limbs[i] = (cur / du) as u32;
+            rem = cur % du;
+            i -= 1;
+        }
+        self.normalize();
+        return rem as u32;
+    }
+
+    fn pow_u64(self, exp: u64) -> void {
+        let mut result: BigInt = BigInt.from_u64_new(1);
+        let mut base: BigInt = self.clone();
+        let mut e: u64 = exp;
+        while e > 0 {
+            if (e & 1) != 0 {
+                result.mul(base);
+            }
+            e = e >> 1;
+            if e > 0 {
+                base.mul(base);
+            }
+        }
+        self.copy_from(result);
+        result.free();
+        base.free();
+    }
+
+    fn to_u64(self, out: *u64) -> bool {
+        if self.sign < 0 {
+            return false;
+        }
+        if self.len == 0 {
+            *out = 0;
+            return true;
+        }
+        if self.len > 2 {
+            return false;
+        }
+        let mut v: u64 = self.limbs[0] as u64;
+        if self.len == 2 {
+            v = v | ((self.limbs[1] as u64) << 32);
+        }
+        *out = v;
+        return true;
+    }
+
+    fn to_i64(self, out: *i64) -> bool {
+        if self.sign == 0 {
+            *out = 0;
+            return true;
+        }
+        if self.len > 2 {
+            return false;
+        }
+        let mut mag: u64 = self.limbs[0] as u64;
+        if self.len == 2 {
+            mag = mag | ((self.limbs[1] as u64) << 32);
+        }
+        if self.sign > 0 {
+            if mag > 9223372036854775807 {
+                return false;
+            }
+            *out = mag as i64;
+            return true;
+        }
+        if mag > 9223372036854775808 {
+            return false;
+        }
+        if mag == 9223372036854775808 {
+            *out = -9223372036854775807 - 1;
+        } else {
+            *out = -(mag as i64);
+        }
+        return true;
+    }
+
+    fn to_str(self, buf: *u8, cap: u64) -> u64 {
+        if self.sign == 0 {
+            if cap > 1 {
+                buf[0] = 48;
+                buf[1] = 0;
+            }
+            return 1;
+        }
+        let mut t: BigInt = self.clone();
+        let maxd: u64 = (t.len as u64) * 10 + 4;
+        let tmp: *u8 = malloc(maxd) as *u8;
+        let mut n: u64 = 0;
+        while t.len > 0 {
+            let rem: u32 = t.div_small_u32(10);
+            tmp[n] = (48 + rem) as u8;
+            n += 1;
+        }
+        let neg: bool = self.sign < 0;
+        let mut total: u64 = n;
+        if neg {
+            total += 1;
+        }
+        if cap > total {
+            let mut pos: u64 = 0;
+            if neg {
+                buf[0] = 45;
+                pos = 1;
+            }
+            let mut i: u64 = 0;
+            while i < n {
+                buf[pos + i] = tmp[n - 1 - i];
+                i += 1;
+            }
+            buf[pos + n] = 0;
+        }
+        free(tmp);
+        t.free();
+        return total;
+    }
+}
+
+fn big_from_str(s: *u8) -> BigInt {
+    let mut r: BigInt = BigInt.from_u64_new(0);
+    let mut i: u64 = 0;
+    let mut neg: bool = false;
+    if s[0] == 45 {
+        neg = true;
+        i = 1;
+    }
+    while s[i] != 0 {
+        if s[i] >= 48 && s[i] <= 57 {
+            r.mul_small(10);
+            r.add_small((s[i] - 48) as u64);
+        }
+        i += 1;
+    }
+    if neg {
+        r.neg();
+    }
+    return r;
+}
+
+fn big_factorial(n: u64) -> BigInt {
+    let mut r: BigInt = BigInt.from_u64_new(1);
+    let mut i: u64 = 2;
+    while i <= n {
+        r.mul_small(i);
+        i += 1;
+    }
+    return r;
+}
+
+fn big_fib(n: u64) -> BigInt {
+    let mut a: BigInt = BigInt.from_u64_new(0);
+    let mut b: BigInt = BigInt.from_u64_new(1);
+    let mut i: u64 = 0;
+    while i < n {
+        let mut c: BigInt = a.clone();
+        c.add(b);
+        a.free();
+        a = b;
+        b = c;
+        i += 1;
+    }
+    b.free();
+    return a;
+}
+
+fn big_pow(base: u64, exp: u64) -> BigInt {
+    let mut r: BigInt = BigInt.from_u64_new(base);
+    r.pow_u64(exp);
+    return r;
+}
