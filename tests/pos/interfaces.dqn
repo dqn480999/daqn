@@ -1,0 +1,165 @@
+import "std/io.dqn";
+
+interface Shape {
+    fn area(self) const -> i64;
+    fn name(self) const -> *u8;
+    fn scale(self, k: i64) -> i64;
+}
+
+interface Named {
+    fn name(self) const -> *u8;
+}
+
+interface Value {
+    fn get(self) const -> i64;
+    fn add(self, x: i64 = 1) -> i64;
+}
+
+class Rect : Shape {
+    w: i64,
+    h: i64,
+
+    fn new(w: i64, h: i64) -> Rect {
+        return Rect { w: w, h: h };
+    }
+
+    fn area(self) const -> i64 { return self.w * self.h; }
+    fn name(self) const -> *u8 { return "rect"; }
+    fn scale(self, k: i64) -> i64 {
+        self.w *= k;
+        self.h *= k;
+        return self.w * self.h;
+    }
+}
+
+class Circle : Shape {
+    r: i64,
+
+    fn area(self) const -> i64 { return 3 * self.r * self.r; }
+    fn name(self) const -> *u8 { return "circle"; }
+    fn scale(self, k: i64) -> i64 {
+        self.r *= k;
+        return 3 * self.r * self.r;
+    }
+}
+
+class Square : Rect {
+    fn name(self) const -> *u8 { return "square"; }
+}
+
+class Base {
+    id: i64,
+    fn base_id(self) const -> i64 { return self.id; }
+}
+
+class Item : Base, Named, Value {
+    v: i64,
+    fn name(self) const -> *u8 { return "item"; }
+    fn get(self) const -> i64 { return self.v + self.id; }
+    fn add(self, x: i64) -> i64 {
+        self.v += x;
+        return self.v;
+    }
+}
+
+class Box<T> : Value {
+    val: T,
+    fn get(self) const -> i64 { return self.val as i64; }
+    fn add(self, x: i64) -> i64 { return (self.val as i64) + x; }
+}
+
+class VBase {
+    virtual fn tag(self) const -> i64 { return 1; }
+}
+
+class VImpl : VBase, Named {
+    fn name(self) const -> *u8 { return "vimpl"; }
+    override fn tag(self) const -> i64 { return 9; }
+}
+
+type Holder = struct {
+    sh: Named,
+    tag: i64,
+};
+
+class R : Named {
+    fn name(self) const -> *u8 { return "global"; }
+}
+
+let mut g_r: R = R {};
+let g_named: Named = &g_r;
+let g_holder: Holder = Holder { sh: &g_r, tag: 5 };
+
+fn describe(s: Shape) -> void {
+    println(s.name());
+    println_i64(s.area());
+}
+
+fn pick(c: *Item) -> Named {
+    return c;
+}
+
+fn value_of(v: *Value) -> i64 {
+    return v.get();
+}
+
+fn main() -> i32 {
+    let mut r: Rect = Rect.new(3, 4);
+    let mut c: Circle = Circle { r: 5 };
+    let mut sq: Square = Square { w: 2, h: 2 };
+    let shapes: [Shape; 3] = [&r, &c, &sq];
+    for i in 0..3 {
+        describe(shapes[i]);
+    }
+    let mut d: Shape = &r;
+    println_i64(d.scale(2));
+    println_i64(d.area());
+    let d2: Shape = &c;
+    let p: *Shape = &d2;
+    println(p.name());
+    println_i64(p.area());
+    println_i64(d2.scale(k: 2));
+    println_i64(d2.area());
+
+    let mut it: Item = Item { id: 10, v: 5 };
+    let n: Named = &it;
+    let mut v: Value = &it;
+    println(n.name());
+    println_i64(v.get());
+    println_i64(v.add(7));
+    println_i64(v.add());
+    println_i64(v.get());
+    println_i64(it.base_id());
+
+    let h: Holder = Holder { sh: &it, tag: 3 };
+    println(h.sh.name());
+    println_i64(h.tag);
+    let picked: Named = pick(&it);
+    println(picked.name());
+    println(pick(&it).name());
+
+    let mut b: Box<i64> = Box<i64> { val: 42 };
+    let bv: Value = &b;
+    println_i64(bv.get());
+    println_i64(bv.add(8));
+    let vals: [Value; 2] = [&b, &it];
+    for i in 0..2 {
+        println_i64(vals[i].get());
+    }
+    let null_named: Named = null;
+    let pv: *Value = &v;
+    println_i64(value_of(pv));
+
+    let mut vi: VImpl = VImpl {};
+    let vn: Named = &vi;
+    println(vn.name());
+    let mut vb: VBase = VBase {};
+    let pvb: *VBase = &vi;
+    println_i64(vb.tag());
+    println_i64(pvb.tag());
+
+    println(g_named.name());
+    println(g_holder.sh.name());
+    println_i64(g_holder.tag);
+    return 0;
+}

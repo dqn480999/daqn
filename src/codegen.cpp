@@ -105,6 +105,17 @@ std::string Codegen::vtable_label(StructDef* sd) {
     return ".Ldaqn_vt_" + std::to_string(sd->vtable_id);
 }
 
+std::string Codegen::itable_label(StructDef* cls, StructDef* iface) {
+    if (!cls || !iface) return "";
+    for (const auto& im : cls->iface_impls) {
+        if (im.iface == iface && im.table_id >= 0) {
+            if (protect) return protect_ident("_dqn_it", cls->name + ":" + iface->name);
+            return ".Ldaqn_it_" + std::to_string(im.table_id);
+        }
+    }
+    return "";
+}
+
 static std::string array_base_of(Codegen& cg, Var* v) {
     for (const auto& kv : cg.array_base_regs) {
         if (kv.first == v) return kv.second;
@@ -937,6 +948,14 @@ void Codegen::gen_call(Expr* e) {
         else gen_expr(e->recv);
         emit_ins("movq %rax, " + std::to_string(-vrecv_slot) + "(%rbp)");
     }
+    int idesc_slot = 0;
+    if (e->iface_call) {
+        idesc_slot = alloc_temp(8, 8);
+        if (e->recv_mode == 1) gen_expr(e->recv);
+        else if (e->recv_mode == 2) gen_addr(e->recv);
+        else gen_expr(e->recv);
+        emit_ins("movq %rax, " + std::to_string(-idesc_slot) + "(%rbp)");
+    }
     auto spill_xmm = [&]() {
         if (!cur_func) return;
         for (Var* v : cur_func->vars) {
@@ -950,7 +969,12 @@ void Codegen::gen_call(Expr* e) {
         }
     };
     auto emit_call = [&]() {
-        if (e->virtual_call) {
+        if (e->iface_call) {
+            emit_ins("movq " + std::to_string(-idesc_slot) + "(%rbp), %r11");
+            emit_ins("movq 8(%r11), %r11");
+            emit_ins("movq " + std::to_string(e->iface_slot * 8) + "(%r11), %r11");
+            emit_ins("call *%r11");
+        } else if (e->virtual_call) {
             emit_ins("movq " + std::to_string(-vrecv_slot) + "(%rbp), %r11");
             emit_ins("movq (%r11), %r11");
             emit_ins("movq " + std::to_string(e->virtual_slot * 8) + "(%r11), %r11");
@@ -977,7 +1001,10 @@ void Codegen::gen_call(Expr* e) {
         }
         size_t k = j - (size_t)hidden;
         if (recv_extra && k == 0) {
-            if (e->virtual_call) emit_ins("movq " + std::to_string(-vrecv_slot) + "(%rbp), %rax");
+            if (e->iface_call) {
+                emit_ins("movq " + std::to_string(-idesc_slot) + "(%rbp), %rax");
+                emit_ins("movq (%rax), %rax");
+            } else if (e->virtual_call) emit_ins("movq " + std::to_string(-vrecv_slot) + "(%rbp), %rax");
             else if (e->recv_mode == 2) gen_addr(e->recv);
             else gen_expr(e->recv);
             return;
@@ -2032,6 +2059,24 @@ void Codegen::gen_expr(Expr* e) {
             emit_ins("leaq " + std::to_string(-desc) + "(%rbp), %rax");
             return;
         }
+        case ExprKind::InterfaceWrap: {
+            int64_t off = alloc_temp(16, 8);
+            Expr* inner = e->lhs;
+            bool isnull = !inner || inner->kind == ExprKind::NullLit || (inner->ty && inner->ty->kind == TypeKind::Null);
+            if (isnull) {
+                emit_ins("movq $0, " + std::to_string(-off) + "(%rbp)");
+                emit_ins("movq $0, " + std::to_string(-(off - 8)) + "(%rbp)");
+            } else {
+                gen_expr(inner);
+                emit_ins("movq %rax, " + std::to_string(-off) + "(%rbp)");
+                StructDef* cls = inner->ty->base->sdef;
+                StructDef* iface = e->sdef;
+                emit_ins("leaq " + itable_label(cls, iface) + "(%rip), %rax");
+                emit_ins("movq %rax, " + std::to_string(-(off - 8)) + "(%rbp)");
+            }
+            emit_ins("leaq " + std::to_string(-off) + "(%rbp), %rax");
+            return;
+        }
         case ExprKind::StructLit:
         case ExprKind::ArrayLit: {
             int64_t off = alloc_temp(type_size(e->ty), type_align(e->ty));
@@ -2191,7 +2236,7 @@ static bool tail_arg_safe(Expr* e) {
 }
 
 bool Codegen::gen_tail_call(Expr* call) {
-    if (!cur_can_tco || call->virtual_call) return false;
+    if (!cur_can_tco || call->virtual_call || call->iface_call) return false;
     for (const auto& d : defer_stack) {
         if (!d.empty()) return false;
     }
@@ -3204,6 +3249,19 @@ void Codegen::emit_data_value(Type* t, Expr* e) {
     }
     if (t->kind == TypeKind::Struct) {
         StructDef* sd = t->sdef;
+        if (sd->is_interface) {
+            Expr* inner = (e->kind == ExprKind::InterfaceWrap) ? e->lhs : nullptr;
+            bool zero = !inner || inner->kind == ExprKind::NullLit || (inner->ty && inner->ty->kind == TypeKind::Null);
+            if (!zero && inner->cval.kind == ConstValue::Kind::Ptr && !inner->cval.sym.empty()) {
+                x64.quad_ref(map_symbol_name(inner->cval.sym), inner->cval.addend);
+                StructDef* cls = (inner->ty && inner->ty->kind == TypeKind::Ptr && inner->ty->base) ? inner->ty->base->sdef : nullptr;
+                x64.quad_ref(itable_label(cls, sd), 0);
+                return;
+            }
+            x64.emit64(0);
+            x64.emit64(0);
+            return;
+        }
         int64_t cur = 0;
         if (sd->has_vtable) {
             x64.quad_ref(vtable_label(sd), 0);
@@ -3257,6 +3315,11 @@ static bool is_zero_value(Expr* e) {
             for (Expr* a : e->args) if (!is_zero_value(a)) return false;
             return true;
         }
+        if (e->kind == ExprKind::InterfaceWrap) {
+            Expr* inner = e->lhs;
+            if (!inner || inner->kind == ExprKind::NullLit || (inner->ty && inner->ty->kind == TypeKind::Null)) return true;
+            return inner->cval.kind == ConstValue::Kind::Ptr && inner->cval.sym.empty() && inner->cval.addend == 0;
+        }
         if (e->kind == ExprKind::ArrayLit) {
             if (e->repeat) return is_zero_value(e->lhs);
             for (Expr* a : e->args) if (!is_zero_value(a)) return false;
@@ -3296,6 +3359,15 @@ void Codegen::emit_vtable(StructDef* sd) {
     }
 }
 
+void Codegen::emit_itable(StructDef* cls, IfaceImpl& impl) {
+    x64.select(X64::SEC_DATA_RELRO);
+    x64.align_to(8);
+    x64.define_label(itable_label(cls, impl.iface));
+    for (Func* f : impl.funcs) {
+        x64.quad_ref(map_symbol_name(sym_of(f)), 0);
+    }
+}
+
 void Codegen::emit_global_data() {
     x64.select(protect_strings ? X64::SEC_DATA : X64::SEC_RODATA);
     for (size_t si = 0; si < prog.string_list.size(); si++) {
@@ -3311,6 +3383,13 @@ void Codegen::emit_global_data() {
     for (auto& up : prog.structs) {
         StructDef* sd = up.get();
         if (sd->is_class && !sd->is_generic && sd->has_vtable && sd->vtable_id >= 0) emit_vtable(sd);
+    }
+    for (auto& up : prog.structs) {
+        StructDef* sd = up.get();
+        if (!sd->is_class || sd->is_generic) continue;
+        for (auto& impl : sd->iface_impls) {
+            if (impl.table_id >= 0) emit_itable(sd, impl);
+        }
     }
     for (Var* v : prog.globals) {
         if (!v->mutable_) emit_global_var(v);

@@ -99,20 +99,60 @@ Type* Sema::resolve_struct(StructDef* sd) {
     sd->resolving = true;
     auto saved_subst = type_subst;
     for (const auto& kv : sd->subst) type_subst[kv.first] = kv.second;
+    if (sd->is_interface) {
+        if (sd->base_tn || !sd->iface_tns.empty()) fail(sd->loc, "interface '" + sd->name + "' cannot inherit");
+        sd->fields.clear();
+        sd->size = 16;
+        sd->align = 8;
+        sd->resolved = true;
+        sd->resolving = false;
+        type_subst = saved_subst;
+        return sd->ty;
+    }
+    StructDef* base = nullptr;
+    std::vector<StructDef*> ifaces;
     if (sd->base_tn) {
-        if (!sd->is_class) fail(sd->loc, "only classes can inherit from another class");
-        Type* bt = resolve_type(sd->base_tn);
-        if (bt->kind != TypeKind::Struct || !bt->sdef || !bt->sdef->is_class) {
-            fail(sd->base_tn->loc, "base type of class '" + sd->name + "' must be a class");
+        if (!sd->is_class) fail(sd->loc, "only classes can inherit from another class or implement interfaces");
+        std::vector<TypeNode*> tnodes;
+        tnodes.push_back(sd->base_tn);
+        for (TypeNode* tn : sd->iface_tns) tnodes.push_back(tn);
+        for (TypeNode* tn : tnodes) {
+            Type* bt = resolve_type(tn);
+            if (bt->kind != TypeKind::Struct || !bt->sdef) {
+                fail(tn->loc, "base type of class '" + sd->name + "' must be a class or interface");
+            }
+            StructDef* bs = bt->sdef;
+            if (bs->is_interface) {
+                if (bs == sd) fail(sd->loc, "class '" + sd->name + "' cannot implement itself");
+                bool dup = false;
+                for (StructDef* x : ifaces) if (x == bs) dup = true;
+                if (dup) fail(tn->loc, "class '" + sd->name + "' lists interface '" + bs->name + "' more than once");
+                ifaces.push_back(bs);
+                resolve_struct(bs);
+            } else if (bs->is_class) {
+                if (base) fail(tn->loc, "class '" + sd->name + "' can have only one base class");
+                if (bs == sd) fail(sd->loc, "class '" + sd->name + "' cannot inherit from itself");
+                for (StructDef* p = bs; p; p = p->base) {
+                    if (p == sd) fail(sd->loc, "cyclic inheritance involving class '" + sd->name + "'");
+                }
+                if (bs->resolving) fail(sd->loc, "cyclic inheritance involving class '" + sd->name + "'");
+                resolve_struct(bs);
+                base = bs;
+            } else {
+                fail(tn->loc, "base type of class '" + sd->name + "' must be a class or interface");
+            }
         }
-        StructDef* base = bt->sdef;
-        if (base == sd) fail(sd->loc, "class '" + sd->name + "' cannot inherit from itself");
-        for (StructDef* p = base; p; p = p->base) {
-            if (p == sd) fail(sd->loc, "cyclic inheritance involving class '" + sd->name + "'");
-        }
-        if (base->resolving) fail(sd->loc, "cyclic inheritance involving class '" + sd->name + "'");
-        resolve_struct(base);
         sd->base = base;
+        if (base) {
+            for (const auto& im : base->iface_impls) sd->iface_impls.push_back(IfaceImpl{im.iface, -1, {}});
+        }
+        for (StructDef* iface : ifaces) {
+            bool exists = false;
+            for (const auto& im : sd->iface_impls) if (im.iface == iface) exists = true;
+            if (!exists) sd->iface_impls.push_back(IfaceImpl{iface, -1, {}});
+        }
+    }
+    if (base) {
         if (sd->declares_virtual && !base->has_vtable) {
             fail(sd->loc, "class '" + sd->name + "' cannot declare virtual methods because base class '" + base->name + "' has no virtual methods");
         }
@@ -221,6 +261,54 @@ Func* Sema::lookup_method_template(StructDef* sd, const std::string& mname, Stru
     }
     if (sd->base) return lookup_method_template(sd->base, mname, out_sd);
     return nullptr;
+}
+
+bool Sema::class_implements(StructDef* cls, StructDef* iface) {
+    if (!cls || !iface) return false;
+    for (const auto& im : cls->iface_impls) if (im.iface == iface) return true;
+    return false;
+}
+
+Func* Sema::find_concrete_method(StructDef* sd, const std::string& name) {
+    if (!sd) return nullptr;
+    auto it = sd->methods.find(name);
+    if (it != sd->methods.end() && it->second->is_defined) return it->second;
+    if (sd->is_instantiation && sd->generic_origin) {
+        auto git = sd->generic_origin->methods.find(name);
+        if (git != sd->generic_origin->methods.end()) return instantiate_class_method(sd, name);
+    }
+    if (it != sd->methods.end() && !it->second->is_defined) return it->second;
+    if (sd->base) return find_concrete_method(sd->base, name);
+    return nullptr;
+}
+
+bool Sema::try_interface_wrap(Expr* e, Type* target) {
+    if (!target || target->kind != TypeKind::Struct || !target->sdef || !target->sdef->is_interface) return false;
+    if (!e || !e->ty) return false;
+    StructDef* iface = target->sdef;
+    if (type_eq(e->ty, target)) return true;
+    bool ok = false;
+    if (e->ty->kind == TypeKind::Null) {
+        ok = true;
+    } else if (e->ty->kind == TypeKind::Ptr && e->ty->base && e->ty->base->kind == TypeKind::Struct && e->ty->base->sdef && e->ty->base->sdef->is_class) {
+        StructDef* cls = e->ty->base->sdef;
+        if (!class_implements(cls, iface)) {
+            fail(e->loc, "class '" + cls->name + "' does not implement interface '" + iface->name + "'");
+        }
+        ok = true;
+    }
+    if (!ok) return false;
+    Expr old = *e;
+    Expr* inner = prog.new_expr(old.kind, old.loc);
+    *inner = old;
+    *e = Expr();
+    e->kind = ExprKind::InterfaceWrap;
+    e->loc = old.loc;
+    e->lhs = inner;
+    e->ty = target;
+    e->sdef = iface;
+    e->lvalue = false;
+    return true;
 }
 
 Func* Sema::instantiate_generic_method(StructDef* sd, Func* genm, std::unordered_map<std::string, Type*>& msubst, SourceLoc loc) {
@@ -412,6 +500,7 @@ StructDef* Sema::instantiate_struct(StructDef* gen, const std::vector<Type*>& ar
     inst->is_instantiation = true;
     inst->generic_origin = gen;
     inst->base_tn = gen->base_tn;
+    inst->iface_tns = gen->iface_tns;
     inst->type_args = args;
     for (size_t i = 0; i < args.size(); i++) inst->subst[gen->type_params[i]] = args[i];
     for (const auto& f : gen->fields) {
@@ -801,6 +890,15 @@ void Sema::check_const_init(Expr* e, Type* expected, bool allow_struct_lit) {
             return;
         }
         if (expected->kind == TypeKind::Struct) {
+            if (expected->sdef && expected->sdef->is_interface) {
+                if (e->kind != ExprKind::InterfaceWrap || !e->lhs) {
+                    fail(e->loc, "global interface initializer must be null or the address of a global object");
+                }
+                Expr* inner = e->lhs;
+                if (inner->ty && inner->ty->kind == TypeKind::Null) return;
+                if (inner->cval.kind == ConstValue::Kind::Ptr && !inner->cval.sym.empty()) return;
+                fail(e->loc, "global interface initializer must be null or the address of a global object");
+            }
             if (e->kind != ExprKind::StructLit || e->sdef != expected->sdef) {
                 fail(e->loc, "struct initializer must be a literal of type " + type_name(expected));
             }
@@ -876,6 +974,7 @@ void Sema::coerce_untyped(Expr* e, Type* target) {
 
 void Sema::coerce_to(Expr* e, Type* target, const char* ctx) {
     if (adopt_float_literal(e, target)) return;
+    if (try_interface_wrap(e, target)) return;
     if (e->ty->kind == TypeKind::UntypedInt) {
         if (target->kind == TypeKind::Int) {
             coerce_untyped(e, target);
@@ -902,6 +1001,7 @@ void Sema::coerce_to(Expr* e, Type* target, const char* ctx) {
 
 void Sema::finalize_expr(Expr* e, Type* expected, const char* ctx) {
     if (expected && adopt_float_literal(e, expected)) return;
+    if (expected && try_interface_wrap(e, expected)) return;
     if (e->ty->kind == TypeKind::UntypedInt) {
         if (expected && expected->kind == TypeKind::Int) {
             coerce_untyped(e, expected);
@@ -1618,6 +1718,28 @@ void Sema::check_call(Expr* e) {
             sd = bt->base->sdef;
             ptr_mode = true;
         }
+        if (sd && sd->is_interface) {
+            Func* f = nullptr;
+            int slot = -1;
+            for (size_t i = 0; i < sd->interface_methods.size(); i++) {
+                Func* im = sd->interface_methods[i];
+                std::string mn = im->name;
+                size_t dot = mn.find('.');
+                if (dot != std::string::npos) mn = mn.substr(dot + 1);
+                if (mn == m->name) { f = im; slot = (int)i; break; }
+            }
+            if (!f) fail(m->loc, "interface '" + sd->name + "' has no method '" + m->name + "'");
+            if (!e->type_args.empty()) fail(e->loc, "interface method '" + m->name + "' cannot be generic");
+            e->func = f;
+            e->recv = m->lhs;
+            if (ptr_mode) e->recv_mode = 1;
+            else e->recv_mode = m->lhs->lvalue ? 2 : 3;
+            e->iface_call = true;
+            e->iface_slot = slot;
+            check_call_args(e, f);
+            e->ty = f->ret;
+            return;
+        }
         if (sd && sd->is_class) {
             StructDef* target = nullptr;
             Func* tpl = lookup_method_template(sd, m->name, &target);
@@ -2043,6 +2165,11 @@ Type* Sema::check_expr_raw(Expr* e) {
             }
             fail(e->loc, "struct '" + sd->name + "' has no field '" + e->name + "'");
         }
+        case ExprKind::InterfaceWrap: {
+            if (e->ty) return e->ty;
+            if (e->lhs) check_expr_raw(e->lhs);
+            return e->ty ? e->ty : ty_error();
+        }
         case ExprKind::StructLit: {
             StructDef* sd = nullptr;
             if (!e->type_args.empty()) {
@@ -2093,6 +2220,7 @@ Type* Sema::check_expr_raw(Expr* e) {
                 }
             }
             resolve_struct(sd);
+            if (sd->is_interface) fail(e->loc, "cannot create a literal of interface type '" + sd->name + "'");
             bool any_default = false;
             for (const auto& fld : sd->fields) if (fld.default_expr) any_default = true;
             if ((!any_default && e->args.size() != sd->fields.size()) || e->args.size() > sd->fields.size()) {
@@ -3008,6 +3136,7 @@ bool Sema::expr_pure(Expr* e) {
         case ExprKind::Deref:
         case ExprKind::AddrOf:
         case ExprKind::Member:
+        case ExprKind::InterfaceWrap:
             return expr_pure(e->lhs);
         case ExprKind::Index:
             return expr_pure(e->lhs) && expr_pure(e->rhs);
@@ -3125,6 +3254,7 @@ void Sema::refold(Expr* e) {
             refold(e->lhs);
             break;
         case ExprKind::Deref:
+        case ExprKind::InterfaceWrap:
             refold(e->lhs);
             break;
         case ExprKind::Binary:
@@ -3159,7 +3289,7 @@ void Sema::refold(Expr* e) {
 
 void Sema::inline_expr(Expr* e, int depth) {
     if (!e) return;
-    if (e->kind == ExprKind::Call && e->func && !e->is_syscall && !e->indirect && !e->virtual_call && depth < 4) {
+    if (e->kind == ExprKind::Call && e->func && !e->is_syscall && !e->indirect && !e->virtual_call && !e->iface_call && depth < 4) {
         auto it = inline_candidates.find(e->func);
         if (it != inline_candidates.end()) {
             InlineInfo& info = it->second;
@@ -3302,6 +3432,32 @@ void Sema::finalize_vtables() {
     }
 }
 
+void Sema::finalize_interfaces() {
+    int next_id = 0;
+    for (auto& up : prog.structs) {
+        StructDef* sd = up.get();
+        if (!sd->is_class || sd->is_generic || sd->iface_impls.empty()) continue;
+        for (auto& impl : sd->iface_impls) {
+            if (!impl.iface) continue;
+            impl.funcs.assign(impl.iface->interface_methods.size(), nullptr);
+            for (size_t i = 0; i < impl.iface->interface_methods.size(); i++) {
+                Func* im = impl.iface->interface_methods[i];
+                std::string mname = im->name;
+                size_t dot = mname.find('.');
+                if (dot != std::string::npos) mname = mname.substr(dot + 1);
+                Func* f = find_concrete_method(sd, mname);
+                if (!f) fail(sd->loc, "class '" + sd->name + "' does not implement method '" + mname + "' of interface '" + impl.iface->name + "'");
+                if (!f->is_instance) fail(f->loc, "method '" + mname + "' of class '" + sd->name + "' must be an instance method to implement interface '" + impl.iface->name + "'");
+                if (!virtual_signature_matches(im, f)) {
+                    fail(f->loc, "method '" + mname + "' of class '" + sd->name + "' has an incompatible signature for interface '" + impl.iface->name + "'");
+                }
+                impl.funcs[i] = f;
+            }
+            impl.table_id = next_id++;
+        }
+    }
+}
+
 void Sema::run() {
     register_structs_and_aliases();
     collect_toplevel();
@@ -3312,5 +3468,6 @@ void Sema::run() {
         if (f->is_defined) check_func(f);
     }
     finalize_vtables();
+    finalize_interfaces();
     run_inline();
 }

@@ -62,8 +62,13 @@ struct Token {
 
 struct Type;
 struct StructDef;
-struct Var;
 struct Func;
+struct IfaceImpl {
+    StructDef* iface = nullptr;
+    int table_id = -1;
+    std::vector<Func*> funcs;
+};
+struct Var;
 struct Expr;
 struct Stmt;
 struct TypeNode;
@@ -133,7 +138,7 @@ struct ConstValue {
 enum class ExprKind {
     IntLit, FloatLit, BoolLit, CharLit, StrLit, NullLit,
     Ident, Unary, Binary, Assign, Cast, Call, Index, Member,
-    StructLit, ArrayLit, Sizeof, AddrOf, Deref, SliceExpr, Lambda, OffsetOf
+    StructLit, ArrayLit, Sizeof, AddrOf, Deref, SliceExpr, Lambda, OffsetOf, InterfaceWrap
 };
 
 struct Expr {
@@ -167,6 +172,8 @@ struct Expr {
     bool indirect = false;
     bool virtual_call = false;
     int virtual_slot = -1;
+    bool iface_call = false;
+    int iface_slot = -1;
     bool super_recv = false;
     bool lvalue = false;
     bool mutable_ = false;
@@ -254,6 +261,10 @@ struct StructDef {
     StructDef* generic_origin = nullptr;
     std::vector<Type*> type_args;
     std::unordered_map<std::string, Type*> subst;
+    bool is_interface = false;
+    std::vector<Func*> interface_methods;
+    std::vector<IfaceImpl> iface_impls;
+    std::vector<TypeNode*> iface_tns;
     bool declares_virtual = false;
     bool declares_override = false;
     bool has_vtable = false;
@@ -463,6 +474,7 @@ struct Parser {
     void parse_alias(Token name, SourceLoc loc);
     void parse_generic_alias(Token name, SourceLoc loc, std::vector<std::string> type_params);
     void parse_class(SourceLoc loc);
+    void parse_interface(SourceLoc loc);
     void parse_enum(SourceLoc loc);
     void parse_extern_var(SourceLoc loc);
     void parse_global(SourceLoc loc, bool is_const, Expr* align_expr = nullptr);
@@ -515,6 +527,10 @@ struct Sema {
     Func* lookup_method_template(StructDef* sd, const std::string& mname, StructDef** out_sd = nullptr);
     void prepare_vtable(StructDef* sd);
     void finalize_vtables();
+    void finalize_interfaces();
+    bool class_implements(StructDef* cls, StructDef* iface);
+    bool try_interface_wrap(Expr* e, Type* target);
+    Func* find_concrete_method(StructDef* sd, const std::string& name);
     Func* resolve_generic_method(StructDef* sd, Func* genm, Expr* call, size_t first_param, SourceLoc loc);
     Func* instantiate_generic_method(StructDef* sd, Func* genm, std::unordered_map<std::string, Type*>& msubst, SourceLoc loc);
     std::vector<std::unique_ptr<Type>> owned_struct_types;
@@ -718,6 +734,8 @@ struct Codegen {
     std::string sym_of(Var* v);
     std::string vtable_label(StructDef* sd);
     void emit_vtable(StructDef* sd);
+    std::string itable_label(StructDef* cls, StructDef* iface);
+    void emit_itable(StructDef* cls, IfaceImpl& impl);
     std::string map_symbol_name(const std::string& raw);
     void emit_protect_decoder();
     std::string simple_operand(Expr* e, bool* is_imm = nullptr);

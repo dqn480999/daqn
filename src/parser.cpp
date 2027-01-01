@@ -367,6 +367,7 @@ void Parser::parse_class(SourceLoc loc) {
     sd->is_generic = !type_params.empty();
     if (accept(TokKind::Colon)) {
         sd->base_tn = parse_type();
+        while (accept(TokKind::Comma)) sd->iface_tns.push_back(parse_type());
     }
     expect(TokKind::LBrace, "'{' to open class body");
     auto method_mods_ahead = [&]() {
@@ -480,6 +481,78 @@ void Parser::parse_class(SourceLoc loc) {
     if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.generic_alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
     if (sd->is_generic) prog.generic_struct_map[sd->name] = sd.get();
     else prog.struct_map[sd->name] = sd.get();
+    Item it;
+    it.kind = ItemKind::Struct;
+    it.sdef = sd.get();
+    it.loc = loc;
+    prog.structs.push_back(std::move(sd));
+    prog.items.push_back(it);
+}
+
+void Parser::parse_interface(SourceLoc loc) {
+    Token name = expect(TokKind::Ident, "interface name");
+    if (at(TokKind::Lt)) fail(peek().loc, "interfaces cannot be generic");
+    auto sd = std::make_unique<StructDef>();
+    sd->name = name.text;
+    sd->loc = name.loc;
+    sd->is_interface = true;
+    expect(TokKind::LBrace, "'{' to open interface body");
+    while (!at(TokKind::RBrace)) {
+        if (at(TokKind::End)) error_here("unterminated interface definition");
+        if (!accept_ident("fn")) error_here("expected method declaration in interface");
+        Token mname = expect(TokKind::Ident, "method name");
+        if (sd->methods.count(mname.text)) fail(mname.loc, "interface '" + sd->name + "' already has a method named '" + mname.text + "'");
+        auto f = std::make_unique<Func>();
+        f->name = sd->name + "." + mname.text;
+        f->loc = mname.loc;
+        f->is_defined = false;
+        f->owner = sd.get();
+        f->is_method = true;
+        expect(TokKind::LParen, "'(' after method name");
+        if (!at(TokKind::RParen)) {
+            Token pname = expect(TokKind::Ident, "parameter name");
+            if (pname.text != "self") fail(pname.loc, "interface method must start with parameter 'self'");
+            if (at(TokKind::Colon)) fail(pname.loc, "'self' has the implicit type *" + sd->name + "; no type annotation is allowed");
+            Param p;
+            p.name = pname.text;
+            p.loc = pname.loc;
+            f->is_instance = true;
+            f->params.push_back(p);
+            while (accept(TokKind::Comma)) {
+                if (at(TokKind::RParen)) break;
+                Token pn = expect(TokKind::Ident, "parameter name");
+                if (pn.text == "self") fail(pn.loc, "'self' must be the first parameter");
+                expect(TokKind::Colon, "':' after parameter name");
+                Param q;
+                q.name = pn.text;
+                q.loc = pn.loc;
+                q.type_node = parse_type();
+                if (accept(TokKind::Eq)) q.default_expr = parse_expr();
+                for (const auto& ex : f->params) {
+                    if (ex.name == q.name) fail(pn.loc, "duplicate parameter '" + q.name + "'");
+                }
+                f->params.push_back(q);
+            }
+        }
+        if (!f->is_instance) fail(mname.loc, "interface method '" + mname.text + "' must have 'self' as its first parameter");
+        expect(TokKind::RParen, "')' after parameter list");
+        if (accept_ident("const")) f->is_const_method = true;
+        if (accept(TokKind::Arrow)) f->ret_tn = parse_type();
+        expect(TokKind::Semi, "';' after interface method declaration");
+        Func* fp = f.get();
+        sd->methods[mname.text] = fp;
+        sd->interface_methods.push_back(fp);
+        prog.funcs.push_back(std::move(f));
+        Item it;
+        it.kind = ItemKind::Func;
+        it.func = fp;
+        it.loc = mname.loc;
+        prog.items.push_back(it);
+    }
+    expect(TokKind::RBrace, "'}' to close interface body");
+    accept(TokKind::Semi);
+    if (prog.struct_map.count(sd->name) || prog.generic_struct_map.count(sd->name) || prog.alias_map.count(sd->name) || prog.generic_alias_map.count(sd->name) || prog.enum_map.count(sd->name)) fail(name.loc, "duplicate type name '" + sd->name + "'");
+    prog.struct_map[sd->name] = sd.get();
     Item it;
     it.kind = ItemKind::Struct;
     it.sdef = sd.get();
@@ -1360,6 +1433,10 @@ void Parser::parse_item() {
     }
     if (accept_ident("class")) {
         parse_class(loc);
+        return;
+    }
+    if (accept_ident("interface")) {
+        parse_interface(loc);
         return;
     }
     if (accept_ident("enum")) {

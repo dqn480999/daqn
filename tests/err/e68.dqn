@@ -1,0 +1,10 @@
+type S = struct {
+    x: i64,
+};
+
+class C : S {
+}
+
+fn main() -> i32 {
+    return 0;
+}

@@ -1,0 +1,11 @@
+interface I {
+    fn f(self) -> i64;
+}
+
+class C : I {
+    fn f(self, x: i64) -> i64 { return x; }
+}
+
+fn main() -> i32 {
+    return 0;
+}
