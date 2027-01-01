@@ -1,0 +1,2390 @@
+import "std/mem.dqn";
+import "std/str.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+import "selfhost/lexer.dqn";
+import "selfhost/ast.dqn";
+
+class SaveState {
+    pos: i64,
+    pending_gt: bool,
+    failed: bool,
+    err_msg: String,
+    err_line: i64,
+    err_col: i64
+}
+
+class ArgList {
+    args: Vector<*Expr>,
+    names: Vector<String>
+}
+
+fn new_arg_list() -> ArgList {
+    return ArgList {
+        args: Vector<*Expr>.new(),
+        names: Vector<String>.new()
+    };
+}
+
+fn is_name_kind(k: TokenKind) -> bool {
+    return k == TokenKind.Ident || k == TokenKind.KwSelf;
+}
+
+fn is_type_name_kind(k: TokenKind) -> bool {
+    if k == TokenKind.Ident { return true; }
+    if k == TokenKind.KwVoid { return true; }
+    if k == TokenKind.KwBool { return true; }
+    if k == TokenKind.KwI8 || k == TokenKind.KwI16 || k == TokenKind.KwI32 || k == TokenKind.KwI64 { return true; }
+    if k == TokenKind.KwU8 || k == TokenKind.KwU16 || k == TokenKind.KwU32 || k == TokenKind.KwU64 { return true; }
+    if k == TokenKind.KwF32 || k == TokenKind.KwF64 { return true; }
+    return false;
+}
+
+fn is_assign_tok(k: TokenKind) -> bool {
+    match k {
+        TokenKind.Eq => { return true; }
+        TokenKind.PlusEq => { return true; }
+        TokenKind.MinusEq => { return true; }
+        TokenKind.StarEq => { return true; }
+        TokenKind.SlashEq => { return true; }
+        TokenKind.PercentEq => { return true; }
+        TokenKind.AmpEq => { return true; }
+        TokenKind.PipeEq => { return true; }
+        TokenKind.CaretEq => { return true; }
+        TokenKind.ShlEq => { return true; }
+        TokenKind.ShrEq => { return true; }
+        else => { return false; }
+    }
+}
+
+fn assign_op_from_tok(k: TokenKind) -> AssignOp {
+    match k {
+        TokenKind.Eq => { return AssignOp.Assign; }
+        TokenKind.PlusEq => { return AssignOp.Add; }
+        TokenKind.MinusEq => { return AssignOp.Sub; }
+        TokenKind.StarEq => { return AssignOp.Mul; }
+        TokenKind.SlashEq => { return AssignOp.Div; }
+        TokenKind.PercentEq => { return AssignOp.Mod; }
+        TokenKind.AmpEq => { return AssignOp.BitAnd; }
+        TokenKind.PipeEq => { return AssignOp.BitOr; }
+        TokenKind.CaretEq => { return AssignOp.BitXor; }
+        TokenKind.ShlEq => { return AssignOp.Shl; }
+        TokenKind.ShrEq => { return AssignOp.Shr; }
+        else => { return AssignOp.Assign; }
+    }
+}
+
+fn binop_from_cmp(k: TokenKind) -> BinOp {
+    match k {
+        TokenKind.EqEq => { return BinOp.Eq; }
+        TokenKind.Ne => { return BinOp.Ne; }
+        TokenKind.Lt => { return BinOp.Lt; }
+        TokenKind.Le => { return BinOp.Le; }
+        TokenKind.Gt => { return BinOp.Gt; }
+        TokenKind.Ge => { return BinOp.Ge; }
+        else => { return BinOp.Eq; }
+    }
+}
+
+class Parser {
+    prog: *Program,
+    toks: Vector<Token>,
+    pos: i64,
+    pending_gt: bool,
+    failed: bool,
+    err_msg: String,
+    err_line: i64,
+    err_col: i64,
+    lambda_counter: i64,
+
+    fn new(prog: *Program, toks: Vector<Token>) -> Parser {
+        return Parser {
+            prog: prog,
+            toks: toks,
+            pos: 0,
+            pending_gt: false,
+            failed: false,
+            err_msg: String.new(),
+            err_line: 0,
+            err_col: 0,
+            lambda_counter: 0
+        };
+    }
+
+    fn save_state(self) -> SaveState {
+        return SaveState {
+            pos: self.pos,
+            pending_gt: self.pending_gt,
+            failed: self.failed,
+            err_msg: self.err_msg,
+            err_line: self.err_line,
+            err_col: self.err_col
+        };
+    }
+
+    fn restore_state(self, st: SaveState) -> void {
+        self.pos = st.pos;
+        self.pending_gt = st.pending_gt;
+        self.failed = st.failed;
+        self.err_msg = st.err_msg;
+        self.err_line = st.err_line;
+        self.err_col = st.err_col;
+    }
+
+    fn fail(self, line: i64, col: i64, msg: String) -> void {
+        if !self.failed {
+            self.failed = true;
+            self.err_msg = msg;
+            self.err_line = line;
+            self.err_col = col;
+        }
+    }
+
+    fn fail_cstr(self, line: i64, col: i64, msg: *u8) -> void {
+        if !self.failed {
+            self.failed = true;
+            self.err_msg = String.from_cstr(msg);
+            self.err_line = line;
+            self.err_col = col;
+        }
+    }
+
+    fn fail_here(self, msg: *u8) -> void {
+        let t: Token = self.peek(0);
+        self.fail_cstr(t.line, t.col, msg);
+    }
+
+    fn peek(self, off: i64) -> Token {
+        let n: i64 = self.toks.size();
+        let idx: i64 = self.pos + off;
+        if idx >= n {
+            return self.toks.get(n - 1);
+        }
+        if idx < 0 {
+            return self.toks.get(0);
+        }
+        return self.toks.get(idx);
+    }
+
+    fn next(self) -> Token {
+        let t: Token = self.peek(0);
+        if self.pos < self.toks.size() - 1 {
+            self.pos += 1;
+        }
+        return t;
+    }
+
+    fn at(self, k: TokenKind, off: i64) -> bool {
+        return self.peek(off).kind == k;
+    }
+
+    fn accept(self, k: TokenKind) -> bool {
+        if self.at(k, 0) {
+            self.next();
+            return true;
+        }
+        return false;
+    }
+
+    fn expect(self, k: TokenKind, what: *u8) -> Token {
+        let t: Token = self.peek(0);
+        if t.kind != k {
+            self.fail_cstr(t.line, t.col, what);
+            return t;
+        }
+        return self.next();
+    }
+
+    fn expect_ident(self, what: *u8) -> Token {
+        let t: Token = self.peek(0);
+        if !is_name_kind(t.kind) {
+            self.fail_cstr(t.line, t.col, what);
+            return t;
+        }
+        return self.next();
+    }
+
+    fn accept_gt(self) -> bool {
+        if self.pending_gt {
+            self.pending_gt = false;
+            self.next();
+            return true;
+        }
+        if self.at(TokenKind.Gt, 0) {
+            self.next();
+            return true;
+        }
+        if self.at(TokenKind.Shr, 0) {
+            self.pending_gt = true;
+            return true;
+        }
+        return false;
+    }
+
+    fn parse_generic_params(self) -> Vector<String> {
+        let mut ps: Vector<String> = Vector<String>.new();
+        if !self.accept(TokenKind.Lt) {
+            return ps;
+        }
+        if !self.at(TokenKind.Gt, 0) && !self.at(TokenKind.Shr, 0) {
+            loop {
+                let tp: Token = self.expect_ident("expected type parameter name");
+                if self.failed {
+                    return ps;
+                }
+                let mut dup: bool = false;
+                let mut i: i64 = 0;
+                while i < ps.size() {
+                    if ps.get(i).eq_cstr(tp.text.cstr()) {
+                        dup = true;
+                    }
+                    i += 1;
+                }
+                if dup {
+                    self.fail(tp.line, tp.col, String.from_cstr("duplicate type parameter"));
+                    return ps;
+                }
+                ps.push(tp.text);
+                if self.accept(TokenKind.Comma) {
+                    if self.at(TokenKind.Gt, 0) || self.at(TokenKind.Shr, 0) {
+                        break;
+                    }
+                    continue;
+                }
+                break;
+            }
+        }
+        if !self.accept_gt() {
+            self.fail_here("expected '>' after type parameters");
+            return ps;
+        }
+        if ps.size() == 0 {
+            self.fail_here("empty type parameter list");
+        }
+        return ps;
+    }
+
+    fn parse_type_arg_list(self) -> Vector<*TypeNode> {
+        let mut args: Vector<*TypeNode> = Vector<*TypeNode>.new();
+        if !self.accept(TokenKind.Lt) {
+            self.fail_here("expected '<' before type arguments");
+            return args;
+        }
+        if self.at(TokenKind.Gt, 0) || self.at(TokenKind.Shr, 0) {
+            self.fail_here("expected at least one type argument");
+            return args;
+        }
+        loop {
+            let t: *TypeNode = self.parse_type();
+            if self.failed {
+                return args;
+            }
+            args.push(t);
+            if self.accept(TokenKind.Comma) {
+                continue;
+            }
+            break;
+        }
+        if !self.accept_gt() {
+            self.fail_here("expected '>' after type arguments");
+            return args;
+        }
+        return args;
+    }
+
+    fn parse_type(self) -> *TypeNode {
+        let t0: Token = self.peek(0);
+        if (t0.kind == TokenKind.KwFn || t0.kind == TokenKind.KwClosure) && self.at(TokenKind.LParen, 1) {
+            let is_closure: bool = t0.kind == TokenKind.KwClosure;
+            self.next();
+            self.next();
+            let mut tn: *TypeNode = null;
+            if is_closure {
+                tn = new_type_node(TypeKind.Closure, t0.line, t0.col);
+            } else {
+                tn = new_type_node(TypeKind.Func, t0.line, t0.col);
+            }
+            if !self.at(TokenKind.RParen, 0) {
+                loop {
+                    let pt: *TypeNode = self.parse_type();
+                    if self.failed {
+                        return tn;
+                    }
+                    tn.params.push(pt);
+                    if !self.accept(TokenKind.Comma) {
+                        break;
+                    }
+                    if self.at(TokenKind.RParen, 0) {
+                        break;
+                    }
+                }
+            }
+            if is_closure {
+                self.expect(TokenKind.RParen, "expected ')' in closure type");
+            } else {
+                self.expect(TokenKind.RParen, "expected ')' in function type");
+            }
+            if self.failed {
+                return tn;
+            }
+            if self.accept(TokenKind.Arrow) {
+                tn.ret = self.parse_type();
+            }
+            return tn;
+        }
+        if self.accept(TokenKind.Star) {
+            let tn: *TypeNode = new_type_node(TypeKind.Ptr, t0.line, t0.col);
+            tn.base = self.parse_type();
+            return tn;
+        }
+        if self.accept(TokenKind.LBracket) {
+            if self.at(TokenKind.RBracket, 0) {
+                self.next();
+                let tn: *TypeNode = new_type_node(TypeKind.Slice, t0.line, t0.col);
+                tn.base = self.parse_type();
+                return tn;
+            }
+            let tn: *TypeNode = new_type_node(TypeKind.Array, t0.line, t0.col);
+            tn.base = self.parse_type();
+            if self.failed {
+                return tn;
+            }
+            self.expect(TokenKind.Semi, "expected ';' in array type");
+            if self.failed {
+                return tn;
+            }
+            tn.size_expr = self.parse_expr();
+            if self.failed {
+                return tn;
+            }
+            self.expect(TokenKind.RBracket, "expected ']' in array type");
+            return tn;
+        }
+        if !is_type_name_kind(t0.kind) {
+            self.fail_here("expected type name");
+            return null;
+        }
+        self.next();
+        let tn: *TypeNode = new_type_node(TypeKind.Named, t0.line, t0.col);
+        tn.name = t0.text;
+        if self.at(TokenKind.Lt, 0) {
+            let st: SaveState = self.save_state();
+            let targs: Vector<*TypeNode> = self.parse_type_arg_list();
+            if !self.failed {
+                tn.type_args = targs;
+            } else {
+                self.restore_state(st);
+            }
+        }
+        return tn;
+    }
+
+    fn parse_struct_lit_body(self, e: *Expr) -> void {
+        while !self.at(TokenKind.RBrace, 0) {
+            if self.failed {
+                return;
+            }
+            if self.at(TokenKind.End, 0) {
+                self.fail_here("unterminated struct literal");
+                return;
+            }
+            let fname: Token = self.expect_ident("expected field name in struct literal");
+            if self.failed {
+                return;
+            }
+            self.expect(TokenKind.Colon, "expected ':' after field name");
+            if self.failed {
+                return;
+            }
+            e.field_names.push(fname.text);
+            let ex: *Expr = self.parse_expr();
+            if self.failed {
+                return;
+            }
+            e.args.push(ex);
+            if self.accept(TokenKind.Comma) {
+                continue;
+            }
+            break;
+        }
+        self.expect(TokenKind.RBrace, "expected '}' to close struct literal");
+    }
+
+    fn parse_expr(self) -> *Expr {
+        return self.parse_assign();
+    }
+
+    fn parse_assign(self) -> *Expr {
+        let mut lhs: *Expr = self.parse_or();
+        if self.failed {
+            return lhs;
+        }
+        let k: TokenKind = self.peek(0).kind;
+        if is_assign_tok(k) {
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_assign();
+            let e: *Expr = new_expr(ExprKind.Assign, op.line, op.col);
+            e.lhs = lhs;
+            e.rhs = rhs;
+            e.aop = assign_op_from_tok(op.kind);
+            return e;
+        }
+        return lhs;
+    }
+
+    fn parse_or(self) -> *Expr {
+        let mut e: *Expr = self.parse_and();
+        while self.at(TokenKind.OrOr, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_and();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            n.bop = BinOp.LOr;
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_and(self) -> *Expr {
+        let mut e: *Expr = self.parse_bitor();
+        while self.at(TokenKind.AndAnd, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_bitor();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            n.bop = BinOp.LAnd;
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_bitor(self) -> *Expr {
+        let mut e: *Expr = self.parse_bitxor();
+        while self.at(TokenKind.Pipe, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_bitxor();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            n.bop = BinOp.BitOr;
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_bitxor(self) -> *Expr {
+        let mut e: *Expr = self.parse_bitand();
+        while self.at(TokenKind.Caret, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_bitand();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            n.bop = BinOp.BitXor;
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_bitand(self) -> *Expr {
+        let mut e: *Expr = self.parse_equality();
+        while self.at(TokenKind.Amp, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_equality();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            n.bop = BinOp.BitAnd;
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_equality(self) -> *Expr {
+        let mut e: *Expr = self.parse_relational();
+        while self.at(TokenKind.EqEq, 0) || self.at(TokenKind.Ne, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_relational();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            n.bop = binop_from_cmp(op.kind);
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_relational(self) -> *Expr {
+        let mut e: *Expr = self.parse_shift();
+        while self.at(TokenKind.Lt, 0) || self.at(TokenKind.Le, 0) || self.at(TokenKind.Gt, 0) || self.at(TokenKind.Ge, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_shift();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            n.bop = binop_from_cmp(op.kind);
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_shift(self) -> *Expr {
+        let mut e: *Expr = self.parse_additive();
+        while self.at(TokenKind.Shl, 0) || self.at(TokenKind.Shr, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_additive();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            if op.kind == TokenKind.Shl {
+                n.bop = BinOp.Shl;
+            } else {
+                n.bop = BinOp.Shr;
+            }
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_additive(self) -> *Expr {
+        let mut e: *Expr = self.parse_multiplicative();
+        while self.at(TokenKind.Plus, 0) || self.at(TokenKind.Minus, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_multiplicative();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            if op.kind == TokenKind.Plus {
+                n.bop = BinOp.Add;
+            } else {
+                n.bop = BinOp.Sub;
+            }
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_multiplicative(self) -> *Expr {
+        let mut e: *Expr = self.parse_cast();
+        while self.at(TokenKind.Star, 0) || self.at(TokenKind.Slash, 0) || self.at(TokenKind.Percent, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let rhs: *Expr = self.parse_cast();
+            let n: *Expr = new_expr(ExprKind.Binary, op.line, op.col);
+            if op.kind == TokenKind.Star {
+                n.bop = BinOp.Mul;
+            } else if op.kind == TokenKind.Slash {
+                n.bop = BinOp.Div;
+            } else {
+                n.bop = BinOp.Mod;
+            }
+            n.lhs = e;
+            n.rhs = rhs;
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_cast(self) -> *Expr {
+        let mut e: *Expr = self.parse_unary();
+        while self.at(TokenKind.KwAs, 0) {
+            if self.failed {
+                return e;
+            }
+            let op: Token = self.next();
+            let n: *Expr = new_expr(ExprKind.Cast, op.line, op.col);
+            n.lhs = e;
+            n.type_node = self.parse_type();
+            if self.failed {
+                return n;
+            }
+            e = n;
+        }
+        return e;
+    }
+
+    fn parse_unary(self) -> *Expr {
+        let loc: Token = self.peek(0);
+        if self.accept(TokenKind.Minus) {
+            let e: *Expr = new_expr(ExprKind.Unary, loc.line, loc.col);
+            e.uop = UnOp.Neg;
+            e.lhs = self.parse_unary();
+            return e;
+        }
+        if self.accept(TokenKind.Bang) {
+            let e: *Expr = new_expr(ExprKind.Unary, loc.line, loc.col);
+            e.uop = UnOp.Not;
+            e.lhs = self.parse_unary();
+            return e;
+        }
+        if self.accept(TokenKind.Tilde) {
+            let e: *Expr = new_expr(ExprKind.Unary, loc.line, loc.col);
+            e.uop = UnOp.BitNot;
+            e.lhs = self.parse_unary();
+            return e;
+        }
+        if self.accept(TokenKind.Star) {
+            let e: *Expr = new_expr(ExprKind.Deref, loc.line, loc.col);
+            e.lhs = self.parse_unary();
+            return e;
+        }
+        if self.accept(TokenKind.Amp) {
+            let e: *Expr = new_expr(ExprKind.AddrOf, loc.line, loc.col);
+            e.lhs = self.parse_unary();
+            return e;
+        }
+        return self.parse_postfix();
+    }
+
+    fn parse_arg_list(self, close: TokenKind) -> ArgList {
+        let mut al: ArgList = new_arg_list();
+        if self.at(close, 0) {
+            self.next();
+            return al;
+        }
+        let mut seen_named: bool = false;
+        loop {
+            if self.failed {
+                return al;
+            }
+            let mut argname: String = String.new();
+            if self.at(TokenKind.Ident, 0) && self.at(TokenKind.Colon, 1) {
+                let nm: Token = self.next();
+                self.next();
+                argname = nm.text;
+                seen_named = true;
+            } else {
+                if seen_named {
+                    self.fail_here("positional argument cannot follow a named argument");
+                    return al;
+                }
+            }
+            al.names.push(argname);
+            let ex: *Expr = self.parse_expr();
+            if self.failed {
+                return al;
+            }
+            al.args.push(ex);
+            if self.accept(TokenKind.Comma) {
+                if self.at(close, 0) {
+                    self.next();
+                    break;
+                }
+                continue;
+            }
+            if !self.at(close, 0) {
+                self.fail_here("expected ',' or closing delimiter");
+                return al;
+            }
+            self.next();
+            break;
+        }
+        return al;
+    }
+
+    fn parse_postfix(self) -> *Expr {
+        let mut e: *Expr = self.parse_primary();
+        if self.failed {
+            return e;
+        }
+        loop {
+            if self.failed {
+                return e;
+            }
+            if self.at(TokenKind.LParen, 0) {
+                let lp: Token = self.next();
+                let n: *Expr = new_expr(ExprKind.Call, lp.line, lp.col);
+                n.lhs = e;
+                let al: ArgList = self.parse_arg_list(TokenKind.RParen);
+                if self.failed {
+                    return n;
+                }
+                n.args = al.args;
+                n.arg_names = al.names;
+                e = n;
+                continue;
+            }
+            if self.at(TokenKind.Lt, 0) {
+                let st: SaveState = self.save_state();
+                let targs: Vector<*TypeNode> = self.parse_type_arg_list();
+                let mut is_call: bool = false;
+                let mut is_member: bool = false;
+                if !self.failed {
+                    if self.at(TokenKind.LParen, 0) {
+                        is_call = true;
+                    } else if self.at(TokenKind.Dot, 0) {
+                        is_member = true;
+                    }
+                }
+                if !is_call && !is_member {
+                    self.restore_state(st);
+                    break;
+                }
+                if is_call {
+                    let lp: Token = self.next();
+                    let n: *Expr = new_expr(ExprKind.Call, lp.line, lp.col);
+                    n.lhs = e;
+                    n.type_args = targs;
+                    let al: ArgList = self.parse_arg_list(TokenKind.RParen);
+                    if self.failed {
+                        return n;
+                    }
+                    n.args = al.args;
+                    n.arg_names = al.names;
+                    e = n;
+                } else {
+                    let dot: Token = self.next();
+                    let fld: Token = self.expect_ident("expected method name after '.'");
+                    if self.failed {
+                        return e;
+                    }
+                    let n: *Expr = new_expr(ExprKind.Member, dot.line, dot.col);
+                    n.lhs = e;
+                    n.name = fld.text;
+                    n.type_args = targs;
+                    e = n;
+                }
+                continue;
+            }
+            if self.at(TokenKind.LBracket, 0) {
+                let lb: Token = self.next();
+                let first: *Expr = self.parse_expr();
+                if self.failed {
+                    return e;
+                }
+                if self.accept(TokenKind.DotDot) {
+                    let n: *Expr = new_expr(ExprKind.SliceExpr, lb.line, lb.col);
+                    n.lhs = e;
+                    n.rhs = first;
+                    n.rhs2 = self.parse_expr();
+                    if self.failed {
+                        return n;
+                    }
+                    self.expect(TokenKind.RBracket, "expected ']' after slice range");
+                    e = n;
+                } else {
+                    let n: *Expr = new_expr(ExprKind.Index, lb.line, lb.col);
+                    n.lhs = e;
+                    n.rhs = first;
+                    self.expect(TokenKind.RBracket, "expected ']' after index");
+                    e = n;
+                }
+                continue;
+            }
+            if self.at(TokenKind.Dot, 0) {
+                let dot: Token = self.next();
+                let fld: Token = self.expect_ident("expected field name after '.'");
+                if self.failed {
+                    return e;
+                }
+                let n: *Expr = new_expr(ExprKind.Member, dot.line, dot.col);
+                n.lhs = e;
+                n.name = fld.text;
+                e = n;
+                continue;
+            }
+            break;
+        }
+        return e;
+    }
+
+    fn parse_primary(self) -> *Expr {
+        let t: Token = self.peek(0);
+        if t.kind == TokenKind.IntLit {
+            self.next();
+            let e: *Expr = new_expr(ExprKind.IntLit, t.line, t.col);
+            e.uval = t.uval;
+            return e;
+        }
+        if t.kind == TokenKind.FloatLit {
+            self.next();
+            let e: *Expr = new_expr(ExprKind.FloatLit, t.line, t.col);
+            e.fval = t.fval;
+            e.sval = t.text;
+            return e;
+        }
+        if t.kind == TokenKind.CharLit {
+            self.next();
+            let e: *Expr = new_expr(ExprKind.CharLit, t.line, t.col);
+            e.uval = t.uval;
+            return e;
+        }
+        if t.kind == TokenKind.StrLit {
+            self.next();
+            let e: *Expr = new_expr(ExprKind.StrLit, t.line, t.col);
+            let mut s: String = String.new();
+            s.push_str(t.text.cstr());
+            while self.at(TokenKind.StrLit, 0) {
+                let nt: Token = self.next();
+                s.push_str(nt.text.cstr());
+            }
+            e.sval = s;
+            return e;
+        }
+        if t.kind == TokenKind.KwTrue || t.kind == TokenKind.KwFalse {
+            self.next();
+            let e: *Expr = new_expr(ExprKind.BoolLit, t.line, t.col);
+            e.bval = t.kind == TokenKind.KwTrue;
+            return e;
+        }
+        if t.kind == TokenKind.KwNull {
+            self.next();
+            return new_expr(ExprKind.NullLit, t.line, t.col);
+        }
+        if t.kind == TokenKind.KwOffsetOf {
+            self.next();
+            self.expect(TokenKind.LParen, "expected '(' after offset_of");
+            if self.failed {
+                return null;
+            }
+            let e: *Expr = new_expr(ExprKind.OffsetOf, t.line, t.col);
+            e.type_node = self.parse_type();
+            if self.failed {
+                return e;
+            }
+            self.expect(TokenKind.Comma, "expected ',' in offset_of(type, field)");
+            if self.failed {
+                return e;
+            }
+            let fld: Token = self.expect_ident("expected field name in offset_of");
+            if self.failed {
+                return e;
+            }
+            e.name = fld.text;
+            self.expect(TokenKind.RParen, "expected ')' after offset_of");
+            return e;
+        }
+        if t.kind == TokenKind.KwSizeof {
+            self.next();
+            self.expect(TokenKind.LParen, "expected '(' after sizeof");
+            if self.failed {
+                return null;
+            }
+            let e: *Expr = new_expr(ExprKind.Sizeof, t.line, t.col);
+            let st: SaveState = self.save_state();
+            let tn: *TypeNode = self.parse_type();
+            if !self.failed && self.at(TokenKind.RParen, 0) {
+                self.next();
+                e.type_node = tn;
+                return e;
+            }
+            self.restore_state(st);
+            e.lhs = self.parse_expr();
+            if self.failed {
+                return e;
+            }
+            self.expect(TokenKind.RParen, "expected ')' after sizeof operand");
+            return e;
+        }
+        if t.kind == TokenKind.KwFn && self.at(TokenKind.LParen, 1) {
+            self.next();
+            let mut nb: StrBuf = StrBuf.new();
+            nb.append("__lambda_");
+            nb.append_i64(self.lambda_counter);
+            self.lambda_counter += 1;
+            let f: *Func = new_func(String.from_cstr(nb.cstr()), t.line, t.col);
+            f.is_lambda = true;
+            f.is_defined = true;
+            self.expect(TokenKind.LParen, "expected '(' after lambda 'fn'");
+            if self.failed {
+                return null;
+            }
+            if !self.at(TokenKind.RParen, 0) {
+                loop {
+                    if self.at(TokenKind.Dot, 0) {
+                        self.fail_here("lambdas cannot be variadic");
+                        return null;
+                    }
+                    let pname: Token = self.expect_ident("expected parameter name");
+                    if self.failed {
+                        return null;
+                    }
+                    self.expect(TokenKind.Colon, "expected ':' after parameter name");
+                    if self.failed {
+                        return null;
+                    }
+                    let mut p: Param = new_param(pname.text, pname.line, pname.col);
+                    p.type_node = self.parse_type();
+                    if self.failed {
+                        return null;
+                    }
+                    if self.at(TokenKind.Eq, 0) {
+                        self.fail_here("default parameter values are not allowed in lambdas");
+                        return null;
+                    }
+                    f.params.push(p);
+                    if !self.accept(TokenKind.Comma) {
+                        break;
+                    }
+                    if self.at(TokenKind.RParen, 0) {
+                        break;
+                    }
+                }
+            }
+            self.expect(TokenKind.RParen, "expected ')' after lambda parameters");
+            if self.failed {
+                return null;
+            }
+            if self.accept(TokenKind.Arrow) {
+                f.ret_tn = self.parse_type();
+                if self.failed {
+                    return null;
+                }
+            }
+            f.body = self.parse_block();
+            if self.failed {
+                return null;
+            }
+            let e: *Expr = new_expr(ExprKind.Lambda, t.line, t.col);
+            e.func = f;
+            return e;
+        }
+        if t.kind == TokenKind.Ident && self.at(TokenKind.LBrace, 1) && ((self.peek(2).kind == TokenKind.Ident && self.peek(3).kind == TokenKind.Colon) || self.peek(2).kind == TokenKind.RBrace) {
+            self.next();
+            self.next();
+            let e: *Expr = new_expr(ExprKind.StructLit, t.line, t.col);
+            e.name = t.text;
+            self.parse_struct_lit_body(e);
+            return e;
+        }
+        if t.kind == TokenKind.Ident && self.at(TokenKind.Lt, 1) {
+            let st: SaveState = self.save_state();
+            self.next();
+            let targs: Vector<*TypeNode> = self.parse_type_arg_list();
+            let mut is_lit: bool = false;
+            if !self.failed && self.at(TokenKind.LBrace, 0) && ((self.peek(1).kind == TokenKind.Ident && self.peek(2).kind == TokenKind.Colon) || self.peek(1).kind == TokenKind.RBrace) {
+                is_lit = true;
+            }
+            if is_lit {
+                self.next();
+                let e: *Expr = new_expr(ExprKind.StructLit, t.line, t.col);
+                e.name = t.text;
+                e.type_args = targs;
+                self.parse_struct_lit_body(e);
+                return e;
+            }
+            self.restore_state(st);
+        }
+        if t.kind == TokenKind.Ident || t.kind == TokenKind.KwSelf || t.kind == TokenKind.KwSuper {
+            self.next();
+            let e: *Expr = new_expr(ExprKind.Ident, t.line, t.col);
+            e.name = t.text;
+            return e;
+        }
+        if self.accept(TokenKind.LParen) {
+            let e: *Expr = self.parse_expr();
+            if self.failed {
+                return e;
+            }
+            self.expect(TokenKind.RParen, "expected ')'");
+            return e;
+        }
+        if self.at(TokenKind.LBracket, 0) {
+            self.next();
+            let e: *Expr = new_expr(ExprKind.ArrayLit, t.line, t.col);
+            if self.at(TokenKind.RBracket, 0) {
+                self.fail_here("empty array literal is not allowed");
+                return e;
+            }
+            let first: *Expr = self.parse_expr();
+            if self.failed {
+                return e;
+            }
+            if self.accept(TokenKind.Semi) {
+                e.repeat = true;
+                e.lhs = first;
+                e.rhs = self.parse_expr();
+                if self.failed {
+                    return e;
+                }
+                self.expect(TokenKind.RBracket, "expected ']' after repeat count");
+            } else {
+                e.args.push(first);
+                while self.accept(TokenKind.Comma) {
+                    if self.at(TokenKind.RBracket, 0) {
+                        break;
+                    }
+                    let x: *Expr = self.parse_expr();
+                    if self.failed {
+                        return e;
+                    }
+                    e.args.push(x);
+                }
+                self.expect(TokenKind.RBracket, "expected ']' to close array literal");
+            }
+            return e;
+        }
+        if t.kind == TokenKind.End {
+            self.fail_here("unexpected end of file in expression");
+            return null;
+        }
+        self.fail_here("expected expression");
+        return null;
+    }
+
+    fn parse_block(self) -> *Stmt {
+        let t: Token = self.peek(0);
+        self.expect(TokenKind.LBrace, "expected '{'");
+        if self.failed {
+            return null;
+        }
+        let s: *Stmt = new_stmt(StmtKind.Block, t.line, t.col);
+        while !self.at(TokenKind.RBrace, 0) {
+            if self.failed {
+                return s;
+            }
+            if self.at(TokenKind.End, 0) {
+                self.fail_here("unterminated block");
+                return s;
+            }
+            let st: *Stmt = self.parse_stmt();
+            if self.failed {
+                return s;
+            }
+            s.stmts.push(st);
+        }
+        self.expect(TokenKind.RBrace, "expected '}'");
+        return s;
+    }
+
+    fn parse_if(self) -> *Stmt {
+        let t: Token = self.peek(0);
+        self.next();
+        let s: *Stmt = new_stmt(StmtKind.If, t.line, t.col);
+        s.expr = self.parse_expr();
+        if self.failed {
+            return s;
+        }
+        s.then_s = self.parse_block();
+        if self.failed {
+            return s;
+        }
+        if self.at(TokenKind.KwElse, 0) {
+            self.next();
+            if self.at(TokenKind.KwIf, 0) {
+                s.else_s = self.parse_if();
+            } else {
+                s.else_s = self.parse_block();
+            }
+        }
+        return s;
+    }
+
+    fn parse_while(self) -> *Stmt {
+        let t: Token = self.peek(0);
+        self.next();
+        let s: *Stmt = new_stmt(StmtKind.While, t.line, t.col);
+        s.expr = self.parse_expr();
+        if self.failed {
+            return s;
+        }
+        s.body = self.parse_block();
+        return s;
+    }
+
+    fn parse_for(self) -> *Stmt {
+        let t: Token = self.peek(0);
+        self.next();
+        let s: *Stmt = new_stmt(StmtKind.For, t.line, t.col);
+        let name_tok: Token = self.expect_ident("expected loop variable name");
+        if self.failed {
+            return s;
+        }
+        s.name = name_tok.text;
+        if !self.accept(TokenKind.KwIn) {
+            self.fail_here("expected 'in' in for loop");
+            return s;
+        }
+        s.expr = self.parse_expr();
+        if self.failed {
+            return s;
+        }
+        if self.accept(TokenKind.DotDot) {
+            s.expr2 = self.parse_expr();
+            if self.failed {
+                return s;
+            }
+        } else {
+            s.foreach = true;
+        }
+        s.body = self.parse_block();
+        return s;
+    }
+
+    fn parse_let(self, is_const: bool) -> *Stmt {
+        let t: Token = self.peek(0);
+        self.next();
+        let mut is_mut: bool = false;
+        if !is_const {
+            is_mut = self.accept(TokenKind.KwMut);
+        }
+        let name_tok: Token = self.expect_ident("expected variable name");
+        if self.failed {
+            return null;
+        }
+        let mut s: *Stmt = null;
+        if is_const {
+            s = new_stmt(StmtKind.Const, t.line, t.col);
+        } else {
+            s = new_stmt(StmtKind.Let, t.line, t.col);
+        }
+        s.name = name_tok.text;
+        s.mutable = is_mut;
+        if self.accept(TokenKind.Colon) {
+            s.type_node = self.parse_type();
+            if self.failed {
+                return s;
+            }
+        }
+        if is_const && s.type_node == null {
+            self.fail(name_tok.line, name_tok.col, String.from_cstr("constant requires a type annotation"));
+            return s;
+        }
+        self.expect(TokenKind.Eq, "expected '=' in declaration");
+        if self.failed {
+            return s;
+        }
+        s.expr = self.parse_expr();
+        if self.failed {
+            return s;
+        }
+        self.expect(TokenKind.Semi, "expected ';' after declaration");
+        return s;
+    }
+
+    fn parse_match(self) -> *Stmt {
+        let t: Token = self.peek(0);
+        self.next();
+        let s: *Stmt = new_stmt(StmtKind.Match, t.line, t.col);
+        s.expr = self.parse_expr();
+        if self.failed {
+            return s;
+        }
+        self.expect(TokenKind.LBrace, "expected '{' after match expression");
+        if self.failed {
+            return s;
+        }
+        let mut saw_else: bool = false;
+        while !self.at(TokenKind.RBrace, 0) {
+            if self.failed {
+                return s;
+            }
+            if self.at(TokenKind.End, 0) {
+                self.fail_here("unterminated match");
+                return s;
+            }
+            if saw_else {
+                self.fail_here("'else' arm must be the last arm of match");
+                return s;
+            }
+            if self.accept(TokenKind.KwElse) {
+                self.expect(TokenKind.FatArrow, "expected '=>' after else");
+                if self.failed {
+                    return s;
+                }
+                s.else_body = self.parse_block();
+                saw_else = true;
+                continue;
+            }
+            let arm: *MatchArm = new_match_arm();
+            loop {
+                let p: *Expr = self.parse_expr();
+                if self.failed {
+                    return s;
+                }
+                if self.accept(TokenKind.DotDot) {
+                    let hi: *Expr = self.parse_expr();
+                    if self.failed {
+                        return s;
+                    }
+                    arm.ranges.push(new_range_pat(p, hi));
+                } else {
+                    arm.pats.push(p);
+                }
+                if !self.accept(TokenKind.Comma) {
+                    break;
+                }
+                if self.at(TokenKind.FatArrow, 0) {
+                    break;
+                }
+            }
+            self.expect(TokenKind.FatArrow, "expected '=>' after match pattern");
+            if self.failed {
+                return s;
+            }
+            arm.body = self.parse_block();
+            if self.failed {
+                return s;
+            }
+            s.arms.push(arm);
+        }
+        self.expect(TokenKind.RBrace, "expected '}' to close match");
+        if self.failed {
+            return s;
+        }
+        self.accept(TokenKind.Semi);
+        return s;
+    }
+
+    fn parse_stmt(self) -> *Stmt {
+        let t: Token = self.peek(0);
+        if self.at(TokenKind.LBrace, 0) {
+            return self.parse_block();
+        }
+        if self.at(TokenKind.KwReg, 0) {
+            self.next();
+            self.expect(TokenKind.LParen, "expected '(' after reg");
+            if self.failed {
+                return null;
+            }
+            let rname: Token = self.expect_ident("expected register name");
+            if self.failed {
+                return null;
+            }
+            self.expect(TokenKind.RParen, "expected ')' after register name");
+            if self.failed {
+                return null;
+            }
+            if !self.at(TokenKind.KwLet, 0) {
+                self.fail_here("expected 'let' after reg(...)");
+                return null;
+            }
+            let s: *Stmt = self.parse_let(false);
+            if !self.failed {
+                s.pinned_reg = rname.text;
+            }
+            return s;
+        }
+        if self.at(TokenKind.KwLet, 0) {
+            return self.parse_let(false);
+        }
+        if self.at(TokenKind.KwConst, 0) {
+            return self.parse_let(true);
+        }
+        if self.at(TokenKind.KwStaticAssert, 0) {
+            self.next();
+            self.expect(TokenKind.LParen, "expected '(' after static_assert");
+            if self.failed {
+                return null;
+            }
+            let s: *Stmt = new_stmt(StmtKind.StaticAssert, t.line, t.col);
+            s.expr = self.parse_expr();
+            if self.failed {
+                return s;
+            }
+            if self.accept(TokenKind.Comma) {
+                let m: Token = self.expect(TokenKind.StrLit, "expected static_assert message string");
+                if self.failed {
+                    return s;
+                }
+                s.name = m.text;
+            }
+            self.expect(TokenKind.RParen, "expected ')' after static_assert");
+            if self.failed {
+                return s;
+            }
+            self.expect(TokenKind.Semi, "expected ';' after static_assert");
+            return s;
+        }
+        if self.at(TokenKind.KwIf, 0) {
+            return self.parse_if();
+        }
+        if self.at(TokenKind.KwWhile, 0) {
+            return self.parse_while();
+        }
+        if self.at(TokenKind.KwFor, 0) {
+            return self.parse_for();
+        }
+        if self.at(TokenKind.KwLoop, 0) {
+            self.next();
+            let s: *Stmt = new_stmt(StmtKind.Loop, t.line, t.col);
+            s.body = self.parse_block();
+            return s;
+        }
+        if self.at(TokenKind.KwBreak, 0) {
+            self.next();
+            let s: *Stmt = new_stmt(StmtKind.Break, t.line, t.col);
+            self.expect(TokenKind.Semi, "expected ';' after break");
+            return s;
+        }
+        if self.at(TokenKind.KwContinue, 0) {
+            self.next();
+            let s: *Stmt = new_stmt(StmtKind.Continue, t.line, t.col);
+            self.expect(TokenKind.Semi, "expected ';' after continue");
+            return s;
+        }
+        if self.at(TokenKind.KwDefer, 0) {
+            self.next();
+            let s: *Stmt = new_stmt(StmtKind.Defer, t.line, t.col);
+            s.expr = self.parse_expr();
+            if self.failed {
+                return s;
+            }
+            self.expect(TokenKind.Semi, "expected ';' after defer");
+            return s;
+        }
+        if self.at(TokenKind.KwMatch, 0) {
+            return self.parse_match();
+        }
+        if self.at(TokenKind.KwAsm, 0) || self.at(TokenKind.KwAsm16, 0) || self.at(TokenKind.KwAsm32, 0) {
+            let mut bits: i64 = 0;
+            if self.at(TokenKind.KwAsm16, 0) {
+                bits = 16;
+            } else if self.at(TokenKind.KwAsm32, 0) {
+                bits = 32;
+            }
+            self.next();
+            self.expect(TokenKind.LParen, "expected '(' after asm");
+            if self.failed {
+                return null;
+            }
+            let mut text: String = String.new();
+            if !self.at(TokenKind.RParen, 0) {
+                loop {
+                    let part: Token = self.expect(TokenKind.StrLit, "expected asm instruction string");
+                    if self.failed {
+                        return null;
+                    }
+                    if text.len() > 0 {
+                        text.push_str("\n");
+                    }
+                    text.push_str(part.text.cstr());
+                    if self.accept(TokenKind.Comma) {
+                        continue;
+                    }
+                    break;
+                }
+            }
+            self.expect(TokenKind.RParen, "expected ')' after asm");
+            if self.failed {
+                return null;
+            }
+            self.expect(TokenKind.Semi, "expected ';' after asm statement");
+            if self.failed {
+                return null;
+            }
+            let s: *Stmt = new_stmt(StmtKind.Asm, t.line, t.col);
+            s.name = text;
+            s.asm_bits = bits;
+            return s;
+        }
+        if self.at(TokenKind.KwReturn, 0) {
+            self.next();
+            let s: *Stmt = new_stmt(StmtKind.Return, t.line, t.col);
+            if !self.at(TokenKind.Semi, 0) {
+                s.expr = self.parse_expr();
+                if self.failed {
+                    return s;
+                }
+            }
+            self.expect(TokenKind.Semi, "expected ';' after return");
+            return s;
+        }
+        let s: *Stmt = new_stmt(StmtKind.ExprStmt, t.line, t.col);
+        s.expr = self.parse_expr();
+        if self.failed {
+            return s;
+        }
+        self.expect(TokenKind.Semi, "expected ';' after expression");
+        return s;
+    }
+
+    fn parse_alias(self, name_tok: Token, loc_line: i64, loc_col: i64, type_params: Vector<String>) -> void {
+        let tn: *TypeNode = self.parse_type();
+        if self.failed {
+            return;
+        }
+        self.expect(TokenKind.Semi, "expected ';' after type alias");
+        if self.failed {
+            return;
+        }
+        let it: *Item = new_item(ItemKind.Alias, loc_line, loc_col);
+        it.alias_name = name_tok.text;
+        it.alias_tn = tn;
+        it.type_params = type_params;
+        self.prog.items.push(it);
+    }
+
+    fn parse_struct(self, name_tok: Token, loc_line: i64, loc_col: i64, packed: bool, type_params: Vector<String>) -> void {
+        let sd: *StructDef = new_struct_def(name_tok.text, name_tok.line, name_tok.col);
+        sd.packed = packed;
+        sd.type_params = type_params;
+        sd.is_generic = type_params.size() > 0;
+        self.expect(TokenKind.LBrace, "expected '{' to open struct body");
+        if self.failed {
+            return;
+        }
+        while !self.at(TokenKind.RBrace, 0) {
+            if self.failed {
+                return;
+            }
+            if self.at(TokenKind.End, 0) {
+                self.fail_here("unterminated struct definition");
+                return;
+            }
+            let fname: Token = self.expect_ident("expected field name");
+            if self.failed {
+                return;
+            }
+            self.expect(TokenKind.Colon, "expected ':' after field name");
+            if self.failed {
+                return;
+            }
+            let mut fld: Field = new_field(fname.text, fname.line, fname.col);
+            fld.type_node = self.parse_type();
+            if self.failed {
+                return;
+            }
+            if self.accept(TokenKind.Eq) {
+                fld.default_expr = self.parse_expr();
+                if self.failed {
+                    return;
+                }
+            }
+            sd.fields.push(fld);
+            if self.accept(TokenKind.Comma) || self.accept(TokenKind.Semi) {
+                continue;
+            }
+            if self.at(TokenKind.RBrace, 0) {
+                break;
+            }
+            self.fail_here("expected ',' or ';' after struct field");
+            return;
+        }
+        self.expect(TokenKind.RBrace, "expected '}' to close struct body");
+        if self.failed {
+            return;
+        }
+        self.expect(TokenKind.Semi, "expected ';' after struct definition");
+        if self.failed {
+            return;
+        }
+        let it: *Item = new_item(ItemKind.Struct, loc_line, loc_col);
+        it.sdef = sd;
+        self.prog.items.push(it);
+    }
+
+    fn parse_class(self, loc_line: i64, loc_col: i64) -> void {
+        let name_tok: Token = self.expect_ident("expected class name");
+        if self.failed {
+            return;
+        }
+        let mut type_params: Vector<String> = Vector<String>.new();
+        if self.at(TokenKind.Lt, 0) {
+            type_params = self.parse_generic_params();
+            if self.failed {
+                return;
+            }
+        }
+        let sd: *StructDef = new_struct_def(name_tok.text, name_tok.line, name_tok.col);
+        sd.is_class = true;
+        sd.type_params = type_params;
+        sd.is_generic = type_params.size() > 0;
+        if self.accept(TokenKind.Colon) {
+            sd.base_tn = self.parse_type();
+            if self.failed {
+                return;
+            }
+            while self.accept(TokenKind.Comma) {
+                let itn: *TypeNode = self.parse_type();
+                if self.failed {
+                    return;
+                }
+                sd.iface_tns.push(itn);
+            }
+        }
+        self.expect(TokenKind.LBrace, "expected '{' to open class body");
+        if self.failed {
+            return;
+        }
+        while !self.at(TokenKind.RBrace, 0) {
+            if self.failed {
+                return;
+            }
+            if self.at(TokenKind.End, 0) {
+                self.fail_here("unterminated class definition");
+                return;
+            }
+            let mut mvirt: bool = false;
+            let mut mover: bool = false;
+            let mut i: i64 = self.pos;
+            let mut is_method_start: bool = false;
+            while i < self.toks.size() {
+                let k: TokenKind = self.toks.get(i).kind;
+                if k == TokenKind.KwVirtual || k == TokenKind.KwOverride {
+                    i += 1;
+                    continue;
+                }
+                is_method_start = k == TokenKind.KwFn;
+                break;
+            }
+            if is_method_start {
+                while self.at(TokenKind.KwVirtual, 0) || self.at(TokenKind.KwOverride, 0) {
+                    if self.accept(TokenKind.KwVirtual) {
+                        mvirt = true;
+                    } else if self.accept(TokenKind.KwOverride) {
+                        mover = true;
+                    }
+                }
+            }
+            if self.accept(TokenKind.KwFn) {
+                let mname: Token = self.expect_ident("expected method name");
+                if self.failed {
+                    return;
+                }
+                let mut fnname: String = String.new();
+                fnname.push_str(sd.name.cstr());
+                fnname.push_byte('.');
+                fnname.push_str(mname.text.cstr());
+                let f: *Func = new_func(fnname, mname.line, mname.col);
+                f.is_defined = true;
+                f.is_method = true;
+                f.is_virtual = mvirt;
+                f.is_override = mover;
+                if self.at(TokenKind.Lt, 0) {
+                    f.type_params = self.parse_generic_params();
+                    if self.failed {
+                        return;
+                    }
+                    f.is_generic = true;
+                }
+                if (mvirt || mover) && f.is_generic {
+                    self.fail(mname.line, mname.col, String.from_cstr("virtual and override methods cannot be generic"));
+                    return;
+                }
+                f.naked = self.accept(TokenKind.KwNaked);
+                self.expect(TokenKind.LParen, "expected '(' after method name");
+                if self.failed {
+                    return;
+                }
+                if !self.at(TokenKind.RParen, 0) {
+                    loop {
+                        let pname: Token = self.expect_ident("expected parameter name");
+                        if self.failed {
+                            return;
+                        }
+                        let mut p: Param = new_param(pname.text, pname.line, pname.col);
+                        if pname.text.eq_cstr("self") {
+                            if f.params.size() > 0 {
+                                self.fail(pname.line, pname.col, String.from_cstr("'self' must be the first parameter"));
+                                return;
+                            }
+                            if !f.is_method {
+                                self.fail(pname.line, pname.col, String.from_cstr("'self' is only allowed in class methods"));
+                                return;
+                            }
+                            if self.at(TokenKind.Colon, 0) {
+                                self.fail(pname.line, pname.col, String.from_cstr("'self' has implicit type and cannot be annotated"));
+                                return;
+                            }
+                            f.is_instance = true;
+                            p.is_self = true;
+                        } else {
+                            self.expect(TokenKind.Colon, "expected ':' after parameter name");
+                            if self.failed {
+                                return;
+                            }
+                            p.type_node = self.parse_type();
+                            if self.failed {
+                                return;
+                            }
+                            if self.accept(TokenKind.Eq) {
+                                p.default_expr = self.parse_expr();
+                                if self.failed {
+                                    return;
+                                }
+                            }
+                        }
+                        if pname.text.eq_cstr("self") && p.default_expr != null {
+                            self.fail(pname.line, pname.col, String.from_cstr("'self' cannot have a default value"));
+                            return;
+                        }
+                        f.params.push(p);
+                        if !self.accept(TokenKind.Comma) {
+                            break;
+                        }
+                        if self.at(TokenKind.RParen, 0) {
+                            break;
+                        }
+                    }
+                }
+                self.expect(TokenKind.RParen, "expected ')' after parameter list");
+                if self.failed {
+                    return;
+                }
+                if self.accept(TokenKind.KwConst) {
+                    if !f.is_instance {
+                        self.fail(mname.line, mname.col, String.from_cstr("'const' qualifier is only allowed on instance methods"));
+                        return;
+                    }
+                    f.is_const_method = true;
+                }
+                if (mvirt || mover) && !f.is_instance {
+                    self.fail(mname.line, mname.col, String.from_cstr("'virtual' and 'override' are only allowed on instance methods"));
+                    return;
+                }
+                if self.accept(TokenKind.Arrow) {
+                    f.ret_tn = self.parse_type();
+                    if self.failed {
+                        return;
+                    }
+                }
+                if self.accept(TokenKind.Semi) {
+                    if !f.is_virtual {
+                        self.fail(mname.line, mname.col, String.from_cstr("method without body must be declared 'virtual'"));
+                        return;
+                    }
+                    if sd.is_generic {
+                        self.fail(mname.line, mname.col, String.from_cstr("abstract methods are not supported in generic classes"));
+                        return;
+                    }
+                    f.is_defined = false;
+                    f.body = null;
+                } else {
+                    f.body = self.parse_block();
+                    if self.failed {
+                        return;
+                    }
+                }
+                sd.methods.push(f);
+                let it: *Item = new_item(ItemKind.Func, mname.line, mname.col);
+                it.func = f;
+                self.prog.items.push(it);
+                continue;
+            }
+            let fname: Token = self.expect_ident("expected field or method name");
+            if self.failed {
+                return;
+            }
+            self.expect(TokenKind.Colon, "expected ':' after field name");
+            if self.failed {
+                return;
+            }
+            let mut fld: Field = new_field(fname.text, fname.line, fname.col);
+            fld.type_node = self.parse_type();
+            if self.failed {
+                return;
+            }
+            if self.accept(TokenKind.Eq) {
+                fld.default_expr = self.parse_expr();
+                if self.failed {
+                    return;
+                }
+            }
+            sd.fields.push(fld);
+            if self.accept(TokenKind.Comma) || self.accept(TokenKind.Semi) {
+                continue;
+            }
+            if self.at(TokenKind.RBrace, 0) {
+                break;
+            }
+            self.fail_here("expected ',' or ';' after class field");
+            return;
+        }
+        self.expect(TokenKind.RBrace, "expected '}' to close class body");
+        if self.failed {
+            return;
+        }
+        self.accept(TokenKind.Semi);
+        let it: *Item = new_item(ItemKind.Struct, loc_line, loc_col);
+        it.sdef = sd;
+        self.prog.items.push(it);
+    }
+
+    fn parse_interface(self, loc_line: i64, loc_col: i64) -> void {
+        let name_tok: Token = self.expect_ident("expected interface name");
+        if self.failed {
+            return;
+        }
+        if self.at(TokenKind.Lt, 0) {
+            self.fail_here("interfaces cannot be generic");
+            return;
+        }
+        let sd: *StructDef = new_struct_def(name_tok.text, name_tok.line, name_tok.col);
+        sd.is_interface = true;
+        if self.accept(TokenKind.Colon) {
+            sd.base_tn = self.parse_type();
+            if self.failed {
+                return;
+            }
+            while self.accept(TokenKind.Comma) {
+                let itn: *TypeNode = self.parse_type();
+                if self.failed {
+                    return;
+                }
+                sd.iface_tns.push(itn);
+            }
+        }
+        self.expect(TokenKind.LBrace, "expected '{' to open interface body");
+        if self.failed {
+            return;
+        }
+        while !self.at(TokenKind.RBrace, 0) {
+            if self.failed {
+                return;
+            }
+            if self.at(TokenKind.End, 0) {
+                self.fail_here("unterminated interface definition");
+                return;
+            }
+            if !self.accept(TokenKind.KwFn) {
+                self.fail_here("expected method declaration in interface");
+                return;
+            }
+            let mname: Token = self.expect_ident("expected method name");
+            if self.failed {
+                return;
+            }
+            let mut fnname: String = String.new();
+            fnname.push_str(sd.name.cstr());
+            fnname.push_byte('.');
+            fnname.push_str(mname.text.cstr());
+            let f: *Func = new_func(fnname, mname.line, mname.col);
+            f.is_defined = false;
+            f.is_method = true;
+            self.expect(TokenKind.LParen, "expected '(' after method name");
+            if self.failed {
+                return;
+            }
+            if !self.at(TokenKind.RParen, 0) {
+                let pname: Token = self.expect_ident("expected parameter name");
+                if self.failed {
+                    return;
+                }
+                if !pname.text.eq_cstr("self") {
+                    self.fail(pname.line, pname.col, String.from_cstr("interface method must start with parameter 'self'"));
+                    return;
+                }
+                if self.at(TokenKind.Colon, 0) {
+                    self.fail(pname.line, pname.col, String.from_cstr("'self' has implicit type and cannot be annotated"));
+                    return;
+                }
+                let mut p: Param = new_param(pname.text, pname.line, pname.col);
+                p.is_self = true;
+                f.is_instance = true;
+                f.params.push(p);
+                while self.accept(TokenKind.Comma) {
+                    if self.at(TokenKind.RParen, 0) {
+                        break;
+                    }
+                    let pn: Token = self.expect_ident("expected parameter name");
+                    if self.failed {
+                        return;
+                    }
+                    if pn.text.eq_cstr("self") {
+                        self.fail(pn.line, pn.col, String.from_cstr("'self' must be the first parameter"));
+                        return;
+                    }
+                    self.expect(TokenKind.Colon, "expected ':' after parameter name");
+                    if self.failed {
+                        return;
+                    }
+                    let mut q: Param = new_param(pn.text, pn.line, pn.col);
+                    q.type_node = self.parse_type();
+                    if self.failed {
+                        return;
+                    }
+                    if self.accept(TokenKind.Eq) {
+                        q.default_expr = self.parse_expr();
+                        if self.failed {
+                            return;
+                        }
+                    }
+                    let mut j: i64 = 0;
+                    let mut dup: bool = false;
+                    while j < f.params.size() {
+                        if f.params.get(j).name.eq_cstr(q.name.cstr()) {
+                            dup = true;
+                        }
+                        j += 1;
+                    }
+                    if dup {
+                        self.fail(pn.line, pn.col, String.from_cstr("duplicate parameter"));
+                        return;
+                    }
+                    f.params.push(q);
+                }
+            }
+            if !f.is_instance {
+                self.fail(mname.line, mname.col, String.from_cstr("interface method must have 'self' as its first parameter"));
+                return;
+            }
+            self.expect(TokenKind.RParen, "expected ')' after parameter list");
+            if self.failed {
+                return;
+            }
+            if self.accept(TokenKind.KwConst) {
+                f.is_const_method = true;
+            }
+            if self.accept(TokenKind.Arrow) {
+                f.ret_tn = self.parse_type();
+                if self.failed {
+                    return;
+                }
+            }
+            self.expect(TokenKind.Semi, "expected ';' after interface method declaration");
+            if self.failed {
+                return;
+            }
+            sd.methods.push(f);
+            sd.interface_methods.push(f);
+            let it: *Item = new_item(ItemKind.Func, mname.line, mname.col);
+            it.func = f;
+            self.prog.items.push(it);
+        }
+        self.expect(TokenKind.RBrace, "expected '}' to close interface body");
+        if self.failed {
+            return;
+        }
+        self.accept(TokenKind.Semi);
+        let it: *Item = new_item(ItemKind.Struct, loc_line, loc_col);
+        it.sdef = sd;
+        self.prog.items.push(it);
+    }
+
+    fn parse_enum(self, loc_line: i64, loc_col: i64) -> void {
+        let name_tok: Token = self.expect_ident("expected enum name");
+        if self.failed {
+            return;
+        }
+        let ed: *EnumDef = new_enum_def(name_tok.text, name_tok.line, name_tok.col);
+        if self.at(TokenKind.Lt, 0) {
+            ed.type_params = self.parse_generic_params();
+            if self.failed {
+                return;
+            }
+            ed.is_generic = true;
+        }
+        if self.accept(TokenKind.Colon) {
+            ed.type_node = self.parse_type();
+            if self.failed {
+                return;
+            }
+        }
+        self.expect(TokenKind.LBrace, "expected '{' to open enum body");
+        if self.failed {
+            return;
+        }
+        let mut seen: Vector<String> = Vector<String>.new();
+        let mut any_parens: bool = false;
+        while !self.at(TokenKind.RBrace, 0) {
+            if self.failed {
+                return;
+            }
+            if self.at(TokenKind.End, 0) {
+                self.fail_here("unterminated enum definition");
+                return;
+            }
+            let iname: Token = self.expect_ident("expected enum member name");
+            if self.failed {
+                return;
+            }
+            let mut dup: bool = false;
+            let mut i: i64 = 0;
+            while i < seen.size() {
+                if seen.get(i).eq_cstr(iname.text.cstr()) {
+                    dup = true;
+                }
+                i += 1;
+            }
+            if dup {
+                self.fail(iname.line, iname.col, String.from_cstr("duplicate enum member"));
+                return;
+            }
+            seen.push(iname.text);
+            let mut item: EnumItem = new_enum_item(iname.text, iname.line, iname.col);
+            if self.accept(TokenKind.LParen) {
+                item.has_parens = true;
+                any_parens = true;
+                if !self.at(TokenKind.RParen, 0) {
+                    loop {
+                        if self.at(TokenKind.Comma, 0) || self.at(TokenKind.RParen, 0) {
+                            break;
+                        }
+                        let ft: *TypeNode = self.parse_type();
+                        if self.failed {
+                            return;
+                        }
+                        item.field_tns.push(ft);
+                        if self.accept(TokenKind.Comma) {
+                            continue;
+                        }
+                        break;
+                    }
+                }
+                self.expect(TokenKind.RParen, "expected ')' after variant payload types");
+                if self.failed {
+                    return;
+                }
+            }
+            if self.accept(TokenKind.Eq) {
+                item.expr = self.parse_expr();
+                if self.failed {
+                    return;
+                }
+                item.has_value = true;
+            }
+            ed.items.push(item);
+            if self.accept(TokenKind.Comma) {
+                continue;
+            }
+            if self.at(TokenKind.RBrace, 0) {
+                break;
+            }
+            self.fail_here("expected ',' or '}' in enum definition");
+            return;
+        }
+        self.expect(TokenKind.RBrace, "expected '}' to close enum body");
+        if self.failed {
+            return;
+        }
+        self.accept(TokenKind.Semi);
+        if ed.items.size() == 0 {
+            self.fail(name_tok.line, name_tok.col, String.from_cstr("enum must have at least one member"));
+            return;
+        }
+        ed.is_tagged = ed.is_generic || any_parens;
+        if ed.is_tagged {
+            if ed.type_node != null {
+                self.fail(name_tok.line, name_tok.col, String.from_cstr("tagged enum cannot have an integer underlying type"));
+                return;
+            }
+            let mut j: i64 = 0;
+            while j < ed.items.size() {
+                let it: EnumItem = ed.items.get(j);
+                if it.has_value {
+                    self.fail(it.line, it.col, String.from_cstr("tagged enum variant cannot have an explicit value"));
+                    return;
+                }
+                j += 1;
+            }
+        }
+        let it: *Item = new_item(ItemKind.Enum, loc_line, loc_col);
+        it.edef = ed;
+        self.prog.items.push(it);
+    }
+
+    fn parse_global(self, loc_line: i64, loc_col: i64, is_const: bool, align_expr: *Expr) -> void {
+        if align_expr != null && is_const {
+            self.fail(loc_line, loc_col, String.from_cstr("'aligned' is only allowed on variables, not on constants"));
+            return;
+        }
+        let mut is_mut: bool = false;
+        if !is_const {
+            is_mut = self.accept(TokenKind.KwMut);
+        }
+        let name_tok: Token = self.expect_ident("expected variable name");
+        if self.failed {
+            return;
+        }
+        let mut tn: *TypeNode = null;
+        if self.accept(TokenKind.Colon) {
+            tn = self.parse_type();
+            if self.failed {
+                return;
+            }
+        } else if is_const {
+            self.fail(name_tok.line, name_tok.col, String.from_cstr("constant requires a type annotation"));
+            return;
+        }
+        self.expect(TokenKind.Eq, "expected '=' in declaration");
+        if self.failed {
+            return;
+        }
+        let init: *Expr = self.parse_expr();
+        if self.failed {
+            return;
+        }
+        self.expect(TokenKind.Semi, "expected ';' after declaration");
+        if self.failed {
+            return;
+        }
+        let v: *Var = new_var(name_tok.text, name_tok.line, name_tok.col);
+        v.mutable = is_mut;
+        v.is_const = is_const;
+        v.type_node = tn;
+        v.init = init;
+        v.align_expr = align_expr;
+        let mut kind: ItemKind = ItemKind.Global;
+        if is_const {
+            kind = ItemKind.Const;
+        }
+        let it: *Item = new_item(kind, loc_line, loc_col);
+        it.var = v;
+        self.prog.items.push(it);
+    }
+
+    fn parse_extern_var(self, loc_line: i64, loc_col: i64) -> void {
+        let is_mut: bool = self.accept(TokenKind.KwMut);
+        let name_tok: Token = self.expect_ident("expected external variable name");
+        if self.failed {
+            return;
+        }
+        self.expect(TokenKind.Colon, "expected ':' after external variable name");
+        if self.failed {
+            return;
+        }
+        let tn: *TypeNode = self.parse_type();
+        if self.failed {
+            return;
+        }
+        self.expect(TokenKind.Semi, "expected ';' after extern variable declaration");
+        if self.failed {
+            return;
+        }
+        let v: *Var = new_var(name_tok.text, name_tok.line, name_tok.col);
+        v.mutable = is_mut;
+        v.is_extern = true;
+        v.type_node = tn;
+        let it: *Item = new_item(ItemKind.Global, loc_line, loc_col);
+        it.var = v;
+        self.prog.items.push(it);
+    }
+
+    fn parse_func(self, loc_line: i64, loc_col: i64, is_extern: bool, naked: bool, no_inline: bool) -> void {
+        let name_tok: Token = self.expect_ident("expected function name");
+        if self.failed {
+            return;
+        }
+        let f: *Func = new_func(name_tok.text, name_tok.line, name_tok.col);
+        f.is_extern = is_extern;
+        f.naked = naked;
+        f.no_inline = no_inline;
+        if naked && !is_extern {
+            f.is_defined = true;
+        }
+        if self.at(TokenKind.Lt, 0) {
+            f.type_params = self.parse_generic_params();
+            if self.failed {
+                return;
+            }
+            f.is_generic = true;
+            if is_extern {
+                self.fail(name_tok.line, name_tok.col, String.from_cstr("extern functions cannot be generic"));
+                return;
+            }
+            if naked {
+                self.fail(name_tok.line, name_tok.col, String.from_cstr("naked functions cannot be generic"));
+                return;
+            }
+        }
+        self.expect(TokenKind.LParen, "expected '(' after function name");
+        if self.failed {
+            return;
+        }
+        if !self.at(TokenKind.RParen, 0) {
+            loop {
+                let variadic_here: bool = (self.at(TokenKind.DotDot, 0) && self.at(TokenKind.Dot, 1)) || (self.at(TokenKind.Dot, 0) && self.at(TokenKind.Dot, 1) && self.at(TokenKind.Dot, 2));
+                if variadic_here {
+                    self.next();
+                    self.next();
+                    if self.at(TokenKind.Dot, 0) {
+                        self.next();
+                    }
+                    if !is_extern {
+                        self.fail(name_tok.line, name_tok.col, String.from_cstr("only extern functions may be variadic"));
+                        return;
+                    }
+                    f.variadic = true;
+                    break;
+                }
+                let pname: Token = self.expect_ident("expected parameter name");
+                if self.failed {
+                    return;
+                }
+                self.expect(TokenKind.Colon, "expected ':' after parameter name");
+                if self.failed {
+                    return;
+                }
+                let mut p: Param = new_param(pname.text, pname.line, pname.col);
+                p.type_node = self.parse_type();
+                if self.failed {
+                    return;
+                }
+                if self.accept(TokenKind.Eq) {
+                    p.default_expr = self.parse_expr();
+                    if self.failed {
+                        return;
+                    }
+                }
+                f.params.push(p);
+                if !self.accept(TokenKind.Comma) {
+                    break;
+                }
+                if self.at(TokenKind.RParen, 0) {
+                    break;
+                }
+            }
+        }
+        self.expect(TokenKind.RParen, "expected ')' after parameter list");
+        if self.failed {
+            return;
+        }
+        if self.accept(TokenKind.Arrow) {
+            f.ret_tn = self.parse_type();
+            if self.failed {
+                return;
+            }
+        }
+        if is_extern {
+            let mut i: i64 = 0;
+            while i < f.params.size() {
+                let p: Param = f.params.get(i);
+                if p.default_expr != null {
+                    self.fail(p.line, p.col, String.from_cstr("extern functions cannot have default parameter values"));
+                    return;
+                }
+                i += 1;
+            }
+            self.expect(TokenKind.Semi, "expected ';' after extern declaration");
+            if self.failed {
+                return;
+            }
+        } else {
+            f.is_defined = true;
+            f.body = self.parse_block();
+            if self.failed {
+                return;
+            }
+        }
+        let it: *Item = new_item(ItemKind.Func, loc_line, loc_col);
+        it.func = f;
+        self.prog.items.push(it);
+    }
+
+    fn parse_item(self) -> void {
+        let t: Token = self.peek(0);
+        if self.accept(TokenKind.KwImport) {
+            let spec: Token = self.expect(TokenKind.StrLit, "expected import path string");
+            if self.failed {
+                return;
+            }
+            self.expect(TokenKind.Semi, "expected ';' after import");
+            if self.failed {
+                return;
+            }
+            let it: *Item = new_item(ItemKind.Import, t.line, t.col);
+            it.import_path = spec.text;
+            self.prog.items.push(it);
+            return;
+        }
+        if self.accept(TokenKind.KwType) {
+            let name_tok: Token = self.expect_ident("expected type name");
+            if self.failed {
+                return;
+            }
+            let mut tps: Vector<String> = Vector<String>.new();
+            if self.at(TokenKind.Lt, 0) {
+                tps = self.parse_generic_params();
+                if self.failed {
+                    return;
+                }
+            }
+            self.expect(TokenKind.Eq, "expected '=' in type declaration");
+            if self.failed {
+                return;
+            }
+            let packed: bool = self.accept(TokenKind.KwPacked);
+            if self.accept(TokenKind.KwStruct) {
+                self.parse_struct(name_tok, t.line, t.col, packed, tps);
+                return;
+            }
+            if packed {
+                self.fail_here("expected 'struct' after 'packed'");
+                return;
+            }
+            self.parse_alias(name_tok, t.line, t.col, tps);
+            return;
+        }
+        if self.accept(TokenKind.KwClass) {
+            self.parse_class(t.line, t.col);
+            return;
+        }
+        if self.accept(TokenKind.KwInterface) {
+            self.parse_interface(t.line, t.col);
+            return;
+        }
+        if self.accept(TokenKind.KwEnum) {
+            self.parse_enum(t.line, t.col);
+            return;
+        }
+        if self.accept(TokenKind.KwStaticAssert) {
+            self.expect(TokenKind.LParen, "expected '(' after static_assert");
+            if self.failed {
+                return;
+            }
+            let s: *Stmt = new_stmt(StmtKind.StaticAssert, t.line, t.col);
+            s.expr = self.parse_expr();
+            if self.failed {
+                return;
+            }
+            if self.accept(TokenKind.Comma) {
+                let m: Token = self.expect(TokenKind.StrLit, "expected static_assert message string");
+                if self.failed {
+                    return;
+                }
+                s.name = m.text;
+            }
+            self.expect(TokenKind.RParen, "expected ')' after static_assert");
+            if self.failed {
+                return;
+            }
+            self.expect(TokenKind.Semi, "expected ';' after static_assert");
+            if self.failed {
+                return;
+            }
+            let it: *Item = new_item(ItemKind.StaticAssert, t.line, t.col);
+            it.stmt = s;
+            self.prog.items.push(it);
+            return;
+        }
+        if self.accept(TokenKind.KwConst) {
+            self.parse_global(t.line, t.col, true, null);
+            return;
+        }
+        if self.accept(TokenKind.KwLet) {
+            self.parse_global(t.line, t.col, false, null);
+            return;
+        }
+        if self.accept(TokenKind.KwAligned) {
+            self.expect(TokenKind.LParen, "expected '(' after aligned");
+            if self.failed {
+                return;
+            }
+            let align_expr: *Expr = self.parse_expr();
+            if self.failed {
+                return;
+            }
+            self.expect(TokenKind.RParen, "expected ')' after alignment");
+            if self.failed {
+                return;
+            }
+            if self.accept(TokenKind.KwLet) {
+                self.parse_global(t.line, t.col, false, align_expr);
+                return;
+            }
+            if self.at(TokenKind.KwConst, 0) {
+                self.fail(t.line, t.col, String.from_cstr("'aligned' is only allowed on variables, not on constants"));
+                return;
+            }
+            self.fail_here("expected 'let' after aligned(...)");
+            return;
+        }
+        if self.accept(TokenKind.KwExtern) {
+            if self.accept(TokenKind.KwFn) {
+                self.parse_func(t.line, t.col, true, false, false);
+                return;
+            }
+            if self.accept(TokenKind.KwLet) {
+                self.parse_extern_var(t.line, t.col);
+                return;
+            }
+            self.fail_here("expected 'fn' or 'let' after 'extern'");
+            return;
+        }
+        if self.accept(TokenKind.KwNaked) {
+            if !self.accept(TokenKind.KwFn) {
+                self.fail_here("expected 'fn' after 'naked'");
+                return;
+            }
+            self.parse_func(t.line, t.col, false, true, false);
+            return;
+        }
+        if self.accept(TokenKind.KwNoinline) {
+            if !self.accept(TokenKind.KwFn) {
+                self.fail_here("expected 'fn' after 'noinline'");
+                return;
+            }
+            self.parse_func(t.line, t.col, false, false, true);
+            return;
+        }
+        if self.accept(TokenKind.KwFn) {
+            self.parse_func(t.line, t.col, false, false, false);
+            return;
+        }
+        self.fail_here("expected top-level declaration");
+    }
+
+    fn parse_source(self, source: *u8) -> ParseResult {
+        let lexr: LexResult = lex(source);
+        if !lexr.ok {
+            return ParseResult {
+                prog: self.prog,
+                ok: false,
+                message: lexr.message,
+                err_line: lexr.err_line,
+                err_col: lexr.err_col
+            };
+        }
+        self.toks = lexr.tokens;
+        self.pos = 0;
+        self.pending_gt = false;
+        self.failed = false;
+        self.err_msg = String.new();
+        self.err_line = 0;
+        self.err_col = 0;
+        while !self.at(TokenKind.End, 0) && !self.failed {
+            self.parse_item();
+        }
+        return ParseResult {
+            prog: self.prog,
+            ok: !self.failed,
+            message: self.err_msg,
+            err_line: self.err_line,
+            err_col: self.err_col
+        };
+    }
+}
+
+fn parse(source: *u8) -> ParseResult {
+    let prog: *Program = new_program();
+    let mut p: Parser = Parser.new(prog, Vector<Token>.new());
+    return p.parse_source(source);
+}
+
+fn ast_dump(source: *u8) -> String {
+    let r: ParseResult = parse(source);
+    if !r.ok {
+        let mut sb: StrBuf = StrBuf.new();
+        sb.append("ERR ");
+        sb.append_i64(r.err_line);
+        sb.append(":");
+        sb.append_i64(r.err_col);
+        sb.append(" ");
+        sb.append(r.message.cstr());
+        sb.append("\n");
+        return String.from_cstr(sb.cstr());
+    }
+    return dump_program(r.prog);
+}

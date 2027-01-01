@@ -1,0 +1,51 @@
+== minimal object ==
+576
+[ok] minimal save
+[ok] minimal file size matches buffer
+[ok] minimal file bytes roundtrip
+[ok] minimal magic
+[ok] minimal class/data/version
+[ok] minimal e_type ET_REL
+[ok] minimal e_machine EM_X86_64
+[ok] minimal e_version
+[ok] minimal ehsize/shentsize
+[ok] minimal shoff/shnum/shstrndx
+192
+6
+5
+[ok] minimal sections present in order
+[ok] minimal .text type/flags/align
+[ok] minimal .text size
+[ok] minimal .text bytes
+text: b8 3c 00 00 00 31 ff 0f 05 c3
+[ok] minimal note type/size/flags
+[ok] minimal symtab shape
+[ok] minimal _start found
+[ok] minimal _start binding/type
+[ok] minimal _start section/value/size
+== relocatable object ==
+[ok] reloc symbol indices
+[ok] reloc save
+[ok] reloc file readable
+[ok] reloc magic/type/machine
+[ok] reloc sections present
+[ok] reloc shnum
+[ok] reloc bss type/flags/size
+[ok] reloc rodata/data flags
+[ok] reloc local pc32 patch
+[ok] reloc .rela.text header
+[ok] reloc symtab shape
+[ok] reloc helper local hidden
+[ok] reloc _start global
+[ok] reloc weak_fn weak
+[ok] reloc msg object
+[ok] reloc buf bss
+[ok] reloc ext_fn undefined
+[ok] reloc hidden_data global hidden
+rela 0 off=8 type=1 sym=msg addend=0
+rela 1 off=12 type=2 sym=helper addend=-4
+rela 2 off=16 type=4 sym=ext_fn addend=-4
+rela 3 off=20 type=10 sym=buf addend=0
+rela 4 off=24 type=14 sym=msg addend=2
+[ok] reloc entries match
+ALL OK

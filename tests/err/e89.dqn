@@ -1,0 +1,10 @@
+enum E {
+    A(i64),
+    B,
+}
+
+let g: E = E.A("bad");
+
+fn main() -> i32 {
+    return 0;
+}

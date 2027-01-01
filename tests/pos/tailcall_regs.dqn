@@ -1,0 +1,30 @@
+import "std/io.dqn";
+
+const A: u64 = 2;
+const B: u64 = 1;
+
+class Obj {
+    x: u64,
+
+    fn pick(self, a: u64, b: u64, c: u64, d: u64) -> u64 {
+        return c;
+    }
+
+    fn bad(self) -> u64 {
+        let k: u64 = 7;
+        return self.pick(k, 2, A | B, 4);
+    }
+
+    fn good(self) -> u64 {
+        let k: u64 = 7;
+        let v: u64 = A | B;
+        return self.pick(k, 2, v, 4);
+    }
+}
+
+fn main() -> i32 {
+    let mut o: Obj = Obj { x: 0 };
+    println_u64(o.bad());
+    println_u64(o.good());
+    return 0;
+}

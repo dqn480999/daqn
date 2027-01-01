@@ -1,0 +1,1298 @@
+import "std/mem.dqn";
+import "std/str.dqn";
+import "std/string.dqn";
+import "std/strbuf.dqn";
+import "std/vec.dqn";
+
+enum UnOp { Neg, Not, BitNot }
+
+enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    LAnd,
+    LOr
+}
+
+enum AssignOp {
+    Assign,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Shl,
+    Shr,
+    BitAnd,
+    BitOr,
+    BitXor
+}
+
+enum ExprKind {
+    IntLit,
+    FloatLit,
+    BoolLit,
+    CharLit,
+    StrLit,
+    NullLit,
+    Ident,
+    Unary,
+    Binary,
+    Assign,
+    Cast,
+    Call,
+    Index,
+    Member,
+    StructLit,
+    ArrayLit,
+    Sizeof,
+    OffsetOf,
+    Deref,
+    AddrOf,
+    SliceExpr,
+    Lambda
+}
+
+enum StmtKind {
+    Block,
+    Let,
+    Const,
+    ExprStmt,
+    If,
+    While,
+    Loop,
+    For,
+    Break,
+    Continue,
+    Return,
+    Asm,
+    StaticAssert,
+    Defer,
+    Match
+}
+
+enum TypeKind { Named, Ptr, Array, Func, Closure, Slice }
+
+enum ItemKind { Func, Global, Const, Struct, Alias, Enum, Import, StaticAssert }
+
+class TypeNode {
+    kind: TypeKind,
+    line: i64,
+    col: i64,
+    name: String,
+    base: *TypeNode,
+    size_expr: *Expr,
+    params: Vector<*TypeNode>,
+    ret: *TypeNode,
+    type_args: Vector<*TypeNode>
+}
+
+class Expr {
+    kind: ExprKind,
+    line: i64,
+    col: i64,
+    uval: u64,
+    fval: f64,
+    bval: bool,
+    sval: String,
+    name: String,
+    uop: UnOp,
+    bop: BinOp,
+    aop: AssignOp,
+    lhs: *Expr,
+    rhs: *Expr,
+    rhs2: *Expr,
+    args: Vector<*Expr>,
+    type_args: Vector<*TypeNode>,
+    field_names: Vector<String>,
+    arg_names: Vector<String>,
+    type_node: *TypeNode,
+    repeat: bool,
+    repeat_count: i64,
+    func: *Func
+}
+
+class Param {
+    name: String,
+    line: i64,
+    col: i64,
+    type_node: *TypeNode,
+    default_expr: *Expr,
+    is_self: bool
+}
+
+class Field {
+    name: String,
+    line: i64,
+    col: i64,
+    type_node: *TypeNode,
+    default_expr: *Expr
+}
+
+class Func {
+    name: String,
+    line: i64,
+    col: i64,
+    params: Vector<Param>,
+    ret_tn: *TypeNode,
+    is_extern: bool,
+    variadic: bool,
+    is_defined: bool,
+    naked: bool,
+    no_inline: bool,
+    is_lambda: bool,
+    is_method: bool,
+    is_instance: bool,
+    is_const_method: bool,
+    is_virtual: bool,
+    is_override: bool,
+    type_params: Vector<String>,
+    is_generic: bool,
+    body: *Stmt
+}
+
+class Var {
+    name: String,
+    line: i64,
+    col: i64,
+    mutable: bool,
+    is_const: bool,
+    is_extern: bool,
+    type_node: *TypeNode,
+    init: *Expr,
+    align_expr: *Expr
+}
+
+class StructDef {
+    name: String,
+    line: i64,
+    col: i64,
+    fields: Vector<Field>,
+    methods: Vector<*Func>,
+    interface_methods: Vector<*Func>,
+    type_params: Vector<String>,
+    is_generic: bool,
+    is_class: bool,
+    is_interface: bool,
+    packed: bool,
+    base_tn: *TypeNode,
+    iface_tns: Vector<*TypeNode>
+}
+
+class EnumItem {
+    name: String,
+    line: i64,
+    col: i64,
+    expr: *Expr,
+    has_value: bool,
+    has_parens: bool,
+    field_tns: Vector<*TypeNode>
+}
+
+class EnumDef {
+    name: String,
+    line: i64,
+    col: i64,
+    type_node: *TypeNode,
+    items: Vector<EnumItem>,
+    type_params: Vector<String>,
+    is_generic: bool,
+    is_tagged: bool
+}
+
+class Item {
+    kind: ItemKind,
+    line: i64,
+    col: i64,
+    func: *Func,
+    var: *Var,
+    sdef: *StructDef,
+    edef: *EnumDef,
+    stmt: *Stmt,
+    alias_name: String,
+    alias_tn: *TypeNode,
+    type_params: Vector<String>,
+    import_path: String
+}
+
+class RangePat {
+    lo: *Expr,
+    hi: *Expr
+}
+
+class MatchArm {
+    pats: Vector<*Expr>,
+    ranges: Vector<RangePat>,
+    body: *Stmt
+}
+
+class Stmt {
+    kind: StmtKind,
+    line: i64,
+    col: i64,
+    stmts: Vector<*Stmt>,
+    expr: *Expr,
+    expr2: *Expr,
+    then_s: *Stmt,
+    else_s: *Stmt,
+    body: *Stmt,
+    name: String,
+    type_node: *TypeNode,
+    mutable: bool,
+    foreach: bool,
+    asm_bits: i64,
+    pinned_reg: String,
+    arms: Vector<*MatchArm>,
+    else_body: *Stmt
+}
+
+class Program {
+    items: Vector<*Item>
+}
+
+class ParseResult {
+    prog: *Program,
+    ok: bool,
+    message: String,
+    err_line: i64,
+    err_col: i64
+}
+
+fn alloc_type_node() -> *TypeNode {
+    let mut p: *TypeNode = malloc(sizeof(TypeNode)) as *TypeNode;
+    *p = TypeNode {
+        kind: TypeKind.Named,
+        line: 0,
+        col: 0,
+        name: String.new(),
+        base: null,
+        size_expr: null,
+        params: Vector<*TypeNode>.new(),
+        ret: null,
+        type_args: Vector<*TypeNode>.new()
+    };
+    return p;
+}
+
+fn new_type_node(kind: TypeKind, line: i64, col: i64) -> *TypeNode {
+    let p: *TypeNode = alloc_type_node();
+    p.kind = kind;
+    p.line = line;
+    p.col = col;
+    return p;
+}
+
+fn alloc_expr() -> *Expr {
+    let mut p: *Expr = malloc(sizeof(Expr)) as *Expr;
+    *p = Expr {
+        kind: ExprKind.IntLit,
+        line: 0,
+        col: 0,
+        uval: 0,
+        fval: 0.0,
+        bval: false,
+        sval: String.new(),
+        name: String.new(),
+        uop: UnOp.Neg,
+        bop: BinOp.Add,
+        aop: AssignOp.Assign,
+        lhs: null,
+        rhs: null,
+        rhs2: null,
+        args: Vector<*Expr>.new(),
+        type_args: Vector<*TypeNode>.new(),
+        field_names: Vector<String>.new(),
+        arg_names: Vector<String>.new(),
+        type_node: null,
+        repeat: false,
+        repeat_count: 0,
+        func: null
+    };
+    return p;
+}
+
+fn new_expr(kind: ExprKind, line: i64, col: i64) -> *Expr {
+    let p: *Expr = alloc_expr();
+    p.kind = kind;
+    p.line = line;
+    p.col = col;
+    return p;
+}
+
+fn alloc_func() -> *Func {
+    let mut p: *Func = malloc(sizeof(Func)) as *Func;
+    *p = Func {
+        name: String.new(),
+        line: 0,
+        col: 0,
+        params: Vector<Param>.new(),
+        ret_tn: null,
+        is_extern: false,
+        variadic: false,
+        is_defined: false,
+        naked: false,
+        no_inline: false,
+        is_lambda: false,
+        is_method: false,
+        is_instance: false,
+        is_const_method: false,
+        is_virtual: false,
+        is_override: false,
+        type_params: Vector<String>.new(),
+        is_generic: false,
+        body: null
+    };
+    return p;
+}
+
+fn new_func(name: String, line: i64, col: i64) -> *Func {
+    let p: *Func = alloc_func();
+    p.name = name;
+    p.line = line;
+    p.col = col;
+    return p;
+}
+
+fn alloc_struct_def() -> *StructDef {
+    let mut p: *StructDef = malloc(sizeof(StructDef)) as *StructDef;
+    *p = StructDef {
+        name: String.new(),
+        line: 0,
+        col: 0,
+        fields: Vector<Field>.new(),
+        methods: Vector<*Func>.new(),
+        interface_methods: Vector<*Func>.new(),
+        type_params: Vector<String>.new(),
+        is_generic: false,
+        is_class: false,
+        is_interface: false,
+        packed: false,
+        base_tn: null,
+        iface_tns: Vector<*TypeNode>.new()
+    };
+    return p;
+}
+
+fn new_struct_def(name: String, line: i64, col: i64) -> *StructDef {
+    let p: *StructDef = alloc_struct_def();
+    p.name = name;
+    p.line = line;
+    p.col = col;
+    return p;
+}
+
+fn alloc_enum_def() -> *EnumDef {
+    let mut p: *EnumDef = malloc(sizeof(EnumDef)) as *EnumDef;
+    *p = EnumDef {
+        name: String.new(),
+        line: 0,
+        col: 0,
+        type_node: null,
+        items: Vector<EnumItem>.new(),
+        type_params: Vector<String>.new(),
+        is_generic: false,
+        is_tagged: false
+    };
+    return p;
+}
+
+fn new_enum_def(name: String, line: i64, col: i64) -> *EnumDef {
+    let p: *EnumDef = alloc_enum_def();
+    p.name = name;
+    p.line = line;
+    p.col = col;
+    return p;
+}
+
+fn alloc_stmt() -> *Stmt {
+    let mut p: *Stmt = malloc(sizeof(Stmt)) as *Stmt;
+    *p = Stmt {
+        kind: StmtKind.Block,
+        line: 0,
+        col: 0,
+        stmts: Vector<*Stmt>.new(),
+        expr: null,
+        expr2: null,
+        then_s: null,
+        else_s: null,
+        body: null,
+        name: String.new(),
+        type_node: null,
+        mutable: false,
+        foreach: false,
+        asm_bits: 0,
+        pinned_reg: String.new(),
+        arms: Vector<*MatchArm>.new(),
+        else_body: null
+    };
+    return p;
+}
+
+fn new_stmt(kind: StmtKind, line: i64, col: i64) -> *Stmt {
+    let p: *Stmt = alloc_stmt();
+    p.kind = kind;
+    p.line = line;
+    p.col = col;
+    return p;
+}
+
+fn new_param(name: String, line: i64, col: i64) -> Param {
+    return Param {
+        name: name,
+        line: line,
+        col: col,
+        type_node: null,
+        default_expr: null,
+        is_self: false
+    };
+}
+
+fn new_field(name: String, line: i64, col: i64) -> Field {
+    return Field {
+        name: name,
+        line: line,
+        col: col,
+        type_node: null,
+        default_expr: null
+    };
+}
+
+fn new_var(name: String, line: i64, col: i64) -> *Var {
+    let mut p: *Var = malloc(sizeof(Var)) as *Var;
+    *p = Var {
+        name: name,
+        line: line,
+        col: col,
+        mutable: false,
+        is_const: false,
+        is_extern: false,
+        type_node: null,
+        init: null,
+        align_expr: null
+    };
+    return p;
+}
+
+fn new_enum_item(name: String, line: i64, col: i64) -> EnumItem {
+    return EnumItem {
+        name: name,
+        line: line,
+        col: col,
+        expr: null,
+        has_value: false,
+        has_parens: false,
+        field_tns: Vector<*TypeNode>.new()
+    };
+}
+
+fn new_item(kind: ItemKind, line: i64, col: i64) -> *Item {
+    let mut p: *Item = malloc(sizeof(Item)) as *Item;
+    *p = Item {
+        kind: kind,
+        line: line,
+        col: col,
+        func: null,
+        var: null,
+        sdef: null,
+        edef: null,
+        stmt: null,
+        alias_name: String.new(),
+        alias_tn: null,
+        type_params: Vector<String>.new(),
+        import_path: String.new()
+    };
+    return p;
+}
+
+fn new_range_pat(lo: *Expr, hi: *Expr) -> RangePat {
+    return RangePat { lo: lo, hi: hi };
+}
+
+fn new_match_arm() -> *MatchArm {
+    let mut p: *MatchArm = malloc(sizeof(MatchArm)) as *MatchArm;
+    *p = MatchArm {
+        pats: Vector<*Expr>.new(),
+        ranges: Vector<RangePat>.new(),
+        body: null
+    };
+    return p;
+}
+
+fn new_program() -> *Program {
+    let mut p: *Program = malloc(sizeof(Program)) as *Program;
+    *p = Program { items: Vector<*Item>.new() };
+    return p;
+}
+
+fn new_str_from_parts(a: *u8, b: *u8) -> String {
+    let mut s: String = String.new();
+    s.push_str(a);
+    s.push_str(b);
+    return s;
+}
+
+fn strbuf_indent(sb: *StrBuf, level: i64) -> void {
+    let mut i: i64 = 0;
+    while i < level {
+        sb.append("  ");
+        i += 1;
+    }
+}
+
+fn sb_hex_digit(sb: *StrBuf, d: i64) -> void {
+    if d < 10 {
+        sb.push((48 + d) as u8);
+    } else {
+        sb.push((87 + d) as u8);
+    }
+}
+
+fn sb_hex2(sb: *StrBuf, b: u8) -> void {
+    let v: i64 = b as i64;
+    sb_hex_digit(sb, (v >> 4) & 15);
+    sb_hex_digit(sb, v & 15);
+}
+
+fn sb_quoted(sb: *StrBuf, s: *u8) -> void {
+    sb.append("\"");
+    let mut i: u64 = 0;
+    while s[i] != 0 {
+        let b: u8 = s[i];
+        if b == '\n' {
+            sb.append("\\n");
+        } else if b == '\t' {
+            sb.append("\\t");
+        } else if b == '\r' {
+            sb.append("\\r");
+        } else if b == '\\' {
+            sb.append("\\\\");
+        } else if b == '"' {
+            sb.append("\\\"");
+        } else if b < 32 || b >= 127 {
+            sb.append("\\x");
+            sb_hex2(sb, b);
+        } else {
+            sb.push(b);
+        }
+        i += 1;
+    }
+    sb.append("\"");
+}
+
+fn sb_bool(sb: *StrBuf, b: bool) -> void {
+    if b {
+        sb.append("true");
+    } else {
+        sb.append("false");
+    }
+}
+
+fn sb_str_list(sb: *StrBuf, v: Vector<String>) -> void {
+    let mut vv: Vector<String> = v;
+    sb.append("[");
+    let mut i: i64 = 0;
+    while i < vv.size() {
+        if i > 0 {
+            sb.append(", ");
+        }
+        sb.append(vv.get(i).cstr());
+        i += 1;
+    }
+    sb.append("]");
+}
+
+fn expr_kind_name(k: ExprKind) -> *u8 {
+    match k {
+        ExprKind.IntLit => { return "IntLit"; }
+        ExprKind.FloatLit => { return "FloatLit"; }
+        ExprKind.BoolLit => { return "BoolLit"; }
+        ExprKind.CharLit => { return "CharLit"; }
+        ExprKind.StrLit => { return "StrLit"; }
+        ExprKind.NullLit => { return "NullLit"; }
+        ExprKind.Ident => { return "Ident"; }
+        ExprKind.Unary => { return "Unary"; }
+        ExprKind.Binary => { return "Binary"; }
+        ExprKind.Assign => { return "Assign"; }
+        ExprKind.Cast => { return "Cast"; }
+        ExprKind.Call => { return "Call"; }
+        ExprKind.Index => { return "Index"; }
+        ExprKind.Member => { return "Member"; }
+        ExprKind.StructLit => { return "StructLit"; }
+        ExprKind.ArrayLit => { return "ArrayLit"; }
+        ExprKind.Sizeof => { return "Sizeof"; }
+        ExprKind.OffsetOf => { return "OffsetOf"; }
+        ExprKind.Deref => { return "Deref"; }
+        ExprKind.AddrOf => { return "AddrOf"; }
+        ExprKind.SliceExpr => { return "SliceExpr"; }
+        ExprKind.Lambda => { return "Lambda"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn stmt_kind_name(k: StmtKind) -> *u8 {
+    match k {
+        StmtKind.Block => { return "Block"; }
+        StmtKind.Let => { return "Let"; }
+        StmtKind.Const => { return "Const"; }
+        StmtKind.ExprStmt => { return "ExprStmt"; }
+        StmtKind.If => { return "If"; }
+        StmtKind.While => { return "While"; }
+        StmtKind.Loop => { return "Loop"; }
+        StmtKind.For => { return "For"; }
+        StmtKind.Break => { return "Break"; }
+        StmtKind.Continue => { return "Continue"; }
+        StmtKind.Return => { return "Return"; }
+        StmtKind.Asm => { return "Asm"; }
+        StmtKind.StaticAssert => { return "StaticAssert"; }
+        StmtKind.Defer => { return "Defer"; }
+        StmtKind.Match => { return "Match"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn type_kind_name(k: TypeKind) -> *u8 {
+    match k {
+        TypeKind.Named => { return "Named"; }
+        TypeKind.Ptr => { return "Ptr"; }
+        TypeKind.Array => { return "Array"; }
+        TypeKind.Func => { return "Func"; }
+        TypeKind.Closure => { return "Closure"; }
+        TypeKind.Slice => { return "Slice"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn item_kind_name(k: ItemKind) -> *u8 {
+    match k {
+        ItemKind.Func => { return "Func"; }
+        ItemKind.Global => { return "Global"; }
+        ItemKind.Const => { return "Const"; }
+        ItemKind.Struct => { return "Struct"; }
+        ItemKind.Alias => { return "Alias"; }
+        ItemKind.Enum => { return "Enum"; }
+        ItemKind.Import => { return "Import"; }
+        ItemKind.StaticAssert => { return "StaticAssert"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn unop_name(o: UnOp) -> *u8 {
+    match o {
+        UnOp.Neg => { return "Neg"; }
+        UnOp.Not => { return "Not"; }
+        UnOp.BitNot => { return "BitNot"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn binop_name(o: BinOp) -> *u8 {
+    match o {
+        BinOp.Add => { return "Add"; }
+        BinOp.Sub => { return "Sub"; }
+        BinOp.Mul => { return "Mul"; }
+        BinOp.Div => { return "Div"; }
+        BinOp.Mod => { return "Mod"; }
+        BinOp.Shl => { return "Shl"; }
+        BinOp.Shr => { return "Shr"; }
+        BinOp.BitAnd => { return "BitAnd"; }
+        BinOp.BitOr => { return "BitOr"; }
+        BinOp.BitXor => { return "BitXor"; }
+        BinOp.Eq => { return "Eq"; }
+        BinOp.Ne => { return "Ne"; }
+        BinOp.Lt => { return "Lt"; }
+        BinOp.Le => { return "Le"; }
+        BinOp.Gt => { return "Gt"; }
+        BinOp.Ge => { return "Ge"; }
+        BinOp.LAnd => { return "LAnd"; }
+        BinOp.LOr => { return "LOr"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn assignop_name(o: AssignOp) -> *u8 {
+    match o {
+        AssignOp.Assign => { return "Assign"; }
+        AssignOp.Add => { return "Add"; }
+        AssignOp.Sub => { return "Sub"; }
+        AssignOp.Mul => { return "Mul"; }
+        AssignOp.Div => { return "Div"; }
+        AssignOp.Mod => { return "Mod"; }
+        AssignOp.Shl => { return "Shl"; }
+        AssignOp.Shr => { return "Shr"; }
+        AssignOp.BitAnd => { return "BitAnd"; }
+        AssignOp.BitOr => { return "BitOr"; }
+        AssignOp.BitXor => { return "BitXor"; }
+        else => { return "Unknown"; }
+    }
+}
+
+fn dump_type(sb: *StrBuf, tn: *TypeNode, level: i64) -> void {
+    if tn == null {
+        strbuf_indent(sb, level);
+        sb.append("TYPE null\n");
+        return;
+    }
+    strbuf_indent(sb, level);
+    sb.append("TYPE kind=");
+    sb.append(type_kind_name(tn.kind));
+    sb.append(" line=");
+    sb.append_i64(tn.line);
+    sb.append(" col=");
+    sb.append_i64(tn.col);
+    if tn.kind == TypeKind.Named {
+        sb.append(" name=");
+        sb.append(tn.name.cstr());
+    }
+    sb.append("\n");
+    if tn.base != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("BASE\n");
+        dump_type(sb, tn.base, level + 2);
+    }
+    if tn.size_expr != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("SIZE\n");
+        dump_expr(sb, tn.size_expr, level + 2);
+    }
+    if tn.type_args.size() > 0 {
+        strbuf_indent(sb, level + 1);
+        sb.append("ARGS\n");
+        let mut i: i64 = 0;
+        while i < tn.type_args.size() {
+            dump_type(sb, tn.type_args.get(i), level + 2);
+            i += 1;
+        }
+    }
+    if tn.kind == TypeKind.Func || tn.kind == TypeKind.Closure {
+        let mut i: i64 = 0;
+        while i < tn.params.size() {
+            strbuf_indent(sb, level + 1);
+            sb.append("PARAM_TYPE\n");
+            dump_type(sb, tn.params.get(i), level + 2);
+            i += 1;
+        }
+        if tn.ret != null {
+            strbuf_indent(sb, level + 1);
+            sb.append("RET\n");
+            dump_type(sb, tn.ret, level + 2);
+        }
+    }
+}
+
+fn dump_expr(sb: *StrBuf, e: *Expr, level: i64) -> void {
+    if e == null {
+        strbuf_indent(sb, level);
+        sb.append("EXPR null\n");
+        return;
+    }
+    strbuf_indent(sb, level);
+    sb.append("EXPR kind=");
+    sb.append(expr_kind_name(e.kind));
+    sb.append(" line=");
+    sb.append_i64(e.line);
+    sb.append(" col=");
+    sb.append_i64(e.col);
+    if e.kind == ExprKind.IntLit || e.kind == ExprKind.CharLit {
+        sb.append(" uval=");
+        sb.append_u64(e.uval);
+    } else if e.kind == ExprKind.FloatLit {
+        sb.append(" text=");
+        sb_quoted(sb, e.sval.cstr());
+    } else if e.kind == ExprKind.BoolLit {
+        sb.append(" bval=");
+        sb_bool(sb, e.bval);
+    } else if e.kind == ExprKind.StrLit {
+        sb.append(" sval=");
+        sb_quoted(sb, e.sval.cstr());
+    } else if e.kind == ExprKind.Ident {
+        sb.append(" name=");
+        sb.append(e.name.cstr());
+    } else if e.kind == ExprKind.Unary {
+        sb.append(" op=");
+        sb.append(unop_name(e.uop));
+    } else if e.kind == ExprKind.Binary {
+        sb.append(" op=");
+        sb.append(binop_name(e.bop));
+    } else if e.kind == ExprKind.Assign {
+        sb.append(" op=");
+        sb.append(assignop_name(e.aop));
+    } else if e.kind == ExprKind.Member {
+        sb.append(" name=");
+        sb.append(e.name.cstr());
+    } else if e.kind == ExprKind.StructLit {
+        sb.append(" name=");
+        sb.append(e.name.cstr());
+    } else if e.kind == ExprKind.ArrayLit {
+        sb.append(" repeat=");
+        sb_bool(sb, e.repeat);
+    } else if e.kind == ExprKind.OffsetOf {
+        sb.append(" field=");
+        sb.append(e.name.cstr());
+    } else if e.kind == ExprKind.Lambda && e.func != null {
+        sb.append(" name=");
+        sb.append(e.func.name.cstr());
+    }
+    sb.append("\n");
+
+    if e.lhs != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("LHS\n");
+        dump_expr(sb, e.lhs, level + 2);
+    }
+    if e.rhs != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("RHS\n");
+        dump_expr(sb, e.rhs, level + 2);
+    }
+    if e.rhs2 != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("HI\n");
+        dump_expr(sb, e.rhs2, level + 2);
+    }
+    if e.type_node != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("TYPE\n");
+        dump_type(sb, e.type_node, level + 2);
+    }
+    if e.type_args.size() > 0 {
+        strbuf_indent(sb, level + 1);
+        sb.append("TYPE_ARGS\n");
+        let mut i: i64 = 0;
+        while i < e.type_args.size() {
+            dump_type(sb, e.type_args.get(i), level + 2);
+            i += 1;
+        }
+    }
+    if e.args.size() > 0 {
+        let mut i: i64 = 0;
+        while i < e.args.size() {
+            strbuf_indent(sb, level + 1);
+            sb.append("ARG");
+            if i < e.arg_names.size() {
+                let an: String = e.arg_names.get(i);
+                if an.len() > 0 {
+                    sb.append(" name=");
+                    sb.append(an.cstr());
+                }
+            }
+            if e.kind == ExprKind.StructLit && i < e.field_names.size() {
+                sb.append(" field=");
+                sb.append(e.field_names.get(i).cstr());
+            }
+            sb.append("\n");
+            dump_expr(sb, e.args.get(i), level + 2);
+            i += 1;
+        }
+    }
+    if e.kind == ExprKind.Lambda && e.func != null {
+        dump_func(sb, e.func, level + 1);
+    }
+}
+
+fn dump_stmt(sb: *StrBuf, s: *Stmt, level: i64) -> void {
+    if s == null {
+        strbuf_indent(sb, level);
+        sb.append("STMT null\n");
+        return;
+    }
+    strbuf_indent(sb, level);
+    sb.append("STMT kind=");
+    sb.append(stmt_kind_name(s.kind));
+    sb.append(" line=");
+    sb.append_i64(s.line);
+    sb.append(" col=");
+    sb.append_i64(s.col);
+    if s.kind == StmtKind.Let || s.kind == StmtKind.Const {
+        sb.append(" name=");
+        sb.append(s.name.cstr());
+        sb.append(" mutable=");
+        sb_bool(sb, s.mutable);
+    } else if s.kind == StmtKind.For {
+        sb.append(" name=");
+        sb.append(s.name.cstr());
+        sb.append(" foreach=");
+        sb_bool(sb, s.foreach);
+    } else if s.kind == StmtKind.Asm {
+        sb.append(" bits=");
+        sb.append_i64(s.asm_bits);
+        sb.append(" text=");
+        sb_quoted(sb, s.name.cstr());
+    } else if s.kind == StmtKind.StaticAssert && s.name.len() > 0 {
+        sb.append(" message=");
+        sb_quoted(sb, s.name.cstr());
+    }
+    if s.pinned_reg.len() > 0 {
+        sb.append(" pinned=");
+        sb.append(s.pinned_reg.cstr());
+    }
+    sb.append("\n");
+
+    if s.type_node != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("TYPE\n");
+        dump_type(sb, s.type_node, level + 2);
+    }
+    if s.expr != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("EXPR\n");
+        dump_expr(sb, s.expr, level + 2);
+    }
+    if s.expr2 != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("END\n");
+        dump_expr(sb, s.expr2, level + 2);
+    }
+    if s.then_s != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("THEN\n");
+        dump_stmt(sb, s.then_s, level + 2);
+    }
+    if s.else_s != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("ELSE\n");
+        dump_stmt(sb, s.else_s, level + 2);
+    }
+    if s.body != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("BODY\n");
+        dump_stmt(sb, s.body, level + 2);
+    }
+    if s.stmts.size() > 0 {
+        let mut i: i64 = 0;
+        while i < s.stmts.size() {
+            dump_stmt(sb, s.stmts.get(i), level + 1);
+            i += 1;
+        }
+    }
+    if s.arms.size() > 0 {
+        let mut i: i64 = 0;
+        while i < s.arms.size() {
+            let arm: *MatchArm = s.arms.get(i);
+            strbuf_indent(sb, level + 1);
+            sb.append("ARM\n");
+            let mut j: i64 = 0;
+            while j < arm.pats.size() {
+                strbuf_indent(sb, level + 2);
+                sb.append("PAT\n");
+                dump_expr(sb, arm.pats.get(j), level + 3);
+                j += 1;
+            }
+            j = 0;
+            while j < arm.ranges.size() {
+                let rp: RangePat = arm.ranges.get(j);
+                strbuf_indent(sb, level + 2);
+                sb.append("RANGE\n");
+                strbuf_indent(sb, level + 3);
+                sb.append("LO\n");
+                dump_expr(sb, rp.lo, level + 4);
+                strbuf_indent(sb, level + 3);
+                sb.append("HI\n");
+                dump_expr(sb, rp.hi, level + 4);
+                j += 1;
+            }
+            strbuf_indent(sb, level + 2);
+            sb.append("ARM_BODY\n");
+            dump_stmt(sb, arm.body, level + 3);
+            i += 1;
+        }
+    }
+    if s.else_body != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("ELSE_BODY\n");
+        dump_stmt(sb, s.else_body, level + 2);
+    }
+}
+
+fn dump_var(sb: *StrBuf, v: *Var, level: i64) -> void {
+    strbuf_indent(sb, level);
+    sb.append("VAR name=");
+    sb.append(v.name.cstr());
+    sb.append(" mutable=");
+    sb_bool(sb, v.mutable);
+    sb.append(" const=");
+    sb_bool(sb, v.is_const);
+    sb.append(" extern=");
+    sb_bool(sb, v.is_extern);
+    sb.append(" line=");
+    sb.append_i64(v.line);
+    sb.append(" col=");
+    sb.append_i64(v.col);
+    sb.append("\n");
+    if v.type_node != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("TYPE\n");
+        dump_type(sb, v.type_node, level + 2);
+    }
+    if v.init != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("INIT\n");
+        dump_expr(sb, v.init, level + 2);
+    }
+    if v.align_expr != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("ALIGN\n");
+        dump_expr(sb, v.align_expr, level + 2);
+    }
+}
+
+fn dump_func(sb: *StrBuf, f: *Func, level: i64) -> void {
+    strbuf_indent(sb, level);
+    sb.append("FUNC name=");
+    sb.append(f.name.cstr());
+    sb.append(" extern=");
+    sb_bool(sb, f.is_extern);
+    sb.append(" naked=");
+    sb_bool(sb, f.naked);
+    sb.append(" noinline=");
+    sb_bool(sb, f.no_inline);
+    sb.append(" variadic=");
+    sb_bool(sb, f.variadic);
+    sb.append(" generic=");
+    sb_bool(sb, f.is_generic);
+    sb.append(" lambda=");
+    sb_bool(sb, f.is_lambda);
+    sb.append(" method=");
+    sb_bool(sb, f.is_method);
+    sb.append(" instance=");
+    sb_bool(sb, f.is_instance);
+    sb.append(" const_method=");
+    sb_bool(sb, f.is_const_method);
+    sb.append(" virtual=");
+    sb_bool(sb, f.is_virtual);
+    sb.append(" override=");
+    sb_bool(sb, f.is_override);
+    sb.append(" defined=");
+    sb_bool(sb, f.is_defined);
+    sb.append(" line=");
+    sb.append_i64(f.line);
+    sb.append(" col=");
+    sb.append_i64(f.col);
+    sb.append("\n");
+    if f.type_params.size() > 0 {
+        strbuf_indent(sb, level + 1);
+        sb.append("TYPE_PARAMS ");
+        sb_str_list(sb, f.type_params);
+        sb.append("\n");
+    }
+    let mut i: i64 = 0;
+    while i < f.params.size() {
+        let p: Param = f.params.get(i);
+        strbuf_indent(sb, level + 1);
+        sb.append("PARAM name=");
+        sb.append(p.name.cstr());
+        sb.append(" self=");
+        sb_bool(sb, p.is_self);
+        sb.append(" line=");
+        sb.append_i64(p.line);
+        sb.append(" col=");
+        sb.append_i64(p.col);
+        sb.append("\n");
+        if p.type_node != null {
+            dump_type(sb, p.type_node, level + 2);
+        } else {
+            strbuf_indent(sb, level + 2);
+            sb.append("TYPE implicit self\n");
+        }
+        if p.default_expr != null {
+            strbuf_indent(sb, level + 2);
+            sb.append("DEFAULT\n");
+            dump_expr(sb, p.default_expr, level + 3);
+        }
+        i += 1;
+    }
+    if f.ret_tn != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("RET\n");
+        dump_type(sb, f.ret_tn, level + 2);
+    }
+    if f.body != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("BODY\n");
+        dump_stmt(sb, f.body, level + 2);
+    }
+}
+
+fn dump_struct(sb: *StrBuf, sd: *StructDef, level: i64) -> void {
+    strbuf_indent(sb, level);
+    sb.append("STRUCT name=");
+    sb.append(sd.name.cstr());
+    sb.append(" class=");
+    sb_bool(sb, sd.is_class);
+    sb.append(" interface=");
+    sb_bool(sb, sd.is_interface);
+    sb.append(" packed=");
+    sb_bool(sb, sd.packed);
+    sb.append(" generic=");
+    sb_bool(sb, sd.is_generic);
+    sb.append(" line=");
+    sb.append_i64(sd.line);
+    sb.append(" col=");
+    sb.append_i64(sd.col);
+    sb.append("\n");
+    if sd.type_params.size() > 0 {
+        strbuf_indent(sb, level + 1);
+        sb.append("TYPE_PARAMS ");
+        sb_str_list(sb, sd.type_params);
+        sb.append("\n");
+    }
+    if sd.base_tn != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("BASE\n");
+        dump_type(sb, sd.base_tn, level + 2);
+    }
+    if sd.iface_tns.size() > 0 {
+        strbuf_indent(sb, level + 1);
+        sb.append("IFACES\n");
+        let mut i: i64 = 0;
+        while i < sd.iface_tns.size() {
+            dump_type(sb, sd.iface_tns.get(i), level + 2);
+            i += 1;
+        }
+    }
+    let mut i: i64 = 0;
+    while i < sd.fields.size() {
+        let fld: Field = sd.fields.get(i);
+        strbuf_indent(sb, level + 1);
+        sb.append("FIELD name=");
+        sb.append(fld.name.cstr());
+        sb.append(" line=");
+        sb.append_i64(fld.line);
+        sb.append(" col=");
+        sb.append_i64(fld.col);
+        sb.append("\n");
+        dump_type(sb, fld.type_node, level + 2);
+        if fld.default_expr != null {
+            strbuf_indent(sb, level + 2);
+            sb.append("DEFAULT\n");
+            dump_expr(sb, fld.default_expr, level + 3);
+        }
+        i += 1;
+    }
+    i = 0;
+    while i < sd.methods.size() {
+        strbuf_indent(sb, level + 1);
+        sb.append("METHOD\n");
+        dump_func(sb, sd.methods.get(i), level + 2);
+        i += 1;
+    }
+}
+
+fn dump_enum(sb: *StrBuf, ed: *EnumDef, level: i64) -> void {
+    strbuf_indent(sb, level);
+    sb.append("ENUM name=");
+    sb.append(ed.name.cstr());
+    sb.append(" generic=");
+    sb_bool(sb, ed.is_generic);
+    sb.append(" tagged=");
+    sb_bool(sb, ed.is_tagged);
+    sb.append(" line=");
+    sb.append_i64(ed.line);
+    sb.append(" col=");
+    sb.append_i64(ed.col);
+    sb.append("\n");
+    if ed.type_params.size() > 0 {
+        strbuf_indent(sb, level + 1);
+        sb.append("TYPE_PARAMS ");
+        sb_str_list(sb, ed.type_params);
+        sb.append("\n");
+    }
+    if ed.type_node != null {
+        strbuf_indent(sb, level + 1);
+        sb.append("UNDERLYING\n");
+        dump_type(sb, ed.type_node, level + 2);
+    }
+    let mut i: i64 = 0;
+    while i < ed.items.size() {
+        let mut it: EnumItem = ed.items.get(i);
+        strbuf_indent(sb, level + 1);
+        sb.append("ENUM_ITEM name=");
+        sb.append(it.name.cstr());
+        sb.append(" parens=");
+        sb_bool(sb, it.has_parens);
+        sb.append(" has_value=");
+        sb_bool(sb, it.has_value);
+        sb.append(" line=");
+        sb.append_i64(it.line);
+        sb.append(" col=");
+        sb.append_i64(it.col);
+        sb.append("\n");
+        let mut j: i64 = 0;
+        while j < it.field_tns.size() {
+            dump_type(sb, it.field_tns.get(j), level + 2);
+            j += 1;
+        }
+        if it.expr != null {
+            strbuf_indent(sb, level + 2);
+            sb.append("VALUE\n");
+            dump_expr(sb, it.expr, level + 3);
+        }
+        i += 1;
+    }
+}
+
+fn dump_item(sb: *StrBuf, it: *Item, level: i64) -> void {
+    strbuf_indent(sb, level);
+    sb.append("ITEM kind=");
+    sb.append(item_kind_name(it.kind));
+    sb.append(" line=");
+    sb.append_i64(it.line);
+    sb.append(" col=");
+    sb.append_i64(it.col);
+    if it.kind == ItemKind.Import {
+        sb.append(" path=");
+        sb_quoted(sb, it.import_path.cstr());
+    }
+    if it.kind == ItemKind.Alias {
+        sb.append(" name=");
+        sb.append(it.alias_name.cstr());
+    }
+    sb.append("\n");
+    if it.kind == ItemKind.Func && it.func != null {
+        dump_func(sb, it.func, level + 1);
+    } else if (it.kind == ItemKind.Global || it.kind == ItemKind.Const) && it.var != null {
+        dump_var(sb, it.var, level + 1);
+    } else if it.kind == ItemKind.Struct && it.sdef != null {
+        dump_struct(sb, it.sdef, level + 1);
+    } else if it.kind == ItemKind.Alias {
+        if it.type_params.size() > 0 {
+            strbuf_indent(sb, level + 1);
+            sb.append("TYPE_PARAMS ");
+            sb_str_list(sb, it.type_params);
+            sb.append("\n");
+        }
+        if it.alias_tn != null {
+            dump_type(sb, it.alias_tn, level + 1);
+        }
+    } else if it.kind == ItemKind.Enum && it.edef != null {
+        dump_enum(sb, it.edef, level + 1);
+    } else if it.kind == ItemKind.StaticAssert && it.stmt != null {
+        dump_stmt(sb, it.stmt, level + 1);
+    }
+}
+
+fn dump_program(prog: *Program) -> String {
+    let mut sb: StrBuf = StrBuf.new();
+    sb.append("PROGRAM\n");
+    if prog != null {
+        let mut i: i64 = 0;
+        while i < prog.items.size() {
+            dump_item(&sb, prog.items.get(i), 1);
+            i += 1;
+        }
+    }
+    return String.from_cstr(sb.cstr());
+}
+

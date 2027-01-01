@@ -1,0 +1,180 @@
+import "std/io.dqn";
+import "../../selfhost/parser.dqn";
+
+fn run_case(name: *u8, src: *u8) -> void {
+    println("== ");
+    println(name);
+    let r: ParseResult = parse(src);
+    if !r.ok {
+        print("ERR ");
+        print_i64(r.err_line);
+        print(":");
+        print_i64(r.err_col);
+        print(" ");
+        println(r.message.cstr());
+        return;
+    }
+    let d: String = dump_program(r.prog);
+    print(d.cstr());
+}
+
+fn main() -> i32 {
+    run_case("functions_generics",
+        "fn add(a: i64, b: i64 = 10) -> i64 { return a + b * 2; }\n"
+        "extern fn printf(fmt: *u8, ...) -> i32;\n"
+        "naked fn stub() -> void { asm(\"ret\"); }\n"
+        "noinline fn helper(x: i64) -> i64 { return x + 1; }\n"
+        "fn id<T>(x: T) -> T { return x; }\n"
+        "fn pair<A, B>(a: A, b: B) -> A { return a; }\n");
+    run_case("types_imports",
+        "import \"std/io.dqn\";\n"
+        "type Point = struct { x: i64, y: i64 };\n"
+        "type Tiny = packed struct { a: u8, b: u32 };\n"
+        "type Pair<A, B> = struct { first: A, second: B };\n"
+        "type IntPair = Pair<i64, u8>;\n"
+        "type Callback = fn(i64, *u8) -> bool;\n"
+        "type Thunk = closure() -> void;\n"
+        "type Matrix = [i64; 4];\n"
+        "type Bytes = []u8;\n");
+    run_case("globals_consts",
+        "let limit: i64 = 100;\n"
+        "let mut counter: i64 = 0;\n"
+        "let inferred = 42;\n"
+        "const K: u64 = 1 << 10;\n"
+        "aligned(4096) let mut page: [u64; 512] = [0; 512];\n"
+        "extern let mut errno: i32;\n"
+        "static_assert(K == 1024, \"k\");\n");
+    run_case("interfaces",
+        "interface Named {\n"
+        "    fn name(self) const -> *u8;\n"
+        "}\n"
+        "interface Full : Named {\n"
+        "    fn area(self, scale: i64 = 1) const -> i64;\n"
+        "}\n");
+    run_case("class_inheritance",
+        "class Base {\n"
+        "    x: i64,\n"
+        "    virtual fn area(self) const -> i64;\n"
+        "    fn get(self) const -> i64 { return self.x; }\n"
+        "}\n"
+        "class Derived : Base, Named {\n"
+        "    y: i64 = 7,\n"
+        "    override fn area(self) const -> i64 { return self.x + self.y; }\n"
+        "    fn new(x: i64, y: i64) -> Derived { return Derived { x: x, y: y }; }\n"
+        "    fn bump(self, d: i64) -> void { super.bump(d); }\n"
+        "    fn raw naked(self) -> void { asm(\"ret\"); }\n"
+        "}\n"
+        "class Box<T> {\n"
+        "    value: T,\n"
+        "    fn make<T>(x: T) -> Box<T> { return Box<T> { value: x }; }\n"
+        "}\n");
+    run_case("enums",
+        "enum Color { Red, Green = 5, Blue }\n"
+        "enum Status: u8 { Ok = 0, Error = 1, Busy = 0x80 }\n"
+        "enum Expr { Int(i64), Pair(i64, i64), Unit }\n"
+        "enum Either<A, B> { Left(A), Right(B) }\n");
+    run_case("expressions",
+        "fn calc(a: i64, b: i64, c: i64, p: *Point) -> i64 {\n"
+        "    let x: i64 = -a + b * c / 2 - 1;\n"
+        "    let y: bool = a < b && (c >= 0 || !false) && a != b;\n"
+        "    let z: u64 = (x as u64) << 2 | (a & 3) ^ 1;\n"
+        "    let q: i64 = id<i64>(x, y: 2);\n"
+        "    let m: i64 = p[0].x + arr[1] + arr[2..5].len;\n"
+        "    let w: i64 = sizeof(Point) + offset_of(Point, y);\n"
+        "    let v: i64 = sizeof(x) + (*fp)(1, 2);\n"
+        "    let pt: Point = Point { x: 1, y: 2 };\n"
+        "    let gp: Pair<i64, u8> = Pair<i64, u8> { first: 1, second: 2 };\n"
+        "    let ar: [i64; 3] = [1, 2, 3];\n"
+        "    let zr: [i64; 4] = [0; 4];\n"
+        "    let addr: *i64 = &x;\n"
+        "    let dv: i64 = *p.x;\n"
+        "    let s: []i64 = &ar[0];\n"
+        "    let ch: u8 = '\\n';\n"
+        "    let st: *u8 = \"da\" \"qn\";\n"
+        "    x += 1;\n"
+        "    p.x = x;\n"
+        "    return q + m + w + v + pt.x + gp.first + ar[0] + zr[0] + addr[0] + s.len + ch as i64 + st[0] as i64;\n"
+        "}\n");
+    run_case("lambdas",
+        "fn main() -> i32 {\n"
+        "    let f: fn(i64) -> i64 = fn(x: i64) -> i64 { return x + 1; };\n"
+        "    let g: closure(i64, i64) -> i64 = fn(a: i64, b: i64) -> i64 { return f(a) + b; };\n"
+        "    let h: closure() -> void = fn() { };\n"
+        "    return g(2, 3) as i32;\n"
+        "}\n");
+    run_case("statements_match",
+        "fn run(n: i64, e: Expr, items: []i64) -> i64 {\n"
+        "    let mut total: i64 = 0;\n"
+        "    const LOCAL: i64 = 4;\n"
+        "    reg(r12) let mut acc: i64 = 0;\n"
+        "    {\n"
+        "        let inner: i64 = 1;\n"
+        "        total += inner;\n"
+        "    }\n"
+        "    if n > 0 {\n"
+        "        total += 1;\n"
+        "    } else if n < 0 {\n"
+        "        total -= 1;\n"
+        "    } else {\n"
+        "        total = 0;\n"
+        "    }\n"
+        "    while total < 10 {\n"
+        "        total += 1;\n"
+        "    }\n"
+        "    loop {\n"
+        "        break;\n"
+        "        continue;\n"
+        "    }\n"
+        "    for i in 0..n {\n"
+        "        acc += i;\n"
+        "    }\n"
+        "    for x in items {\n"
+        "        if x == 0 { continue; }\n"
+        "        total += x;\n"
+        "    }\n"
+        "    defer cleanup();\n"
+        "    static_assert(LOCAL == 4, \"local\");\n"
+        "    asm(\"nop\");\n"
+        "    asm16(\"nop\", \"nop\");\n"
+        "    asm32(\"nop\");\n"
+        "    match n {\n"
+        "        -5, -6 => { total += 100; }\n"
+        "        0 => { return 0; }\n"
+        "        1..10 => { total += 1; }\n"
+        "        else => { total += 2; }\n"
+        "    }\n"
+        "    match e {\n"
+        "        Expr.Int(x) => { total += x; }\n"
+        "        Expr.Pair(a, b) => { total += a * b; }\n"
+        "        Expr.Unit => { total += 7; }\n"
+        "        _ => { }\n"
+        "    }\n"
+        "    return total;\n"
+        "}\n");
+    run_case("generic_nested",
+        "type Deep = Vector<Vector<i64>>;\n"
+        "fn make<T>(v: Vector<Box<T>>) -> Box<Pair<T, T>> {\n"
+        "    return Box<Pair<T, T>>.make(Pair<T, T> { first: v[0].value, second: v[0].value });\n"
+        "}\n");
+    run_case("err_missing_semi",
+        "fn f() -> i64 {\n"
+        "    let x: i64 = 1\n"
+        "    return x;\n"
+        "}\n");
+    run_case("err_unclosed_block",
+        "fn f() -> void {\n"
+        "    let x: i64 = 1;\n");
+    run_case("err_bad_expr",
+        "fn f() -> i64 {\n"
+        "    return 1 + ;\n"
+        "}\n");
+    run_case("err_bad_type",
+        "type Bad = struct { x: , };\n");
+    run_case("err_lex",
+        "fn f() -> void { let x = @; }\n");
+    run_case("err_top_level",
+        "let x: i64 = 1;\n}\n");
+    let d: String = ast_dump("fn tiny() -> i32 { return 0; }");
+    print(d.cstr());
+    return 0;
+}

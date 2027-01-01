@@ -4,7 +4,7 @@
 Компилятор написан на C++17, не использует внешний ассемблер и сам
 генерирует машинный код и ELF64-объекты.
 
-Версия: 0.46.0.
+Версия: 0.47.0.
 
 ## Документация
 
@@ -98,8 +98,9 @@
   время, процессы, TCP/UDP, DNS, HTTP/1.1, математика.
 - Подготовка к self-hosting: `std/result.dqn` (`Option<T>`, `Result<T, E>`),
   `std/path.dqn`, `std/args.dqn`, `std/test.dqn`, `std/fileio.dqn`,
-  `std/string.dqn`, `std/fs.dqn`, `std/process.dqn`, `std/format.dqn`,
-  а также первый компонент компилятора на daqn: `selfhost/lexer.dqn`.
+  `std/string.dqn`, `std/fs.dqn`, `std/process.dqn`, `std/format.dqn`.
+  Компилятор на daqn: `selfhost/lexer.dqn`, `selfhost/ast.dqn`,
+  `selfhost/parser.dqn`, `selfhost/elf.dqn` (см. `docs/SELFHOST.md`).
 - Инструменты разработки: команда `daqn test` (запуск программ с `main` или
   синтез обвязки для `test_*`, фильтр, `std/test`), отладочная информация
   `-g`/`--debug` (`.loc` и DWARF `.debug_line` в ELF-объектах и исполняемых
@@ -238,11 +239,11 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 
 ## Тесты и примеры
 
-`make test` запускает `tests/run.sh`. Всего 185 тестов:
+`make test` запускает `tests/run.sh`. Всего 190 тестов:
 
-- 79 позитивных программ в `tests/pos`;
+- 83 позитивные программы в `tests/pos`;
 - 5 freestanding-программ в `tests/fs`;
-- 86 негативных тестов диагностики в `tests/err`;
+- 87 негативных тестов диагностики в `tests/err`;
 - 11 специальных проверок: связка с C, несколько объектных файлов, несколько
   исходников, `daqn obj`, защита `--protect`, автономные ELF с базой по
   умолчанию и с `--base`;
@@ -252,7 +253,9 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
   `qemu-system-x86_64`, без него они пропускаются.
 
 Дополнительно `bash tests/tools/run.sh` проверяет 15 сценариев `daqn test` и
-отладочной информации `-g` (файлы в `tests/tools/`).
+отладочной информации `-g` (файлы в `tests/tools/`). В `selfhost/` находятся
+лексер, AST, парсер и ELF-писатель на daqn; их тесты входят в `tests/pos`
+(`selfhost_lexer`, `selfhost_parser`, `selfhost_elf`).
 
 `make examples` собирает 26 примеров из `examples/` в `build/examples`.
 Среди них HTTP-клиент и сервер, TCP/UDP, C-interop, IDT, атомарные операции,
@@ -289,8 +292,7 @@ Makefile          сборка, установка, тесты, примеры
 - Платформа: только x86-64 Linux, ABI System V AMD64, ELF64.
 - Нет замыканий с захватом по ссылке, возврата замыканий из функций и
   хранения замыканий в глобальных переменных; захват только по значению.
-  Размеченные enum нельзя инициализировать в глобальных инициализаторах (только
-  struct literal), у них нет собственных методов; match по размеченному enum
+  У размеченных enum нет собственных методов; match по размеченному enum
   поддерживает один вариант-шаблон в ветви. Нет исключений и встроенных
   языковых потоков (есть `std/thread.dqn`). Отладочная информация ограничена
   DWARF `.debug_line` (без `.debug_info`/`.debug_abbrev`), не встраивается в

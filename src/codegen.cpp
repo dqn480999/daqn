@@ -3550,7 +3550,7 @@ void Codegen::gen_func(Func* f) {
             }
             epi += "\tleave\n";
         } else {
-            if (saved_regs.size() % 2 == 0) epi += "\tpopq %rcx\n";
+            if (saved_regs.size() % 2 == 0) epi += "\taddq $8, %rsp\n";
             for (int i = (int)saved_regs.size() - 1; i >= 0; i--) epi += "\tpopq " + saved_regs[i] + "\n";
         }
         const std::string marker = "\x02EPI\x02\n";
@@ -3633,6 +3633,21 @@ void Codegen::emit_data_value(Type* t, Expr* e) {
     }
     if (t->kind == TypeKind::Struct) {
         StructDef* sd = t->sdef;
+        if (sd->enum_def && sd->enum_def->is_tagged) {
+            EnumDef* ed = sd->enum_def;
+            if (!e->edef || e->edef != ed || e->variant < 0) fail(e->loc, "invalid tagged enum global initializer");
+            x64.emit64((uint64_t)e->variant);
+            int64_t cur = 8;
+            EnumDef::Item& item = ed->items[(size_t)e->variant];
+            for (size_t k = 0; k < e->args.size(); k++) {
+                int64_t foff = 8 + item.field_offsets[k];
+                if (foff > cur) x64.zero(foff - cur);
+                emit_data_value(item.field_tys[k], e->args[k]);
+                cur = foff + type_size(item.field_tys[k]);
+            }
+            if (sd->size > cur) x64.zero(sd->size - cur);
+            return;
+        }
         if (sd->is_interface) {
             Expr* inner = (e->kind == ExprKind::InterfaceWrap) ? e->lhs : nullptr;
             bool zero = !inner || inner->kind == ExprKind::NullLit || (inner->ty && inner->ty->kind == TypeKind::Null);

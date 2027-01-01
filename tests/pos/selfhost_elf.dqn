@@ -1,0 +1,346 @@
+import "std/io.dqn";
+import "std/fs.dqn";
+import "../../selfhost/elf.dqn";
+
+let mut checks_failed: i64 = 0;
+
+fn check(label: *u8, ok: bool) -> void {
+    if ok {
+        print("[ok] ");
+        println(label);
+    } else {
+        print("[FAIL] ");
+        println(label);
+        checks_failed += 1;
+    }
+}
+
+fn read_file_bytes(path: *u8, buf: *u8, cap: i64) -> i64 {
+    let mut f: File = File.open_read(path);
+    if !f.ok() {
+        return -1;
+    }
+    let n: i64 = f.read(buf, cap as u64);
+    f.close();
+    return n;
+}
+
+fn get_u8(b: []u8, off: i64) -> u64 {
+    return b[off] as u64;
+}
+
+fn get_u16(b: []u8, off: i64) -> u64 {
+    return (b[off] as u64) | ((b[off + 1] as u64) << 8);
+}
+
+fn get_u32(b: []u8, off: i64) -> u64 {
+    return (b[off] as u64) | ((b[off + 1] as u64) << 8) | ((b[off + 2] as u64) << 16) | ((b[off + 3] as u64) << 24);
+}
+
+fn get_u64(b: []u8, off: i64) -> u64 {
+    return get_u32(b, off) | (get_u32(b, off + 4) << 32);
+}
+
+fn sh_off(b: []u8, idx: i64) -> i64 {
+    return (get_u64(b, 40) as i64) + idx * 64;
+}
+
+fn sh_name(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx));
+}
+
+fn sh_type(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 4);
+}
+
+fn sh_flags(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 8);
+}
+
+fn sh_offset(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 24);
+}
+
+fn sh_size(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 32);
+}
+
+fn sh_link(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 40);
+}
+
+fn sh_info(b: []u8, idx: i64) -> u64 {
+    return get_u32(b, sh_off(b, idx) + 44);
+}
+
+fn sh_align(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 48);
+}
+
+fn sh_entsize(b: []u8, idx: i64) -> u64 {
+    return get_u64(b, sh_off(b, idx) + 56);
+}
+
+fn cstr_eq_at(b: []u8, off: i64, lit: *u8) -> bool {
+    let mut i: i64 = 0;
+    while lit[i] != 0 {
+        if off + i >= b.len {
+            return false;
+        }
+        if b[off + i] != lit[i] {
+            return false;
+        }
+        i += 1;
+    }
+    if off + i >= b.len {
+        return false;
+    }
+    return b[off + i] == 0;
+}
+
+fn find_section(b: []u8, name: *u8) -> i64 {
+    let shnum: i64 = get_u16(b, 60) as i64;
+    let shstrndx: i64 = get_u16(b, 62) as i64;
+    let str_off: i64 = sh_offset(b, shstrndx) as i64;
+    let mut i: i64 = 1;
+    while i < shnum {
+        let no: i64 = sh_name(b, i) as i64;
+        if cstr_eq_at(b, str_off + no, name) {
+            return i;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sym_entry_off(b: []u8, symtab: i64, strtab: i64, name: *u8) -> i64 {
+    let base: i64 = sh_offset(b, symtab) as i64;
+    let count: i64 = (sh_size(b, symtab) as i64) / 24;
+    let st: i64 = sh_offset(b, strtab) as i64;
+    let mut i: i64 = 1;
+    while i < count {
+        let e: i64 = base + i * 24;
+        let no: i64 = get_u32(b, e) as i64;
+        if cstr_eq_at(b, st + no, name) {
+            return e;
+        }
+        i += 1;
+    }
+    return -1;
+}
+
+fn sym_name_offset(b: []u8, symtab: i64, strtab: i64, sym_index: u64) -> i64 {
+    let base: i64 = sh_offset(b, symtab) as i64;
+    let st: i64 = sh_offset(b, strtab) as i64;
+    let e: i64 = base + (sym_index as i64) * 24;
+    let no: i64 = get_u32(b, e) as i64;
+    return st + no;
+}
+
+fn print_cstr_at(b: []u8, off: i64) -> void {
+    let mut i: i64 = off;
+    while i < b.len && b[i] != 0 {
+        putchar(b[i] as i32);
+        i += 1;
+    }
+}
+
+fn print_hex2(v: u64) -> void {
+    let hi: i64 = ((v >> 4) & 15) as i64;
+    let lo: i64 = (v & 15) as i64;
+    if hi < 10 {
+        putchar((48 + hi) as i32);
+    } else {
+        putchar((87 + hi) as i32);
+    }
+    if lo < 10 {
+        putchar((48 + lo) as i32);
+    } else {
+        putchar((87 + lo) as i32);
+    }
+}
+
+fn main() -> i32 {
+    let mut obj: ElfObject = make_minimal_object();
+    let mut bytes: Vector<u8> = obj.to_bytes();
+    println("== minimal object ==");
+    println_u64(bytes.size() as u64);
+    let saved: bool = obj.save("/tmp/daqn_selfhost_test.o");
+    check("minimal save", saved);
+
+    let mut mbuf: [u8; 4096] = [0; 4096];
+    let n1: i64 = read_file_bytes("/tmp/daqn_selfhost_test.o", &mbuf[0], 4096);
+    check("minimal file size matches buffer", n1 == bytes.size());
+    let mut same: bool = n1 == bytes.size();
+    let mut i: i64 = 0;
+    while i < n1 && same {
+        if mbuf[i] != bytes.get(i) {
+            same = false;
+        }
+        i += 1;
+    }
+    check("minimal file bytes roundtrip", same);
+    let m: []u8 = mbuf[0..n1];
+
+    check("minimal magic", get_u8(m, 0) == 127 && get_u8(m, 1) == 69 && get_u8(m, 2) == 76 && get_u8(m, 3) == 70);
+    check("minimal class/data/version", get_u8(m, 4) == 2 && get_u8(m, 5) == 1 && get_u8(m, 6) == 1);
+    check("minimal e_type ET_REL", get_u16(m, 16) == 1);
+    check("minimal e_machine EM_X86_64", get_u16(m, 18) == 62);
+    check("minimal e_version", get_u32(m, 20) == 1);
+    check("minimal ehsize/shentsize", get_u16(m, 52) == 64 && get_u16(m, 58) == 64);
+    let m_shoff: i64 = get_u64(m, 40) as i64;
+    let m_shnum: i64 = get_u16(m, 60) as i64;
+    let m_shstr: i64 = get_u16(m, 62) as i64;
+    check("minimal shoff/shnum/shstrndx", get_u16(m, 16) == 1 && m_shnum == 6 && m_shstr == 5 && m_shoff + m_shnum * 64 == n1);
+    println_u64(m_shoff as u64);
+    println_u64(m_shnum as u64);
+    println_u64(m_shstr as u64);
+
+    let m_text: i64 = find_section(m, ".text");
+    let m_note: i64 = find_section(m, ".note.GNU-stack");
+    let m_symtab: i64 = find_section(m, ".symtab");
+    let m_strtab: i64 = find_section(m, ".strtab");
+    let m_shstrtab: i64 = find_section(m, ".shstrtab");
+    check("minimal sections present in order", m_text == 1 && m_note == 2 && m_symtab == 3 && m_strtab == 4 && m_shstrtab == 5);
+    check("minimal .text type/flags/align", sh_type(m, m_text) == 1 && sh_flags(m, m_text) == 6 && sh_align(m, m_text) == 16);
+    check("minimal .text size", sh_size(m, m_text) == 10);
+    let mut tbytes: bool = sh_size(m, m_text) == 10;
+    let toff: i64 = sh_offset(m, m_text) as i64;
+    let mut expect: [u8; 10] = [0xb8, 0x3c, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05, 0xc3];
+    i = 0;
+    while i < 10 && tbytes {
+        if m[toff + i] != expect[i] {
+            tbytes = false;
+        }
+        i += 1;
+    }
+    check("minimal .text bytes", tbytes);
+    print("text:");
+    i = 0;
+    while i < 10 {
+        print(" ");
+        print_hex2(m[toff + i] as u64);
+        i += 1;
+    }
+    println("");
+
+    check("minimal note type/size/flags", sh_type(m, m_note) == 1 && sh_flags(m, m_note) == 0 && sh_size(m, m_note) == 0);
+    check("minimal symtab shape", sh_type(m, m_symtab) == 2 && sh_size(m, m_symtab) == 48 && sh_link(m, m_symtab) == (m_strtab as u64) && sh_info(m, m_symtab) == 1 && sh_entsize(m, m_symtab) == 24);
+    let e: i64 = sym_entry_off(m, m_symtab, m_strtab, "_start");
+    check("minimal _start found", e > 0);
+    check("minimal _start binding/type", get_u8(m, e + 4) == 0x12 && get_u8(m, e + 5) == 0);
+    check("minimal _start section/value/size", get_u16(m, e + 6) == 1 && get_u64(m, e + 8) == 0 && get_u64(m, e + 16) == 10);
+    bytes.free();
+
+    println("== relocatable object ==");
+    let mut ro: ElfObject = ElfObject.new();
+    let mut code: [u8; 32] = [0; 32];
+    code[0] = 0xe8;
+    let mut cs: []u8 = code[0..32];
+    let text: i32 = ro.add_text(cs);
+    let mut msg_arr: [u8; 6] = [104, 101, 108, 108, 111, 0];
+    let mut msg_sl: []u8 = msg_arr[0..6];
+    let rodata: i32 = ro.add_rodata(msg_sl);
+    let mut dat_arr: [u8; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
+    let mut dat_sl: []u8 = dat_arr[0..8];
+    let data: i32 = ro.add_data(dat_sl);
+    let bss: i32 = ro.add_bss(".bss", 32, 8);
+
+    let s_helper: i32 = ro.add_local_hidden("helper", text, 0, 4, ELF_STT_FUNC);
+    let s_start: i32 = ro.add_global("_start", text, 4, 8, ELF_STT_FUNC);
+    let s_weak: i32 = ro.add_weak("weak_fn", text, 12, 4, ELF_STT_FUNC);
+    let s_msg: i32 = ro.add_global("msg", rodata, 0, 6, ELF_STT_OBJECT);
+    let s_buf: i32 = ro.add_global("buf", bss, 0, 32, ELF_STT_OBJECT);
+    let s_ext: i32 = ro.add_undefined("ext_fn", ELF_STT_FUNC, false, false);
+    let s_hid: i32 = ro.add_global_hidden("hidden_data", data, 0, 8, ELF_STT_OBJECT);
+    check("reloc symbol indices", s_helper == 0 && s_start == 1 && s_weak == 2 && s_msg == 3 && s_buf == 4 && s_ext == 5 && s_hid == 6);
+
+    ro.resolve_local_pc32(text, 1, 8);
+    ro.add_reloc64(text, 8, s_msg, 0);
+    ro.add_reloc_pc32(text, 12, s_helper, -4);
+    ro.add_reloc_plt32(text, 16, s_ext, -4);
+    ro.add_reloc32(text, 20, s_buf, 0);
+    ro.add_reloc16(text, 24, s_msg, 2);
+    ro.add_gnu_stack_note();
+
+    let ok2: bool = ro.save("/tmp/daqn_selfhost_reloc_test.o");
+    check("reloc save", ok2);
+    let mut rbuf: [u8; 4096] = [0; 4096];
+    let n2: i64 = read_file_bytes("/tmp/daqn_selfhost_reloc_test.o", &rbuf[0], 4096);
+    check("reloc file readable", n2 > 64);
+    let r: []u8 = rbuf[0..n2];
+    check("reloc magic/type/machine", get_u8(r, 0) == 127 && get_u8(r, 4) == 2 && get_u16(r, 16) == 1 && get_u16(r, 18) == 62);
+
+    let r_text: i64 = find_section(r, ".text");
+    let r_rodata: i64 = find_section(r, ".rodata");
+    let r_data: i64 = find_section(r, ".data");
+    let r_bss: i64 = find_section(r, ".bss");
+    let r_note: i64 = find_section(r, ".note.GNU-stack");
+    let r_rela: i64 = find_section(r, ".rela.text");
+    let r_symtab: i64 = find_section(r, ".symtab");
+    let r_strtab: i64 = find_section(r, ".strtab");
+    let r_shstrtab: i64 = find_section(r, ".shstrtab");
+    check("reloc sections present", r_text == 1 && r_rodata == 2 && r_data == 3 && r_bss == 4 && r_note == 5 && r_rela == 6 && r_symtab == 7 && r_strtab == 8 && r_shstrtab == 9);
+    check("reloc shnum", get_u16(r, 60) == 10);
+    check("reloc bss type/flags/size", sh_type(r, r_bss) == 8 && sh_flags(r, r_bss) == 3 && sh_size(r, r_bss) == 32 && sh_align(r, r_bss) == 8);
+    check("reloc rodata/data flags", sh_type(r, r_rodata) == 1 && sh_flags(r, r_rodata) == 2 && sh_flags(r, r_data) == 3 && sh_size(r, r_data) == 8);
+
+    let rtoff: i64 = sh_offset(r, r_text) as i64;
+    check("reloc local pc32 patch", get_u8(r, rtoff + 1) == 3 && get_u8(r, rtoff + 2) == 0 && get_u8(r, rtoff + 3) == 0 && get_u8(r, rtoff + 4) == 0);
+    check("reloc .rela.text header", sh_type(r, r_rela) == 4 && sh_flags(r, r_rela) == 64 && sh_link(r, r_rela) == (r_symtab as u64) && sh_info(r, r_rela) == (r_text as u64) && sh_entsize(r, r_rela) == 24 && sh_size(r, r_rela) == 120);
+
+    check("reloc symtab shape", sh_size(r, r_symtab) == (8 * 24) as u64 && sh_link(r, r_symtab) == (r_strtab as u64) && sh_info(r, r_symtab) == 2);
+    let eh: i64 = sym_entry_off(r, r_symtab, r_strtab, "helper");
+    check("reloc helper local hidden", eh > 0 && get_u8(r, eh + 4) == 0x02 && get_u8(r, eh + 5) == 2 && get_u16(r, eh + 6) == 1);
+    let es: i64 = sym_entry_off(r, r_symtab, r_strtab, "_start");
+    check("reloc _start global", es > 0 && get_u8(r, es + 4) == 0x12 && get_u16(r, es + 6) == 1 && get_u64(r, es + 8) == 4 && get_u64(r, es + 16) == 8);
+    let ew: i64 = sym_entry_off(r, r_symtab, r_strtab, "weak_fn");
+    check("reloc weak_fn weak", ew > 0 && get_u8(r, ew + 4) == 0x22);
+    let em: i64 = sym_entry_off(r, r_symtab, r_strtab, "msg");
+    check("reloc msg object", em > 0 && get_u8(r, em + 4) == 0x11 && get_u16(r, em + 6) == 2 && get_u64(r, em + 16) == 6);
+    let eb: i64 = sym_entry_off(r, r_symtab, r_strtab, "buf");
+    check("reloc buf bss", eb > 0 && get_u8(r, eb + 4) == 0x11 && get_u16(r, eb + 6) == 4 && get_u64(r, eb + 16) == 32);
+    let ee: i64 = sym_entry_off(r, r_symtab, r_strtab, "ext_fn");
+    check("reloc ext_fn undefined", ee > 0 && get_u8(r, ee + 4) == 0x12 && get_u16(r, ee + 6) == 0);
+    let ed: i64 = sym_entry_off(r, r_symtab, r_strtab, "hidden_data");
+    check("reloc hidden_data global hidden", ed > 0 && get_u8(r, ed + 4) == 0x11 && get_u8(r, ed + 5) == 2 && get_u16(r, ed + 6) == 3);
+
+    let rela_off: i64 = sh_offset(r, r_rela) as i64;
+    let mut expect_types: [u32; 5] = [1, 2, 4, 10, 14];
+    let mut expect_off: [u64; 5] = [8, 12, 16, 20, 24];
+    let mut expect_add: [i64; 5] = [0, -4, -4, 0, 2];
+    let mut expect_sym: [u64; 5] = [4, 1, 6, 5, 4];
+    let mut rela_ok: bool = true;
+    i = 0;
+    while i < 5 {
+        let eo: i64 = rela_off + i * 24;
+        let roff: u64 = get_u64(r, eo);
+        let info: u64 = get_u64(r, eo + 8);
+        let add: i64 = get_u64(r, eo + 16) as i64;
+        let rtype: u64 = info & 4294967295;
+        let rsym: u64 = info >> 32;
+        if roff != expect_off[i] || rtype != (expect_types[i] as u64) || rsym != expect_sym[i] || add != expect_add[i] {
+            rela_ok = false;
+        }
+        print("rela ");
+        print_i64(i);
+        print(" off=");
+        print_u64(roff);
+        print(" type=");
+        print_u64(rtype);
+        print(" sym=");
+        print_cstr_at(r, sym_name_offset(r, r_symtab, r_strtab, rsym));
+        print(" addend=");
+        println_i64(add);
+        i += 1;
+    }
+    check("reloc entries match", rela_ok);
+
+    if checks_failed == 0 {
+        println("ALL OK");
+        return 0;
+    }
+    print("FAILURES ");
+    println_i64(checks_failed);
+    return 1;
+}

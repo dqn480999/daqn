@@ -1,0 +1,1313 @@
+== 
+functions_generics
+PROGRAM
+  ITEM kind=Func line=1 col=1
+    FUNC name=add extern=false naked=false noinline=false variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=1 col=4
+      PARAM name=a self=false line=1 col=8
+        TYPE kind=Named line=1 col=11 name=i64
+      PARAM name=b self=false line=1 col=16
+        TYPE kind=Named line=1 col=19 name=i64
+        DEFAULT
+          EXPR kind=IntLit line=1 col=25 uval=10
+      RET
+        TYPE kind=Named line=1 col=32 name=i64
+      BODY
+        STMT kind=Block line=1 col=36
+          STMT kind=Return line=1 col=38
+            EXPR
+              EXPR kind=Binary line=1 col=47 op=Add
+                LHS
+                  EXPR kind=Ident line=1 col=45 name=a
+                RHS
+                  EXPR kind=Binary line=1 col=51 op=Mul
+                    LHS
+                      EXPR kind=Ident line=1 col=49 name=b
+                    RHS
+                      EXPR kind=IntLit line=1 col=53 uval=2
+  ITEM kind=Func line=2 col=1
+    FUNC name=printf extern=true naked=false noinline=false variadic=true generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=false line=2 col=11
+      PARAM name=fmt self=false line=2 col=18
+        TYPE kind=Ptr line=2 col=23
+          BASE
+            TYPE kind=Named line=2 col=24 name=u8
+      RET
+        TYPE kind=Named line=2 col=36 name=i32
+  ITEM kind=Func line=3 col=1
+    FUNC name=stub extern=false naked=true noinline=false variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=3 col=10
+      RET
+        TYPE kind=Named line=3 col=20 name=void
+      BODY
+        STMT kind=Block line=3 col=25
+          STMT kind=Asm line=3 col=27 bits=0 text="ret"
+  ITEM kind=Func line=4 col=1
+    FUNC name=helper extern=false naked=false noinline=true variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=4 col=13
+      PARAM name=x self=false line=4 col=20
+        TYPE kind=Named line=4 col=23 name=i64
+      RET
+        TYPE kind=Named line=4 col=31 name=i64
+      BODY
+        STMT kind=Block line=4 col=35
+          STMT kind=Return line=4 col=37
+            EXPR
+              EXPR kind=Binary line=4 col=46 op=Add
+                LHS
+                  EXPR kind=Ident line=4 col=44 name=x
+                RHS
+                  EXPR kind=IntLit line=4 col=48 uval=1
+  ITEM kind=Func line=5 col=1
+    FUNC name=id extern=false naked=false noinline=false variadic=false generic=true lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=5 col=4
+      TYPE_PARAMS [T]
+      PARAM name=x self=false line=5 col=10
+        TYPE kind=Named line=5 col=13 name=T
+      RET
+        TYPE kind=Named line=5 col=19 name=T
+      BODY
+        STMT kind=Block line=5 col=21
+          STMT kind=Return line=5 col=23
+            EXPR
+              EXPR kind=Ident line=5 col=30 name=x
+  ITEM kind=Func line=6 col=1
+    FUNC name=pair extern=false naked=false noinline=false variadic=false generic=true lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=6 col=4
+      TYPE_PARAMS [A, B]
+      PARAM name=a self=false line=6 col=15
+        TYPE kind=Named line=6 col=18 name=A
+      PARAM name=b self=false line=6 col=21
+        TYPE kind=Named line=6 col=24 name=B
+      RET
+        TYPE kind=Named line=6 col=30 name=A
+      BODY
+        STMT kind=Block line=6 col=32
+          STMT kind=Return line=6 col=34
+            EXPR
+              EXPR kind=Ident line=6 col=41 name=a
+== 
+types_imports
+PROGRAM
+  ITEM kind=Import line=1 col=1 path="std/io.dqn"
+  ITEM kind=Struct line=2 col=1
+    STRUCT name=Point class=false interface=false packed=false generic=false line=2 col=6
+      FIELD name=x line=2 col=23
+        TYPE kind=Named line=2 col=26 name=i64
+      FIELD name=y line=2 col=31
+        TYPE kind=Named line=2 col=34 name=i64
+  ITEM kind=Struct line=3 col=1
+    STRUCT name=Tiny class=false interface=false packed=true generic=false line=3 col=6
+      FIELD name=a line=3 col=29
+        TYPE kind=Named line=3 col=32 name=u8
+      FIELD name=b line=3 col=36
+        TYPE kind=Named line=3 col=39 name=u32
+  ITEM kind=Struct line=4 col=1
+    STRUCT name=Pair class=false interface=false packed=false generic=true line=4 col=6
+      TYPE_PARAMS [A, B]
+      FIELD name=first line=4 col=28
+        TYPE kind=Named line=4 col=35 name=A
+      FIELD name=second line=4 col=38
+        TYPE kind=Named line=4 col=46 name=B
+  ITEM kind=Alias line=5 col=1 name=IntPair
+    TYPE kind=Named line=5 col=16 name=Pair
+      ARGS
+        TYPE kind=Named line=5 col=21 name=i64
+        TYPE kind=Named line=5 col=26 name=u8
+  ITEM kind=Alias line=6 col=1 name=Callback
+    TYPE kind=Func line=6 col=17
+      PARAM_TYPE
+        TYPE kind=Named line=6 col=20 name=i64
+      PARAM_TYPE
+        TYPE kind=Ptr line=6 col=25
+          BASE
+            TYPE kind=Named line=6 col=26 name=u8
+      RET
+        TYPE kind=Named line=6 col=33 name=bool
+  ITEM kind=Alias line=7 col=1 name=Thunk
+    TYPE kind=Closure line=7 col=14
+      RET
+        TYPE kind=Named line=7 col=27 name=void
+  ITEM kind=Alias line=8 col=1 name=Matrix
+    TYPE kind=Array line=8 col=15
+      BASE
+        TYPE kind=Named line=8 col=16 name=i64
+      SIZE
+        EXPR kind=IntLit line=8 col=21 uval=4
+  ITEM kind=Alias line=9 col=1 name=Bytes
+    TYPE kind=Slice line=9 col=14
+      BASE
+        TYPE kind=Named line=9 col=16 name=u8
+== 
+globals_consts
+PROGRAM
+  ITEM kind=Global line=1 col=1
+    VAR name=limit mutable=false const=false extern=false line=1 col=5
+      TYPE
+        TYPE kind=Named line=1 col=12 name=i64
+      INIT
+        EXPR kind=IntLit line=1 col=18 uval=100
+  ITEM kind=Global line=2 col=1
+    VAR name=counter mutable=true const=false extern=false line=2 col=9
+      TYPE
+        TYPE kind=Named line=2 col=18 name=i64
+      INIT
+        EXPR kind=IntLit line=2 col=24 uval=0
+  ITEM kind=Global line=3 col=1
+    VAR name=inferred mutable=false const=false extern=false line=3 col=5
+      INIT
+        EXPR kind=IntLit line=3 col=16 uval=42
+  ITEM kind=Const line=4 col=1
+    VAR name=K mutable=false const=true extern=false line=4 col=7
+      TYPE
+        TYPE kind=Named line=4 col=10 name=u64
+      INIT
+        EXPR kind=Binary line=4 col=18 op=Shl
+          LHS
+            EXPR kind=IntLit line=4 col=16 uval=1
+          RHS
+            EXPR kind=IntLit line=4 col=21 uval=10
+  ITEM kind=Global line=5 col=1
+    VAR name=page mutable=true const=false extern=false line=5 col=23
+      TYPE
+        TYPE kind=Array line=5 col=29
+          BASE
+            TYPE kind=Named line=5 col=30 name=u64
+          SIZE
+            EXPR kind=IntLit line=5 col=35 uval=512
+      INIT
+        EXPR kind=ArrayLit line=5 col=42 repeat=true
+          LHS
+            EXPR kind=IntLit line=5 col=43 uval=0
+          RHS
+            EXPR kind=IntLit line=5 col=46 uval=512
+      ALIGN
+        EXPR kind=IntLit line=5 col=9 uval=4096
+  ITEM kind=Global line=6 col=1
+    VAR name=errno mutable=true const=false extern=true line=6 col=16
+      TYPE
+        TYPE kind=Named line=6 col=23 name=i32
+  ITEM kind=StaticAssert line=7 col=1
+    STMT kind=StaticAssert line=7 col=1 message="k"
+      EXPR
+        EXPR kind=Binary line=7 col=17 op=Eq
+          LHS
+            EXPR kind=Ident line=7 col=15 name=K
+          RHS
+            EXPR kind=IntLit line=7 col=20 uval=1024
+== 
+interfaces
+PROGRAM
+  ITEM kind=Func line=2 col=8
+    FUNC name=Named.name extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=false defined=false line=2 col=8
+      PARAM name=self self=true line=2 col=13
+        TYPE implicit self
+      RET
+        TYPE kind=Ptr line=2 col=28
+          BASE
+            TYPE kind=Named line=2 col=29 name=u8
+  ITEM kind=Struct line=1 col=1
+    STRUCT name=Named class=false interface=true packed=false generic=false line=1 col=11
+      METHOD
+        FUNC name=Named.name extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=false defined=false line=2 col=8
+          PARAM name=self self=true line=2 col=13
+            TYPE implicit self
+          RET
+            TYPE kind=Ptr line=2 col=28
+              BASE
+                TYPE kind=Named line=2 col=29 name=u8
+  ITEM kind=Func line=5 col=8
+    FUNC name=Full.area extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=false defined=false line=5 col=8
+      PARAM name=self self=true line=5 col=13
+        TYPE implicit self
+      PARAM name=scale self=false line=5 col=19
+        TYPE kind=Named line=5 col=26 name=i64
+        DEFAULT
+          EXPR kind=IntLit line=5 col=32 uval=1
+      RET
+        TYPE kind=Named line=5 col=44 name=i64
+  ITEM kind=Struct line=4 col=1
+    STRUCT name=Full class=false interface=true packed=false generic=false line=4 col=11
+      BASE
+        TYPE kind=Named line=4 col=18 name=Named
+      METHOD
+        FUNC name=Full.area extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=false defined=false line=5 col=8
+          PARAM name=self self=true line=5 col=13
+            TYPE implicit self
+          PARAM name=scale self=false line=5 col=19
+            TYPE kind=Named line=5 col=26 name=i64
+            DEFAULT
+              EXPR kind=IntLit line=5 col=32 uval=1
+          RET
+            TYPE kind=Named line=5 col=44 name=i64
+== 
+class_inheritance
+PROGRAM
+  ITEM kind=Func line=3 col=16
+    FUNC name=Base.area extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=true override=false defined=false line=3 col=16
+      PARAM name=self self=true line=3 col=21
+        TYPE implicit self
+      RET
+        TYPE kind=Named line=3 col=36 name=i64
+  ITEM kind=Func line=4 col=8
+    FUNC name=Base.get extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=false defined=true line=4 col=8
+      PARAM name=self self=true line=4 col=12
+        TYPE implicit self
+      RET
+        TYPE kind=Named line=4 col=27 name=i64
+      BODY
+        STMT kind=Block line=4 col=31
+          STMT kind=Return line=4 col=33
+            EXPR
+              EXPR kind=Member line=4 col=44 name=x
+                LHS
+                  EXPR kind=Ident line=4 col=40 name=self
+  ITEM kind=Struct line=1 col=1
+    STRUCT name=Base class=true interface=false packed=false generic=false line=1 col=7
+      FIELD name=x line=2 col=5
+        TYPE kind=Named line=2 col=8 name=i64
+      METHOD
+        FUNC name=Base.area extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=true override=false defined=false line=3 col=16
+          PARAM name=self self=true line=3 col=21
+            TYPE implicit self
+          RET
+            TYPE kind=Named line=3 col=36 name=i64
+      METHOD
+        FUNC name=Base.get extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=false defined=true line=4 col=8
+          PARAM name=self self=true line=4 col=12
+            TYPE implicit self
+          RET
+            TYPE kind=Named line=4 col=27 name=i64
+          BODY
+            STMT kind=Block line=4 col=31
+              STMT kind=Return line=4 col=33
+                EXPR
+                  EXPR kind=Member line=4 col=44 name=x
+                    LHS
+                      EXPR kind=Ident line=4 col=40 name=self
+  ITEM kind=Func line=8 col=17
+    FUNC name=Derived.area extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=true defined=true line=8 col=17
+      PARAM name=self self=true line=8 col=22
+        TYPE implicit self
+      RET
+        TYPE kind=Named line=8 col=37 name=i64
+      BODY
+        STMT kind=Block line=8 col=41
+          STMT kind=Return line=8 col=43
+            EXPR
+              EXPR kind=Binary line=8 col=57 op=Add
+                LHS
+                  EXPR kind=Member line=8 col=54 name=x
+                    LHS
+                      EXPR kind=Ident line=8 col=50 name=self
+                RHS
+                  EXPR kind=Member line=8 col=63 name=y
+                    LHS
+                      EXPR kind=Ident line=8 col=59 name=self
+  ITEM kind=Func line=9 col=8
+    FUNC name=Derived.new extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=false const_method=false virtual=false override=false defined=true line=9 col=8
+      PARAM name=x self=false line=9 col=12
+        TYPE kind=Named line=9 col=15 name=i64
+      PARAM name=y self=false line=9 col=20
+        TYPE kind=Named line=9 col=23 name=i64
+      RET
+        TYPE kind=Named line=9 col=31 name=Derived
+      BODY
+        STMT kind=Block line=9 col=39
+          STMT kind=Return line=9 col=41
+            EXPR
+              EXPR kind=StructLit line=9 col=48 name=Derived
+                ARG field=x
+                  EXPR kind=Ident line=9 col=61 name=x
+                ARG field=y
+                  EXPR kind=Ident line=9 col=67 name=y
+  ITEM kind=Func line=10 col=8
+    FUNC name=Derived.bump extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=false virtual=false override=false defined=true line=10 col=8
+      PARAM name=self self=true line=10 col=13
+        TYPE implicit self
+      PARAM name=d self=false line=10 col=19
+        TYPE kind=Named line=10 col=22 name=i64
+      RET
+        TYPE kind=Named line=10 col=30 name=void
+      BODY
+        STMT kind=Block line=10 col=35
+          STMT kind=ExprStmt line=10 col=37
+            EXPR
+              EXPR kind=Call line=10 col=47
+                LHS
+                  EXPR kind=Member line=10 col=42 name=bump
+                    LHS
+                      EXPR kind=Ident line=10 col=37 name=super
+                ARG
+                  EXPR kind=Ident line=10 col=48 name=d
+  ITEM kind=Func line=11 col=8
+    FUNC name=Derived.raw extern=false naked=true noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=false virtual=false override=false defined=true line=11 col=8
+      PARAM name=self self=true line=11 col=18
+        TYPE implicit self
+      RET
+        TYPE kind=Named line=11 col=27 name=void
+      BODY
+        STMT kind=Block line=11 col=32
+          STMT kind=Asm line=11 col=34 bits=0 text="ret"
+  ITEM kind=Struct line=6 col=1
+    STRUCT name=Derived class=true interface=false packed=false generic=false line=6 col=7
+      BASE
+        TYPE kind=Named line=6 col=17 name=Base
+      IFACES
+        TYPE kind=Named line=6 col=23 name=Named
+      FIELD name=y line=7 col=5
+        TYPE kind=Named line=7 col=8 name=i64
+        DEFAULT
+          EXPR kind=IntLit line=7 col=14 uval=7
+      METHOD
+        FUNC name=Derived.area extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=true virtual=false override=true defined=true line=8 col=17
+          PARAM name=self self=true line=8 col=22
+            TYPE implicit self
+          RET
+            TYPE kind=Named line=8 col=37 name=i64
+          BODY
+            STMT kind=Block line=8 col=41
+              STMT kind=Return line=8 col=43
+                EXPR
+                  EXPR kind=Binary line=8 col=57 op=Add
+                    LHS
+                      EXPR kind=Member line=8 col=54 name=x
+                        LHS
+                          EXPR kind=Ident line=8 col=50 name=self
+                    RHS
+                      EXPR kind=Member line=8 col=63 name=y
+                        LHS
+                          EXPR kind=Ident line=8 col=59 name=self
+      METHOD
+        FUNC name=Derived.new extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=false const_method=false virtual=false override=false defined=true line=9 col=8
+          PARAM name=x self=false line=9 col=12
+            TYPE kind=Named line=9 col=15 name=i64
+          PARAM name=y self=false line=9 col=20
+            TYPE kind=Named line=9 col=23 name=i64
+          RET
+            TYPE kind=Named line=9 col=31 name=Derived
+          BODY
+            STMT kind=Block line=9 col=39
+              STMT kind=Return line=9 col=41
+                EXPR
+                  EXPR kind=StructLit line=9 col=48 name=Derived
+                    ARG field=x
+                      EXPR kind=Ident line=9 col=61 name=x
+                    ARG field=y
+                      EXPR kind=Ident line=9 col=67 name=y
+      METHOD
+        FUNC name=Derived.bump extern=false naked=false noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=false virtual=false override=false defined=true line=10 col=8
+          PARAM name=self self=true line=10 col=13
+            TYPE implicit self
+          PARAM name=d self=false line=10 col=19
+            TYPE kind=Named line=10 col=22 name=i64
+          RET
+            TYPE kind=Named line=10 col=30 name=void
+          BODY
+            STMT kind=Block line=10 col=35
+              STMT kind=ExprStmt line=10 col=37
+                EXPR
+                  EXPR kind=Call line=10 col=47
+                    LHS
+                      EXPR kind=Member line=10 col=42 name=bump
+                        LHS
+                          EXPR kind=Ident line=10 col=37 name=super
+                    ARG
+                      EXPR kind=Ident line=10 col=48 name=d
+      METHOD
+        FUNC name=Derived.raw extern=false naked=true noinline=false variadic=false generic=false lambda=false method=true instance=true const_method=false virtual=false override=false defined=true line=11 col=8
+          PARAM name=self self=true line=11 col=18
+            TYPE implicit self
+          RET
+            TYPE kind=Named line=11 col=27 name=void
+          BODY
+            STMT kind=Block line=11 col=32
+              STMT kind=Asm line=11 col=34 bits=0 text="ret"
+  ITEM kind=Func line=15 col=8
+    FUNC name=Box.make extern=false naked=false noinline=false variadic=false generic=true lambda=false method=true instance=false const_method=false virtual=false override=false defined=true line=15 col=8
+      TYPE_PARAMS [T]
+      PARAM name=x self=false line=15 col=16
+        TYPE kind=Named line=15 col=19 name=T
+      RET
+        TYPE kind=Named line=15 col=25 name=Box
+          ARGS
+            TYPE kind=Named line=15 col=29 name=T
+      BODY
+        STMT kind=Block line=15 col=32
+          STMT kind=Return line=15 col=34
+            EXPR
+              EXPR kind=StructLit line=15 col=41 name=Box
+                TYPE_ARGS
+                  TYPE kind=Named line=15 col=45 name=T
+                ARG field=value
+                  EXPR kind=Ident line=15 col=57 name=x
+  ITEM kind=Struct line=13 col=1
+    STRUCT name=Box class=true interface=false packed=false generic=true line=13 col=7
+      TYPE_PARAMS [T]
+      FIELD name=value line=14 col=5
+        TYPE kind=Named line=14 col=12 name=T
+      METHOD
+        FUNC name=Box.make extern=false naked=false noinline=false variadic=false generic=true lambda=false method=true instance=false const_method=false virtual=false override=false defined=true line=15 col=8
+          TYPE_PARAMS [T]
+          PARAM name=x self=false line=15 col=16
+            TYPE kind=Named line=15 col=19 name=T
+          RET
+            TYPE kind=Named line=15 col=25 name=Box
+              ARGS
+                TYPE kind=Named line=15 col=29 name=T
+          BODY
+            STMT kind=Block line=15 col=32
+              STMT kind=Return line=15 col=34
+                EXPR
+                  EXPR kind=StructLit line=15 col=41 name=Box
+                    TYPE_ARGS
+                      TYPE kind=Named line=15 col=45 name=T
+                    ARG field=value
+                      EXPR kind=Ident line=15 col=57 name=x
+== 
+enums
+PROGRAM
+  ITEM kind=Enum line=1 col=1
+    ENUM name=Color generic=false tagged=false line=1 col=6
+      ENUM_ITEM name=Red parens=false has_value=false line=1 col=14
+      ENUM_ITEM name=Green parens=false has_value=true line=1 col=19
+        VALUE
+          EXPR kind=IntLit line=1 col=27 uval=5
+      ENUM_ITEM name=Blue parens=false has_value=false line=1 col=30
+  ITEM kind=Enum line=2 col=1
+    ENUM name=Status generic=false tagged=false line=2 col=6
+      UNDERLYING
+        TYPE kind=Named line=2 col=14 name=u8
+      ENUM_ITEM name=Ok parens=false has_value=true line=2 col=19
+        VALUE
+          EXPR kind=IntLit line=2 col=24 uval=0
+      ENUM_ITEM name=Error parens=false has_value=true line=2 col=27
+        VALUE
+          EXPR kind=IntLit line=2 col=35 uval=1
+      ENUM_ITEM name=Busy parens=false has_value=true line=2 col=38
+        VALUE
+          EXPR kind=IntLit line=2 col=45 uval=128
+  ITEM kind=Enum line=3 col=1
+    ENUM name=Expr generic=false tagged=true line=3 col=6
+      ENUM_ITEM name=Int parens=true has_value=false line=3 col=13
+        TYPE kind=Named line=3 col=17 name=i64
+      ENUM_ITEM name=Pair parens=true has_value=false line=3 col=23
+        TYPE kind=Named line=3 col=28 name=i64
+        TYPE kind=Named line=3 col=33 name=i64
+      ENUM_ITEM name=Unit parens=false has_value=false line=3 col=39
+  ITEM kind=Enum line=4 col=1
+    ENUM name=Either generic=true tagged=true line=4 col=6
+      TYPE_PARAMS [A, B]
+      ENUM_ITEM name=Left parens=true has_value=false line=4 col=21
+        TYPE kind=Named line=4 col=26 name=A
+      ENUM_ITEM name=Right parens=true has_value=false line=4 col=30
+        TYPE kind=Named line=4 col=36 name=B
+== 
+expressions
+PROGRAM
+  ITEM kind=Func line=1 col=1
+    FUNC name=calc extern=false naked=false noinline=false variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=1 col=4
+      PARAM name=a self=false line=1 col=9
+        TYPE kind=Named line=1 col=12 name=i64
+      PARAM name=b self=false line=1 col=17
+        TYPE kind=Named line=1 col=20 name=i64
+      PARAM name=c self=false line=1 col=25
+        TYPE kind=Named line=1 col=28 name=i64
+      PARAM name=p self=false line=1 col=33
+        TYPE kind=Ptr line=1 col=36
+          BASE
+            TYPE kind=Named line=1 col=37 name=Point
+      RET
+        TYPE kind=Named line=1 col=47 name=i64
+      BODY
+        STMT kind=Block line=1 col=51
+          STMT kind=Let line=2 col=5 name=x mutable=false
+            TYPE
+              TYPE kind=Named line=2 col=12 name=i64
+            EXPR
+              EXPR kind=Binary line=2 col=33 op=Sub
+                LHS
+                  EXPR kind=Binary line=2 col=21 op=Add
+                    LHS
+                      EXPR kind=Unary line=2 col=18 op=Neg
+                        LHS
+                          EXPR kind=Ident line=2 col=19 name=a
+                    RHS
+                      EXPR kind=Binary line=2 col=29 op=Div
+                        LHS
+                          EXPR kind=Binary line=2 col=25 op=Mul
+                            LHS
+                              EXPR kind=Ident line=2 col=23 name=b
+                            RHS
+                              EXPR kind=Ident line=2 col=27 name=c
+                        RHS
+                          EXPR kind=IntLit line=2 col=31 uval=2
+                RHS
+                  EXPR kind=IntLit line=2 col=35 uval=1
+          STMT kind=Let line=3 col=5 name=y mutable=false
+            TYPE
+              TYPE kind=Named line=3 col=12 name=bool
+            EXPR
+              EXPR kind=Binary line=3 col=47 op=LAnd
+                LHS
+                  EXPR kind=Binary line=3 col=25 op=LAnd
+                    LHS
+                      EXPR kind=Binary line=3 col=21 op=Lt
+                        LHS
+                          EXPR kind=Ident line=3 col=19 name=a
+                        RHS
+                          EXPR kind=Ident line=3 col=23 name=b
+                    RHS
+                      EXPR kind=Binary line=3 col=36 op=LOr
+                        LHS
+                          EXPR kind=Binary line=3 col=31 op=Ge
+                            LHS
+                              EXPR kind=Ident line=3 col=29 name=c
+                            RHS
+                              EXPR kind=IntLit line=3 col=34 uval=0
+                        RHS
+                          EXPR kind=Unary line=3 col=39 op=Not
+                            LHS
+                              EXPR kind=BoolLit line=3 col=40 bval=false
+                RHS
+                  EXPR kind=Binary line=3 col=52 op=Ne
+                    LHS
+                      EXPR kind=Ident line=3 col=50 name=a
+                    RHS
+                      EXPR kind=Ident line=3 col=55 name=b
+          STMT kind=Let line=4 col=5 name=z mutable=false
+            TYPE
+              TYPE kind=Named line=4 col=12 name=u64
+            EXPR
+              EXPR kind=Binary line=4 col=34 op=BitOr
+                LHS
+                  EXPR kind=Binary line=4 col=29 op=Shl
+                    LHS
+                      EXPR kind=Cast line=4 col=21
+                        LHS
+                          EXPR kind=Ident line=4 col=19 name=x
+                        TYPE
+                          TYPE kind=Named line=4 col=24 name=u64
+                    RHS
+                      EXPR kind=IntLit line=4 col=32 uval=2
+                RHS
+                  EXPR kind=Binary line=4 col=44 op=BitXor
+                    LHS
+                      EXPR kind=Binary line=4 col=39 op=BitAnd
+                        LHS
+                          EXPR kind=Ident line=4 col=37 name=a
+                        RHS
+                          EXPR kind=IntLit line=4 col=41 uval=3
+                    RHS
+                      EXPR kind=IntLit line=4 col=46 uval=1
+          STMT kind=Let line=5 col=5 name=q mutable=false
+            TYPE
+              TYPE kind=Named line=5 col=12 name=i64
+            EXPR
+              EXPR kind=Call line=5 col=25
+                LHS
+                  EXPR kind=Ident line=5 col=18 name=id
+                TYPE_ARGS
+                  TYPE kind=Named line=5 col=21 name=i64
+                ARG
+                  EXPR kind=Ident line=5 col=26 name=x
+                ARG name=y
+                  EXPR kind=IntLit line=5 col=32 uval=2
+          STMT kind=Let line=6 col=5 name=m mutable=false
+            TYPE
+              TYPE kind=Named line=6 col=12 name=i64
+            EXPR
+              EXPR kind=Binary line=6 col=34 op=Add
+                LHS
+                  EXPR kind=Binary line=6 col=25 op=Add
+                    LHS
+                      EXPR kind=Member line=6 col=22 name=x
+                        LHS
+                          EXPR kind=Index line=6 col=19
+                            LHS
+                              EXPR kind=Ident line=6 col=18 name=p
+                            RHS
+                              EXPR kind=IntLit line=6 col=20 uval=0
+                    RHS
+                      EXPR kind=Index line=6 col=30
+                        LHS
+                          EXPR kind=Ident line=6 col=27 name=arr
+                        RHS
+                          EXPR kind=IntLit line=6 col=31 uval=1
+                RHS
+                  EXPR kind=Member line=6 col=45 name=len
+                    LHS
+                      EXPR kind=SliceExpr line=6 col=39
+                        LHS
+                          EXPR kind=Ident line=6 col=36 name=arr
+                        RHS
+                          EXPR kind=IntLit line=6 col=40 uval=2
+                        HI
+                          EXPR kind=IntLit line=6 col=43 uval=5
+          STMT kind=Let line=7 col=5 name=w mutable=false
+            TYPE
+              TYPE kind=Named line=7 col=12 name=i64
+            EXPR
+              EXPR kind=Binary line=7 col=32 op=Add
+                LHS
+                  EXPR kind=Sizeof line=7 col=18
+                    TYPE
+                      TYPE kind=Named line=7 col=25 name=Point
+                RHS
+                  EXPR kind=OffsetOf line=7 col=34 field=y
+                    TYPE
+                      TYPE kind=Named line=7 col=44 name=Point
+          STMT kind=Let line=8 col=5 name=v mutable=false
+            TYPE
+              TYPE kind=Named line=8 col=12 name=i64
+            EXPR
+              EXPR kind=Binary line=8 col=28 op=Add
+                LHS
+                  EXPR kind=Sizeof line=8 col=18
+                    TYPE
+                      TYPE kind=Named line=8 col=25 name=x
+                RHS
+                  EXPR kind=Call line=8 col=35
+                    LHS
+                      EXPR kind=Deref line=8 col=31
+                        LHS
+                          EXPR kind=Ident line=8 col=32 name=fp
+                    ARG
+                      EXPR kind=IntLit line=8 col=36 uval=1
+                    ARG
+                      EXPR kind=IntLit line=8 col=39 uval=2
+          STMT kind=Let line=9 col=5 name=pt mutable=false
+            TYPE
+              TYPE kind=Named line=9 col=13 name=Point
+            EXPR
+              EXPR kind=StructLit line=9 col=21 name=Point
+                ARG field=x
+                  EXPR kind=IntLit line=9 col=32 uval=1
+                ARG field=y
+                  EXPR kind=IntLit line=9 col=38 uval=2
+          STMT kind=Let line=10 col=5 name=gp mutable=false
+            TYPE
+              TYPE kind=Named line=10 col=13 name=Pair
+                ARGS
+                  TYPE kind=Named line=10 col=18 name=i64
+                  TYPE kind=Named line=10 col=23 name=u8
+            EXPR
+              EXPR kind=StructLit line=10 col=29 name=Pair
+                TYPE_ARGS
+                  TYPE kind=Named line=10 col=34 name=i64
+                  TYPE kind=Named line=10 col=39 name=u8
+                ARG field=first
+                  EXPR kind=IntLit line=10 col=52 uval=1
+                ARG field=second
+                  EXPR kind=IntLit line=10 col=63 uval=2
+          STMT kind=Let line=11 col=5 name=ar mutable=false
+            TYPE
+              TYPE kind=Array line=11 col=13
+                BASE
+                  TYPE kind=Named line=11 col=14 name=i64
+                SIZE
+                  EXPR kind=IntLit line=11 col=19 uval=3
+            EXPR
+              EXPR kind=ArrayLit line=11 col=24 repeat=false
+                ARG
+                  EXPR kind=IntLit line=11 col=25 uval=1
+                ARG
+                  EXPR kind=IntLit line=11 col=28 uval=2
+                ARG
+                  EXPR kind=IntLit line=11 col=31 uval=3
+          STMT kind=Let line=12 col=5 name=zr mutable=false
+            TYPE
+              TYPE kind=Array line=12 col=13
+                BASE
+                  TYPE kind=Named line=12 col=14 name=i64
+                SIZE
+                  EXPR kind=IntLit line=12 col=19 uval=4
+            EXPR
+              EXPR kind=ArrayLit line=12 col=24 repeat=true
+                LHS
+                  EXPR kind=IntLit line=12 col=25 uval=0
+                RHS
+                  EXPR kind=IntLit line=12 col=28 uval=4
+          STMT kind=Let line=13 col=5 name=addr mutable=false
+            TYPE
+              TYPE kind=Ptr line=13 col=15
+                BASE
+                  TYPE kind=Named line=13 col=16 name=i64
+            EXPR
+              EXPR kind=AddrOf line=13 col=22
+                LHS
+                  EXPR kind=Ident line=13 col=23 name=x
+          STMT kind=Let line=14 col=5 name=dv mutable=false
+            TYPE
+              TYPE kind=Named line=14 col=13 name=i64
+            EXPR
+              EXPR kind=Deref line=14 col=19
+                LHS
+                  EXPR kind=Member line=14 col=21 name=x
+                    LHS
+                      EXPR kind=Ident line=14 col=20 name=p
+          STMT kind=Let line=15 col=5 name=s mutable=false
+            TYPE
+              TYPE kind=Slice line=15 col=12
+                BASE
+                  TYPE kind=Named line=15 col=14 name=i64
+            EXPR
+              EXPR kind=AddrOf line=15 col=20
+                LHS
+                  EXPR kind=Index line=15 col=23
+                    LHS
+                      EXPR kind=Ident line=15 col=21 name=ar
+                    RHS
+                      EXPR kind=IntLit line=15 col=24 uval=0
+          STMT kind=Let line=16 col=5 name=ch mutable=false
+            TYPE
+              TYPE kind=Named line=16 col=13 name=u8
+            EXPR
+              EXPR kind=CharLit line=16 col=18 uval=10
+          STMT kind=Let line=17 col=5 name=st mutable=false
+            TYPE
+              TYPE kind=Ptr line=17 col=13
+                BASE
+                  TYPE kind=Named line=17 col=14 name=u8
+            EXPR
+              EXPR kind=StrLit line=17 col=19 sval="daqn"
+          STMT kind=ExprStmt line=18 col=5
+            EXPR
+              EXPR kind=Assign line=18 col=7 op=Add
+                LHS
+                  EXPR kind=Ident line=18 col=5 name=x
+                RHS
+                  EXPR kind=IntLit line=18 col=10 uval=1
+          STMT kind=ExprStmt line=19 col=5
+            EXPR
+              EXPR kind=Assign line=19 col=9 op=Assign
+                LHS
+                  EXPR kind=Member line=19 col=6 name=x
+                    LHS
+                      EXPR kind=Ident line=19 col=5 name=p
+                RHS
+                  EXPR kind=Ident line=19 col=11 name=x
+          STMT kind=Return line=20 col=5
+            EXPR
+              EXPR kind=Binary line=20 col=90 op=Add
+                LHS
+                  EXPR kind=Binary line=20 col=78 op=Add
+                    LHS
+                      EXPR kind=Binary line=20 col=70 op=Add
+                        LHS
+                          EXPR kind=Binary line=20 col=60 op=Add
+                            LHS
+                              EXPR kind=Binary line=20 col=52 op=Add
+                                LHS
+                                  EXPR kind=Binary line=20 col=44 op=Add
+                                    LHS
+                                      EXPR kind=Binary line=20 col=33 op=Add
+                                        LHS
+                                          EXPR kind=Binary line=20 col=26 op=Add
+                                            LHS
+                                              EXPR kind=Binary line=20 col=22 op=Add
+                                                LHS
+                                                  EXPR kind=Binary line=20 col=18 op=Add
+                                                    LHS
+                                                      EXPR kind=Binary line=20 col=14 op=Add
+                                                        LHS
+                                                          EXPR kind=Ident line=20 col=12 name=q
+                                                        RHS
+                                                          EXPR kind=Ident line=20 col=16 name=m
+                                                    RHS
+                                                      EXPR kind=Ident line=20 col=20 name=w
+                                                RHS
+                                                  EXPR kind=Ident line=20 col=24 name=v
+                                            RHS
+                                              EXPR kind=Member line=20 col=30 name=x
+                                                LHS
+                                                  EXPR kind=Ident line=20 col=28 name=pt
+                                        RHS
+                                          EXPR kind=Member line=20 col=37 name=first
+                                            LHS
+                                              EXPR kind=Ident line=20 col=35 name=gp
+                                    RHS
+                                      EXPR kind=Index line=20 col=48
+                                        LHS
+                                          EXPR kind=Ident line=20 col=46 name=ar
+                                        RHS
+                                          EXPR kind=IntLit line=20 col=49 uval=0
+                                RHS
+                                  EXPR kind=Index line=20 col=56
+                                    LHS
+                                      EXPR kind=Ident line=20 col=54 name=zr
+                                    RHS
+                                      EXPR kind=IntLit line=20 col=57 uval=0
+                            RHS
+                              EXPR kind=Index line=20 col=66
+                                LHS
+                                  EXPR kind=Ident line=20 col=62 name=addr
+                                RHS
+                                  EXPR kind=IntLit line=20 col=67 uval=0
+                        RHS
+                          EXPR kind=Member line=20 col=73 name=len
+                            LHS
+                              EXPR kind=Ident line=20 col=72 name=s
+                    RHS
+                      EXPR kind=Cast line=20 col=83
+                        LHS
+                          EXPR kind=Ident line=20 col=80 name=ch
+                        TYPE
+                          TYPE kind=Named line=20 col=86 name=i64
+                RHS
+                  EXPR kind=Cast line=20 col=98
+                    LHS
+                      EXPR kind=Index line=20 col=94
+                        LHS
+                          EXPR kind=Ident line=20 col=92 name=st
+                        RHS
+                          EXPR kind=IntLit line=20 col=95 uval=0
+                    TYPE
+                      TYPE kind=Named line=20 col=101 name=i64
+== 
+lambdas
+PROGRAM
+  ITEM kind=Func line=1 col=1
+    FUNC name=main extern=false naked=false noinline=false variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=1 col=4
+      RET
+        TYPE kind=Named line=1 col=14 name=i32
+      BODY
+        STMT kind=Block line=1 col=18
+          STMT kind=Let line=2 col=5 name=f mutable=false
+            TYPE
+              TYPE kind=Func line=2 col=12
+                PARAM_TYPE
+                  TYPE kind=Named line=2 col=15 name=i64
+                RET
+                  TYPE kind=Named line=2 col=23 name=i64
+            EXPR
+              EXPR kind=Lambda line=2 col=29 name=__lambda_0
+                FUNC name=__lambda_0 extern=false naked=false noinline=false variadic=false generic=false lambda=true method=false instance=false const_method=false virtual=false override=false defined=true line=2 col=29
+                  PARAM name=x self=false line=2 col=32
+                    TYPE kind=Named line=2 col=35 name=i64
+                  RET
+                    TYPE kind=Named line=2 col=43 name=i64
+                  BODY
+                    STMT kind=Block line=2 col=47
+                      STMT kind=Return line=2 col=49
+                        EXPR
+                          EXPR kind=Binary line=2 col=58 op=Add
+                            LHS
+                              EXPR kind=Ident line=2 col=56 name=x
+                            RHS
+                              EXPR kind=IntLit line=2 col=60 uval=1
+          STMT kind=Let line=3 col=5 name=g mutable=false
+            TYPE
+              TYPE kind=Closure line=3 col=12
+                PARAM_TYPE
+                  TYPE kind=Named line=3 col=20 name=i64
+                PARAM_TYPE
+                  TYPE kind=Named line=3 col=25 name=i64
+                RET
+                  TYPE kind=Named line=3 col=33 name=i64
+            EXPR
+              EXPR kind=Lambda line=3 col=39 name=__lambda_1
+                FUNC name=__lambda_1 extern=false naked=false noinline=false variadic=false generic=false lambda=true method=false instance=false const_method=false virtual=false override=false defined=true line=3 col=39
+                  PARAM name=a self=false line=3 col=42
+                    TYPE kind=Named line=3 col=45 name=i64
+                  PARAM name=b self=false line=3 col=50
+                    TYPE kind=Named line=3 col=53 name=i64
+                  RET
+                    TYPE kind=Named line=3 col=61 name=i64
+                  BODY
+                    STMT kind=Block line=3 col=65
+                      STMT kind=Return line=3 col=67
+                        EXPR
+                          EXPR kind=Binary line=3 col=79 op=Add
+                            LHS
+                              EXPR kind=Call line=3 col=75
+                                LHS
+                                  EXPR kind=Ident line=3 col=74 name=f
+                                ARG
+                                  EXPR kind=Ident line=3 col=76 name=a
+                            RHS
+                              EXPR kind=Ident line=3 col=81 name=b
+          STMT kind=Let line=4 col=5 name=h mutable=false
+            TYPE
+              TYPE kind=Closure line=4 col=12
+                RET
+                  TYPE kind=Named line=4 col=25 name=void
+            EXPR
+              EXPR kind=Lambda line=4 col=32 name=__lambda_2
+                FUNC name=__lambda_2 extern=false naked=false noinline=false variadic=false generic=false lambda=true method=false instance=false const_method=false virtual=false override=false defined=true line=4 col=32
+                  BODY
+                    STMT kind=Block line=4 col=37
+          STMT kind=Return line=5 col=5
+            EXPR
+              EXPR kind=Cast line=5 col=20
+                LHS
+                  EXPR kind=Call line=5 col=13
+                    LHS
+                      EXPR kind=Ident line=5 col=12 name=g
+                    ARG
+                      EXPR kind=IntLit line=5 col=14 uval=2
+                    ARG
+                      EXPR kind=IntLit line=5 col=17 uval=3
+                TYPE
+                  TYPE kind=Named line=5 col=23 name=i32
+== 
+statements_match
+PROGRAM
+  ITEM kind=Func line=1 col=1
+    FUNC name=run extern=false naked=false noinline=false variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=1 col=4
+      PARAM name=n self=false line=1 col=8
+        TYPE kind=Named line=1 col=11 name=i64
+      PARAM name=e self=false line=1 col=16
+        TYPE kind=Named line=1 col=19 name=Expr
+      PARAM name=items self=false line=1 col=25
+        TYPE kind=Slice line=1 col=32
+          BASE
+            TYPE kind=Named line=1 col=34 name=i64
+      RET
+        TYPE kind=Named line=1 col=42 name=i64
+      BODY
+        STMT kind=Block line=1 col=46
+          STMT kind=Let line=2 col=5 name=total mutable=true
+            TYPE
+              TYPE kind=Named line=2 col=20 name=i64
+            EXPR
+              EXPR kind=IntLit line=2 col=26 uval=0
+          STMT kind=Const line=3 col=5 name=LOCAL mutable=false
+            TYPE
+              TYPE kind=Named line=3 col=18 name=i64
+            EXPR
+              EXPR kind=IntLit line=3 col=24 uval=4
+          STMT kind=Let line=4 col=14 name=acc mutable=true pinned=r12
+            TYPE
+              TYPE kind=Named line=4 col=27 name=i64
+            EXPR
+              EXPR kind=IntLit line=4 col=33 uval=0
+          STMT kind=Block line=5 col=5
+            STMT kind=Let line=6 col=9 name=inner mutable=false
+              TYPE
+                TYPE kind=Named line=6 col=20 name=i64
+              EXPR
+                EXPR kind=IntLit line=6 col=26 uval=1
+            STMT kind=ExprStmt line=7 col=9
+              EXPR
+                EXPR kind=Assign line=7 col=15 op=Add
+                  LHS
+                    EXPR kind=Ident line=7 col=9 name=total
+                  RHS
+                    EXPR kind=Ident line=7 col=18 name=inner
+          STMT kind=If line=9 col=5
+            EXPR
+              EXPR kind=Binary line=9 col=10 op=Gt
+                LHS
+                  EXPR kind=Ident line=9 col=8 name=n
+                RHS
+                  EXPR kind=IntLit line=9 col=12 uval=0
+            THEN
+              STMT kind=Block line=9 col=14
+                STMT kind=ExprStmt line=10 col=9
+                  EXPR
+                    EXPR kind=Assign line=10 col=15 op=Add
+                      LHS
+                        EXPR kind=Ident line=10 col=9 name=total
+                      RHS
+                        EXPR kind=IntLit line=10 col=18 uval=1
+            ELSE
+              STMT kind=If line=11 col=12
+                EXPR
+                  EXPR kind=Binary line=11 col=17 op=Lt
+                    LHS
+                      EXPR kind=Ident line=11 col=15 name=n
+                    RHS
+                      EXPR kind=IntLit line=11 col=19 uval=0
+                THEN
+                  STMT kind=Block line=11 col=21
+                    STMT kind=ExprStmt line=12 col=9
+                      EXPR
+                        EXPR kind=Assign line=12 col=15 op=Sub
+                          LHS
+                            EXPR kind=Ident line=12 col=9 name=total
+                          RHS
+                            EXPR kind=IntLit line=12 col=18 uval=1
+                ELSE
+                  STMT kind=Block line=13 col=12
+                    STMT kind=ExprStmt line=14 col=9
+                      EXPR
+                        EXPR kind=Assign line=14 col=15 op=Assign
+                          LHS
+                            EXPR kind=Ident line=14 col=9 name=total
+                          RHS
+                            EXPR kind=IntLit line=14 col=17 uval=0
+          STMT kind=While line=16 col=5
+            EXPR
+              EXPR kind=Binary line=16 col=17 op=Lt
+                LHS
+                  EXPR kind=Ident line=16 col=11 name=total
+                RHS
+                  EXPR kind=IntLit line=16 col=19 uval=10
+            BODY
+              STMT kind=Block line=16 col=22
+                STMT kind=ExprStmt line=17 col=9
+                  EXPR
+                    EXPR kind=Assign line=17 col=15 op=Add
+                      LHS
+                        EXPR kind=Ident line=17 col=9 name=total
+                      RHS
+                        EXPR kind=IntLit line=17 col=18 uval=1
+          STMT kind=Loop line=19 col=5
+            BODY
+              STMT kind=Block line=19 col=10
+                STMT kind=Break line=20 col=9
+                STMT kind=Continue line=21 col=9
+          STMT kind=For line=23 col=5 name=i foreach=false
+            EXPR
+              EXPR kind=IntLit line=23 col=14 uval=0
+            END
+              EXPR kind=Ident line=23 col=17 name=n
+            BODY
+              STMT kind=Block line=23 col=19
+                STMT kind=ExprStmt line=24 col=9
+                  EXPR
+                    EXPR kind=Assign line=24 col=13 op=Add
+                      LHS
+                        EXPR kind=Ident line=24 col=9 name=acc
+                      RHS
+                        EXPR kind=Ident line=24 col=16 name=i
+          STMT kind=For line=26 col=5 name=x foreach=true
+            EXPR
+              EXPR kind=Ident line=26 col=14 name=items
+            BODY
+              STMT kind=Block line=26 col=20
+                STMT kind=If line=27 col=9
+                  EXPR
+                    EXPR kind=Binary line=27 col=14 op=Eq
+                      LHS
+                        EXPR kind=Ident line=27 col=12 name=x
+                      RHS
+                        EXPR kind=IntLit line=27 col=17 uval=0
+                  THEN
+                    STMT kind=Block line=27 col=19
+                      STMT kind=Continue line=27 col=21
+                STMT kind=ExprStmt line=28 col=9
+                  EXPR
+                    EXPR kind=Assign line=28 col=15 op=Add
+                      LHS
+                        EXPR kind=Ident line=28 col=9 name=total
+                      RHS
+                        EXPR kind=Ident line=28 col=18 name=x
+          STMT kind=Defer line=30 col=5
+            EXPR
+              EXPR kind=Call line=30 col=18
+                LHS
+                  EXPR kind=Ident line=30 col=11 name=cleanup
+          STMT kind=StaticAssert line=31 col=5 message="local"
+            EXPR
+              EXPR kind=Binary line=31 col=25 op=Eq
+                LHS
+                  EXPR kind=Ident line=31 col=19 name=LOCAL
+                RHS
+                  EXPR kind=IntLit line=31 col=28 uval=4
+          STMT kind=Asm line=32 col=5 bits=0 text="nop"
+          STMT kind=Asm line=33 col=5 bits=16 text="nop\nnop"
+          STMT kind=Asm line=34 col=5 bits=32 text="nop"
+          STMT kind=Match line=35 col=5
+            EXPR
+              EXPR kind=Ident line=35 col=11 name=n
+            ARM
+              PAT
+                EXPR kind=Unary line=36 col=9 op=Neg
+                  LHS
+                    EXPR kind=IntLit line=36 col=10 uval=5
+              PAT
+                EXPR kind=Unary line=36 col=13 op=Neg
+                  LHS
+                    EXPR kind=IntLit line=36 col=14 uval=6
+              ARM_BODY
+                STMT kind=Block line=36 col=19
+                  STMT kind=ExprStmt line=36 col=21
+                    EXPR
+                      EXPR kind=Assign line=36 col=27 op=Add
+                        LHS
+                          EXPR kind=Ident line=36 col=21 name=total
+                        RHS
+                          EXPR kind=IntLit line=36 col=30 uval=100
+            ARM
+              PAT
+                EXPR kind=IntLit line=37 col=9 uval=0
+              ARM_BODY
+                STMT kind=Block line=37 col=14
+                  STMT kind=Return line=37 col=16
+                    EXPR
+                      EXPR kind=IntLit line=37 col=23 uval=0
+            ARM
+              RANGE
+                LO
+                  EXPR kind=IntLit line=38 col=9 uval=1
+                HI
+                  EXPR kind=IntLit line=38 col=12 uval=10
+              ARM_BODY
+                STMT kind=Block line=38 col=18
+                  STMT kind=ExprStmt line=38 col=20
+                    EXPR
+                      EXPR kind=Assign line=38 col=26 op=Add
+                        LHS
+                          EXPR kind=Ident line=38 col=20 name=total
+                        RHS
+                          EXPR kind=IntLit line=38 col=29 uval=1
+            ELSE_BODY
+              STMT kind=Block line=39 col=17
+                STMT kind=ExprStmt line=39 col=19
+                  EXPR
+                    EXPR kind=Assign line=39 col=25 op=Add
+                      LHS
+                        EXPR kind=Ident line=39 col=19 name=total
+                      RHS
+                        EXPR kind=IntLit line=39 col=28 uval=2
+          STMT kind=Match line=41 col=5
+            EXPR
+              EXPR kind=Ident line=41 col=11 name=e
+            ARM
+              PAT
+                EXPR kind=Call line=42 col=17
+                  LHS
+                    EXPR kind=Member line=42 col=13 name=Int
+                      LHS
+                        EXPR kind=Ident line=42 col=9 name=Expr
+                  ARG
+                    EXPR kind=Ident line=42 col=18 name=x
+              ARM_BODY
+                STMT kind=Block line=42 col=24
+                  STMT kind=ExprStmt line=42 col=26
+                    EXPR
+                      EXPR kind=Assign line=42 col=32 op=Add
+                        LHS
+                          EXPR kind=Ident line=42 col=26 name=total
+                        RHS
+                          EXPR kind=Ident line=42 col=35 name=x
+            ARM
+              PAT
+                EXPR kind=Call line=43 col=18
+                  LHS
+                    EXPR kind=Member line=43 col=13 name=Pair
+                      LHS
+                        EXPR kind=Ident line=43 col=9 name=Expr
+                  ARG
+                    EXPR kind=Ident line=43 col=19 name=a
+                  ARG
+                    EXPR kind=Ident line=43 col=22 name=b
+              ARM_BODY
+                STMT kind=Block line=43 col=28
+                  STMT kind=ExprStmt line=43 col=30
+                    EXPR
+                      EXPR kind=Assign line=43 col=36 op=Add
+                        LHS
+                          EXPR kind=Ident line=43 col=30 name=total
+                        RHS
+                          EXPR kind=Binary line=43 col=41 op=Mul
+                            LHS
+                              EXPR kind=Ident line=43 col=39 name=a
+                            RHS
+                              EXPR kind=Ident line=43 col=43 name=b
+            ARM
+              PAT
+                EXPR kind=Member line=44 col=13 name=Unit
+                  LHS
+                    EXPR kind=Ident line=44 col=9 name=Expr
+              ARM_BODY
+                STMT kind=Block line=44 col=22
+                  STMT kind=ExprStmt line=44 col=24
+                    EXPR
+                      EXPR kind=Assign line=44 col=30 op=Add
+                        LHS
+                          EXPR kind=Ident line=44 col=24 name=total
+                        RHS
+                          EXPR kind=IntLit line=44 col=33 uval=7
+            ARM
+              PAT
+                EXPR kind=Ident line=45 col=9 name=_
+              ARM_BODY
+                STMT kind=Block line=45 col=14
+          STMT kind=Return line=47 col=5
+            EXPR
+              EXPR kind=Ident line=47 col=12 name=total
+== 
+generic_nested
+PROGRAM
+  ITEM kind=Alias line=1 col=1 name=Deep
+    TYPE kind=Named line=1 col=13 name=Vector
+      ARGS
+        TYPE kind=Named line=1 col=20 name=Vector
+          ARGS
+            TYPE kind=Named line=1 col=27 name=i64
+  ITEM kind=Func line=2 col=1
+    FUNC name=make extern=false naked=false noinline=false variadic=false generic=true lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=2 col=4
+      TYPE_PARAMS [T]
+      PARAM name=v self=false line=2 col=12
+        TYPE kind=Named line=2 col=15 name=Vector
+          ARGS
+            TYPE kind=Named line=2 col=22 name=Box
+              ARGS
+                TYPE kind=Named line=2 col=26 name=T
+      RET
+        TYPE kind=Named line=2 col=34 name=Box
+          ARGS
+            TYPE kind=Named line=2 col=38 name=Pair
+              ARGS
+                TYPE kind=Named line=2 col=43 name=T
+                TYPE kind=Named line=2 col=46 name=T
+      BODY
+        STMT kind=Block line=2 col=50
+          STMT kind=Return line=3 col=5
+            EXPR
+              EXPR kind=Call line=3 col=32
+                LHS
+                  EXPR kind=Member line=3 col=27 name=make
+                    LHS
+                      EXPR kind=Ident line=3 col=12 name=Box
+                    TYPE_ARGS
+                      TYPE kind=Named line=3 col=16 name=Pair
+                        ARGS
+                          TYPE kind=Named line=3 col=21 name=T
+                          TYPE kind=Named line=3 col=24 name=T
+                ARG
+                  EXPR kind=StructLit line=3 col=33 name=Pair
+                    TYPE_ARGS
+                      TYPE kind=Named line=3 col=38 name=T
+                      TYPE kind=Named line=3 col=41 name=T
+                    ARG field=first
+                      EXPR kind=Member line=3 col=57 name=value
+                        LHS
+                          EXPR kind=Index line=3 col=54
+                            LHS
+                              EXPR kind=Ident line=3 col=53 name=v
+                            RHS
+                              EXPR kind=IntLit line=3 col=55 uval=0
+                    ARG field=second
+                      EXPR kind=Member line=3 col=77 name=value
+                        LHS
+                          EXPR kind=Index line=3 col=74
+                            LHS
+                              EXPR kind=Ident line=3 col=73 name=v
+                            RHS
+                              EXPR kind=IntLit line=3 col=75 uval=0
+== 
+err_missing_semi
+ERR 3:5 expected ';' after declaration
+== 
+err_unclosed_block
+ERR 3:1 unterminated block
+== 
+err_bad_expr
+ERR 2:16 expected expression
+== 
+err_bad_type
+ERR 1:24 expected type name
+== 
+err_lex
+ERR 1:26 unexpected character '@'
+== 
+err_top_level
+ERR 2:1 expected top-level declaration
+PROGRAM
+  ITEM kind=Func line=1 col=1
+    FUNC name=tiny extern=false naked=false noinline=false variadic=false generic=false lambda=false method=false instance=false const_method=false virtual=false override=false defined=true line=1 col=4
+      RET
+        TYPE kind=Named line=1 col=14 name=i32
+      BODY
+        STMT kind=Block line=1 col=18
+          STMT kind=Return line=1 col=20
+            EXPR
+              EXPR kind=IntLit line=1 col=27 uval=0

@@ -1120,6 +1120,18 @@ void Sema::check_const_init(Expr* e, Type* expected, bool allow_struct_lit) {
             return;
         }
         if (expected->kind == TypeKind::Struct) {
+            if (expected->sdef && expected->sdef->enum_def && expected->sdef->enum_def->is_tagged) {
+                EnumDef* ed = expected->sdef->enum_def;
+                if (!e->edef || e->edef != ed || e->variant < 0) {
+                    fail(e->loc, "global initializer must be a tagged enum constructor of type " + type_name(expected));
+                }
+                EnumDef::Item& item = ed->items[(size_t)e->variant];
+                if (e->args.size() != item.field_tys.size()) {
+                    fail(e->loc, "tagged enum variant has wrong number of payload fields in global initializer");
+                }
+                for (size_t k = 0; k < e->args.size(); k++) check_const_init(e->args[k], item.field_tys[k], true);
+                return;
+            }
             if (expected->sdef && expected->sdef->is_interface) {
                 if (e->kind != ExprKind::InterfaceWrap || !e->lhs) {
                     fail(e->loc, "global interface initializer must be null or the address of a global object");

@@ -1,0 +1,41 @@
+import "std/io.dqn";
+
+enum Expr {
+    Int(i64),
+    Pair(i64, i64),
+    Unit,
+}
+
+type Holder = struct {
+    e: Expr,
+    tag: i64,
+};
+
+let g_int: Expr = Expr.Int(42);
+let g_pair: Expr = Expr.Pair(7, 9);
+let g_unit: Expr = Expr.Unit;
+let g_arr: [Expr; 2] = [Expr.Int(3), Expr.Pair(4, 5)];
+let g_holder: Holder = Holder { e: Expr.Pair(11, 22), tag: 5 };
+
+fn dump(e: Expr) -> void {
+    match e {
+        Expr.Int(x) => { println_i64(x); }
+        Expr.Pair(a, b) => {
+            print_i64(a);
+            print(" ");
+            println_i64(b);
+        }
+        Expr.Unit => { println("unit"); }
+    }
+}
+
+fn main() -> i32 {
+    dump(g_int);
+    dump(g_pair);
+    dump(g_unit);
+    dump(g_arr[0]);
+    dump(g_arr[1]);
+    dump(g_holder.e);
+    println_i64(g_holder.tag);
+    return 0;
+}
