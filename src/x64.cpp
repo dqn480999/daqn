@@ -1291,6 +1291,20 @@ void X64::parse_instruction(const std::string& raw) {
         return;
     }
     if (s[0] == '.') {
+        if (s.compare(0, 4, ".loc") == 0 && (s.size() == 4 || isspace((unsigned char)s[4]))) {
+            const char* p = s.c_str() + 4;
+            while (*p && isspace((unsigned char)*p)) p++;
+            char* end = nullptr;
+            long file = strtol(p, &end, 10);
+            if (end == p) fail(SourceLoc{}, "x64: .loc requires a file index");
+            p = end;
+            while (*p && isspace((unsigned char)*p)) p++;
+            long line = strtol(p, &end, 10);
+            if (end == p) fail(SourceLoc{}, "x64: .loc requires a line number");
+            cur_loc_file = (int)file;
+            cur_loc_line = (int)line;
+            return;
+        }
         if (s == ".code16") { code_bits = 16; return; }
         if (s == ".code32") { code_bits = 32; return; }
         if (s == ".code64") { code_bits = 64; return; }
@@ -1413,6 +1427,7 @@ void X64::parse_instruction(const std::string& raw) {
     size_t sp = s.find_first_of(" \t");
     std::string mn = sp == std::string::npos ? s : s.substr(0, sp);
     std::string rest = sp == std::string::npos ? "" : trim(s.substr(sp + 1));
+    size_t ins_start = (debug && cur == SEC_TEXT) ? sections[cur].data.size() : 0;
     if (mn == "lock") {
         emit8(0xF0);
         size_t sp2 = rest.find_first_of(" \t");
@@ -1430,6 +1445,13 @@ void X64::parse_instruction(const std::string& raw) {
         for (const auto& p : parts) ops.push_back(parse_operand(p));
     }
     encode_ins(*this, mn, ops);
+    if (debug && cur == SEC_TEXT && cur_loc_file >= 0 && sections[cur].data.size() > ins_start) {
+        DebugLineRow row;
+        row.address = (uint64_t)ins_start;
+        row.file = cur_loc_file;
+        row.line = cur_loc_line;
+        debug_lines.push_back(row);
+    }
 }
 
 void X64::assemble(const std::string& text) {
@@ -1647,6 +1669,106 @@ static void elf_pad(std::string& out, size_t align) {
     while (out.size() % align != 0) out.push_back('\0');
 }
 
+static void dbg_uleb(std::string& out, uint64_t v) {
+    do {
+        uint8_t b = (uint8_t)(v & 0x7f);
+        v >>= 7;
+        if (v) b |= 0x80;
+        out.push_back((char)b);
+    } while (v);
+}
+
+static void dbg_sleb(std::string& out, int64_t v) {
+    for (;;) {
+        uint8_t b = (uint8_t)(v & 0x7f);
+        v >>= 7;
+        bool done = (v == 0 && !(b & 0x40)) || (v == -1 && (b & 0x40));
+        if (!done) b |= 0x80;
+        out.push_back((char)b);
+        if (done) break;
+    }
+}
+
+// Build a DWARF v4 .debug_line section for the instruction rows recorded in .text.
+// The address in DW_LNE_set_address is left as zero and pointed at by a
+// relocation against .Ldaqn_text_start (see X64::finalize).
+static std::string build_debug_line(const std::vector<X64::DebugLineRow>& rows, uint64_t text_size, size_t* addr_off) {
+    std::string hdr_rest;
+    hdr_rest.push_back(1);              // minimum_instruction_length
+    hdr_rest.push_back(1);              // maximum_operations_per_instruction (DWARF 4)
+    hdr_rest.push_back(1);              // default_is_stmt
+    hdr_rest.push_back((char)(int8_t)-5); // line_base
+    hdr_rest.push_back(14);             // line_range
+    hdr_rest.push_back(13);             // opcode_base
+    static const uint8_t std_lens[12] = {0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1};
+    for (uint8_t l : std_lens) hdr_rest.push_back((char)l);
+    hdr_rest.push_back('\0');           // empty include_directories
+    for (const auto& f : g_files) {
+        hdr_rest += f.path;
+        hdr_rest.push_back('\0');
+        dbg_uleb(hdr_rest, 0);          // directory index
+        dbg_uleb(hdr_rest, 0);          // mtime
+        dbg_uleb(hdr_rest, 0);          // size
+    }
+    hdr_rest.push_back('\0');           // end of file_names
+
+    std::string prog;
+    prog.push_back('\0');               // extended opcode
+    dbg_uleb(prog, 9);
+    prog.push_back(2);                  // DW_LNE_set_address
+    size_t addr_rel = prog.size();
+    prog.append(8, '\0');
+
+    uint64_t cur_addr = 0;
+    int cur_file = 1;
+    int64_t cur_line = 1;
+    int last_file = -1;
+    int64_t last_line = -1;
+    for (const auto& row : rows) {
+        int f = row.file + 1;
+        int64_t l = row.line;
+        if (f == last_file && l == last_line) continue;
+        if (row.address > cur_addr) {
+            prog.push_back(2);          // DW_LNS_advance_pc
+            dbg_uleb(prog, row.address - cur_addr);
+            cur_addr = row.address;
+        } else if (row.address < cur_addr) {
+            continue;
+        }
+        if (f != cur_file) {
+            prog.push_back(4);          // DW_LNS_set_file
+            dbg_uleb(prog, (uint64_t)f);
+            cur_file = f;
+        }
+        if (l != cur_line) {
+            prog.push_back(3);          // DW_LNS_advance_line
+            dbg_sleb(prog, l - cur_line);
+            cur_line = l;
+        }
+        prog.push_back(1);              // DW_LNS_copy
+        last_file = f;
+        last_line = l;
+    }
+    if (text_size > cur_addr) {
+        prog.push_back(2);              // DW_LNS_advance_pc
+        dbg_uleb(prog, text_size - cur_addr);
+    }
+    prog.push_back('\0');               // DW_LNE_end_sequence
+    prog.push_back(1);
+    prog.push_back(1);
+
+    std::string hdr;
+    elf_write16(hdr, 4);                // version
+    elf_write32(hdr, (uint32_t)hdr_rest.size()); // header_length
+    hdr += hdr_rest;
+    std::string out;
+    elf_write32(out, (uint32_t)(hdr.size() + prog.size())); // unit_length
+    out += hdr;
+    *addr_off = out.size() + addr_rel;
+    out += prog;
+    return out;
+}
+
 std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool multiboot1) {
     if (flat_bin) return build_flat(*this, base);
     struct SymRec {
@@ -1689,6 +1811,21 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
             if (r.global) r.global = true;
         }
     }
+    bool has_debug = debug && !debug_lines.empty();
+    std::string debug_line_data;
+    size_t debug_addr_off = 0;
+    if (has_debug) {
+        debug_line_data = build_debug_line(debug_lines, sections[SEC_TEXT].data.size(), &debug_addr_off);
+        if (!syms.count(".Ldaqn_text_start")) {
+            SymRec r;
+            r.name = ".Ldaqn_text_start";
+            r.defined = true;
+            r.section = SEC_TEXT;
+            r.value = 0;
+            r.type = 0;
+            syms[".Ldaqn_text_start"] = r;
+        }
+    }
     std::vector<SymRec*> locals_order;
     std::vector<SymRec*> globals_order;
     for (auto& kv : syms) {
@@ -1701,6 +1838,13 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
     uint32_t idx = 1;
     for (auto* s : all) s->index = idx++;
     uint32_t first_global = 1 + (uint32_t)locals_order.size();
+    std::string debug_rela_data;
+    if (has_debug) {
+        elf_write64(debug_rela_data, (uint64_t)debug_addr_off);
+        uint64_t info = ((uint64_t)syms[".Ldaqn_text_start"].index << 32) | 1u; // R_X86_64_64
+        elf_write64(debug_rela_data, info);
+        elf_write64(debug_rela_data, 0);
+    }
 
     struct Rel { uint64_t offset; std::string symbol; int type; int64_t addend; };
     std::vector<std::vector<Rel>> relocs(sections.size());
@@ -1770,7 +1914,15 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
         ".rela.text", ".rela.rodata", ".rela.data.rel.ro", ".rela.data",
         ".symtab", ".strtab", ".shstrtab", ".note.GNU-stack"
     };
-    enum { S_NULL = 0, S_TEXT = 1, S_RODATA = 2, S_RELRO = 3, S_DATA = 4, S_BSS = 5, S_RELA_TEXT = 6, S_RELA_RODATA = 7, S_RELA_RELRO = 8, S_RELA_DATA = 9, S_SYMTAB = 10, S_STRTAB = 11, S_SHSTRTAB = 12, S_NOTE = 13, S_COUNT = 14 };
+    enum { S_NULL = 0, S_TEXT = 1, S_RODATA = 2, S_RELRO = 3, S_DATA = 4, S_BSS = 5, S_RELA_TEXT = 6, S_RELA_RODATA = 7, S_RELA_RELRO = 8, S_RELA_DATA = 9, S_SYMTAB = 10, S_STRTAB = 11, S_SHSTRTAB = 12, S_NOTE = 13 };
+    int S_DEBUG_LINE = -1, S_RELA_DEBUG_LINE = -1, S_COUNT = 14;
+    if (has_debug) {
+        sec_names.push_back(".debug_line");
+        sec_names.push_back(".rela.debug_line");
+        S_DEBUG_LINE = 14;
+        S_RELA_DEBUG_LINE = 15;
+        S_COUNT = 16;
+    }
     static const int RELA_OF_SEC[4] = {S_RELA_TEXT, S_RELA_RODATA, S_RELA_RELRO, S_RELA_DATA};
 
     std::string rela_data[4];
@@ -1801,7 +1953,7 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
 
     std::string shstrtab;
     shstrtab.push_back('\0');
-    uint32_t name_off[S_COUNT] = {0};
+    std::vector<uint32_t> name_off(S_COUNT, 0);
     for (int i = 1; i < S_COUNT; i++) {
         name_off[i] = (uint32_t)shstrtab.size();
         shstrtab += sec_names[i];
@@ -1811,8 +1963,8 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
     if (standalone) return build_standalone(*this, base, multiboot1);
     std::string out;
     out.append(64, '\0');
-    uint64_t off[14] = {0};
-    uint64_t size[14] = {0};
+    std::vector<uint64_t> off(S_COUNT, 0);
+    std::vector<uint64_t> size(S_COUNT, 0);
     auto place = [&](int sidx, const std::string& data, size_t align) {
         elf_pad(out, align);
         off[sidx] = out.size();
@@ -1831,6 +1983,10 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
     place(S_STRTAB, strtab, 1);
     place(S_SHSTRTAB, shstrtab, 1);
     place(S_NOTE, "", 1);
+    if (has_debug) {
+        place(S_DEBUG_LINE, debug_line_data, 1);
+        place(S_RELA_DEBUG_LINE, debug_rela_data, 8);
+    }
     elf_pad(out, 8);
     uint64_t shoff = out.size();
 
@@ -1862,6 +2018,10 @@ std::string X64::finalize(bool standalone, uint64_t base, bool flat_bin, bool mu
     sh[S_STRTAB] = {name_off[S_STRTAB], 3, 0, 0, off[S_STRTAB], size[S_STRTAB], 0, 0, 1, 0};
     sh[S_SHSTRTAB] = {name_off[S_SHSTRTAB], 3, 0, 0, off[S_SHSTRTAB], size[S_SHSTRTAB], 0, 0, 1, 0};
     sh[S_NOTE] = {name_off[S_NOTE], 1, 0, 0, off[S_NOTE], 0, 0, 0, 1, 0};
+    if (has_debug) {
+        sh[S_DEBUG_LINE] = {name_off[S_DEBUG_LINE], 1, 0, 0, off[S_DEBUG_LINE], size[S_DEBUG_LINE], 0, 0, 1, 0};
+        sh[S_RELA_DEBUG_LINE] = {name_off[S_RELA_DEBUG_LINE], 4, 0x40, 0, off[S_RELA_DEBUG_LINE], size[S_RELA_DEBUG_LINE], (uint32_t)S_SYMTAB, (uint32_t)S_DEBUG_LINE, 8, 24};
+    }
 
     std::string ehdr;
     ehdr.push_back(0x7f); ehdr.push_back('E'); ehdr.push_back('L'); ehdr.push_back('F');

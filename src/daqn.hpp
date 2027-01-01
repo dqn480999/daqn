@@ -691,6 +691,15 @@ public:
     std::map<std::string, LabelInfo> labels;
     int cur = SEC_TEXT;
     uint64_t nobits_size = 0;
+    struct DebugLineRow {
+        uint64_t address = 0;
+        int file = -1;
+        int line = 1;
+    };
+    bool debug = false;
+    std::vector<DebugLineRow> debug_lines;
+    int cur_loc_file = -1;
+    int cur_loc_line = 1;
 
     X64();
     void select(int sec);
@@ -737,6 +746,9 @@ struct Codegen {
     int cs_temp_depth = 0;
     bool cur_leaf = false;
     bool protect = false;
+    bool debug = false;
+    int cur_debug_file = -1;
+    int cur_debug_line = -1;
     bool protect_strings = false;
     std::unordered_map<std::string, std::string> name_syms;
     std::string protect_init_label;
@@ -763,7 +775,8 @@ struct Codegen {
     std::vector<size_t> loop_defer_depth;
     bool cur_can_tco = true;
 
-    explicit Codegen(Program& prog, bool freestanding, uint64_t base = 0x400000, bool flat_bin = false, bool multiboot1 = false, bool protect = false) : prog(prog), freestanding(freestanding), flat_bin(flat_bin), multiboot1(multiboot1), image_base(base), protect(protect) {}
+    explicit Codegen(Program& prog, bool freestanding, uint64_t base = 0x400000, bool flat_bin = false, bool multiboot1 = false, bool protect = false, bool debug = false) : prog(prog), freestanding(freestanding), flat_bin(flat_bin), multiboot1(multiboot1), image_base(base), protect(protect), debug(debug) { x64.debug = debug; }
+    void emit_loc(SourceLoc loc);
     std::string run();
     void gen_program();
     void gen_func(Func* f);

@@ -1,0 +1,17 @@
+extern fn puts(s: *u8) -> i32;
+
+fn helper(x: i64) -> i64 {
+    let y: i64 = x * 3 + 1;
+    if y > 100 {
+        return 100;
+    }
+    return y;
+}
+
+fn main() -> i32 {
+    let v: i64 = helper(4);
+    if v == 13 {
+        puts("debug ok");
+    }
+    return 0;
+}

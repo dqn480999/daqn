@@ -1,0 +1,7 @@
+fn test_ok() -> i32 {
+    return 0;
+}
+
+fn test_broken() -> i32 {
+    return 7;
+}
