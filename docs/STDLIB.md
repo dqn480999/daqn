@@ -129,6 +129,33 @@ class Vec {
 Границы в `get`, `set`, `pop` не проверяются. После `free` объект нельзя
 использовать без повторной инициализации.
 
+### Обобщённый `Vector<T>`
+
+```daqn
+class Vector<T> {
+    fn new() -> Vector<T>;
+    fn with_capacity(cap: i64) -> Vector<T>;
+    fn reserve(self, need: i64) -> void;
+    fn push(self, value: T) -> void;
+    fn pop(self) -> T;
+    fn get(self, index: i64) -> T;
+    fn set(self, index: i64, value: T) -> void;
+    fn size(self) const -> i64;
+    fn capacity(self) const -> i64;
+    fn clear(self) -> void;
+    fn reverse(self) -> void;
+    fn insert(self, index: i64, value: T) -> void;
+    fn remove(self, index: i64) -> T;
+    fn data_ptr(self) -> *T;
+    fn slice(self, lo: i64, hi: i64) -> []T;
+    fn free(self) -> void;
+}
+```
+
+`Vector<T>` хранит элементы через `sizeof(T)` и `memcpy`/`memmove`, поэтому
+работает с `i64`, указателями, структурами и классами. Границы индексов не
+проверяются. `pop` на пустом векторе возвращает нулевое значение `T`.
+
 ## std/bytes.dqn
 
 Класс `ByteBuf`: расширяемый буфер байтов.
@@ -272,6 +299,19 @@ fn sum<T>(s: []T) -> T;
 возвращает число обработанных элементов. `sort` использует сортировку
 вставками. `sum` инициализирует аккумулятор нулём, приведённым к `T`.
 
+Дополнительные обобщённые функции для срезов `[]T`:
+
+```daqn
+fn filter<T>(input: []T, output: []T, pred: fn(T) -> bool) -> i64;
+fn fold<T, U>(input: []T, init: U, f: fn(U, T) -> U) -> U;
+fn each<T>(input: []T, f: fn(T) -> void) -> void;
+fn any<T>(input: []T, pred: fn(T) -> bool) -> bool;
+fn all<T>(input: []T, pred: fn(T) -> bool) -> bool;
+```
+
+`filter` возвращает число записанных элементов; `fold` накапливает значение
+произвольного типа `U`; `any`/`all` используют короткое замыкание.
+
 ## std/func.dqn
 
 Функции высшего порядка для `[]i64`.
@@ -315,6 +355,30 @@ class HashMap {
 существующего ключа обновлено. `get` записывает значение в `out` и возвращает
 `true` при наличии ключа. `remove` возвращает `true`, если ключ был удалён.
 Таблица автоматически растёт при заполнении.
+
+### Обобщённая таблица `Table<K, V>`
+
+```daqn
+class Table<K, V> {
+    fn new(hash_fn: fn(K) -> u64, eq_fn: fn(K, K) -> bool) -> Table<K, V>;
+    fn with_capacity(cap: u64, hash_fn: fn(K) -> u64, eq_fn: fn(K, K) -> bool) -> Table<K, V>;
+    fn put(self, key: K, value: V) -> bool;
+    fn has(self, key: K) -> bool;
+    fn get(self, key: K, out: *V) -> bool;
+    fn get_or(self, key: K, fallback: V) -> V;
+    fn remove(self, key: K) -> bool;
+    fn size(self) const -> u64;
+    fn capacity(self) const -> u64;
+    fn clear(self) -> void;
+    fn free(self) -> void;
+}
+```
+
+Открытая адресация с tombstones и ростом при заполнении 3/4. Ключи и
+значения копируются через `sizeof(K)`/`sizeof(V)` и `memcpy`, поэтому
+поддерживаются агрегатные ключи и значения. `put` возвращает `true` для нового
+ключа и `false` при обновлении существующего. Требуются корректные `hash_fn` и
+`eq_fn`.
 
 ## std/rand.dqn
 
@@ -906,4 +970,44 @@ fn json_stringify(v: *Json, out: *StrBuf) -> void;
 сохраняются в списке, а `json_get`/`json_object_set` работают с первым
 совпадением. Дробные и экспоненциальные числа, а также `\u0000` и одиночные
 суррогаты отклоняются как ошибка.
+
+
+## std/string.dqn
+
+Класс `String`: владеющая строка с буфером `*u8`, длиной и ёмкостью, всегда
+завершённым нулём.
+
+```daqn
+class String {
+    fn new() -> String;
+    fn with_capacity(cap: u64) -> String;
+    fn from_cstr(s: *u8) -> String;
+    fn dup(self) const -> String;
+    fn len(self) const -> u64;
+    fn capacity(self) const -> u64;
+    fn cstr(self) const -> *u8;
+    fn is_empty(self) const -> bool;
+    fn push_byte(self, b: u8) -> void;
+    fn push_str(self, s: *u8) -> void;
+    fn append(self, other: *String) -> void;
+    fn concat(self, other: *String) -> String;
+    fn clear(self) -> void;
+    fn reserve(self, extra: u64) -> void;
+    fn free(self) -> void;
+    fn slice(self, lo: u64, hi: u64) const -> []u8;
+    fn find(self, needle: *u8) const -> i64;
+    fn starts_with(self, prefix: *u8) const -> bool;
+    fn eq_cstr(self, s: *u8) const -> bool;
+    fn to_i64(self) const -> i64;
+    fn set(self, s: *u8) -> void;
+}
+```
+
+`cap` включает завершающий ноль. `dup` создаёт независимую копию; `append`
+корректно обрабатывает `other == self` через временную копию. `slice`
+возвращает срез в буфер строки (становится висячим после изменения или
+`free`), границы обрезаются по длине. `to_i64` использует `parse_i64`:
+нечисловая строка даёт `0`, переполнение не проверяется. Значение `String`
+можно копировать, но буфер разделяется, поэтому освобождать нужно один раз;
+для независимой копии используйте `dup`.
 

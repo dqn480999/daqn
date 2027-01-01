@@ -1,0 +1,34 @@
+import "std/io.dqn";
+
+interface Named {
+    fn name(self) const -> *u8;
+}
+
+class A : Named {
+    tag: i64,
+    fn name(self) const -> *u8 { return "alpha"; }
+}
+
+class B : Named {
+    fn name(self) const -> *u8 { return "beta"; }
+}
+
+fn take(n: Named) -> *u8 {
+    return n.name();
+}
+
+fn main() -> i32 {
+    let mut a: A = A { tag: 1 };
+    let mut b: B = B {};
+    let n1: Named = &a as Named;
+    let n2: Named = &b as Named;
+    let n3: Named = null as Named;
+    println(n1.name());
+    println(n2.name());
+    println(take(&a as Named));
+    println(take(&b as Named));
+    let arr: [Named; 2] = [&a as Named, &b as Named];
+    println(arr[0].name());
+    println(arr[1].name());
+    return 0;
+}

@@ -92,3 +92,121 @@ class Vec {
         self.cap = 0;
     }
 }
+
+class Vector<T> {
+    data: *T,
+    len: i64,
+    cap: i64,
+
+    fn new() -> Vector<T> {
+        return Vector<T> { data: null, len: 0, cap: 0 };
+    }
+
+    fn with_capacity(cap: i64) -> Vector<T> {
+        let mut c: i64 = cap;
+        if c < 0 {
+            c = 0;
+        }
+        let d: *T = malloc((c as u64) * sizeof(T)) as *T;
+        return Vector<T> { data: d, len: 0, cap: c };
+    }
+
+    fn reserve(self, need: i64) -> void {
+        if need <= self.cap {
+            return;
+        }
+        let mut ncap: i64 = self.cap;
+        if ncap < 4 {
+            ncap = 4;
+        }
+        while ncap < need {
+            ncap = ncap * 2;
+        }
+        self.data = realloc(self.data as *u8, (ncap as u64) * sizeof(T)) as *T;
+        self.cap = ncap;
+    }
+
+    fn push(self, value: T) -> void {
+        self.reserve(self.len + 1);
+        memcpy((self.data + self.len) as *u8, (&value) as *u8, sizeof(T));
+        self.len += 1;
+    }
+
+    fn pop(self) -> T {
+        if self.len == 0 {
+            let z: *T = calloc(1, sizeof(T)) as *T;
+            let r: T = *z;
+            free(z as *u8);
+            return r;
+        }
+        self.len -= 1;
+        return *(self.data + self.len);
+    }
+
+    fn get(self, index: i64) -> T {
+        return *(self.data + index);
+    }
+
+    fn set(self, index: i64, value: T) -> void {
+        memcpy((self.data + index) as *u8, (&value) as *u8, sizeof(T));
+    }
+
+    fn size(self) const -> i64 {
+        return self.len;
+    }
+
+    fn capacity(self) const -> i64 {
+        return self.cap;
+    }
+
+    fn clear(self) -> void {
+        self.len = 0;
+    }
+
+    fn reverse(self) -> void {
+        let mut i: i64 = 0;
+        let mut j: i64 = self.len - 1;
+        while i < j {
+            let mut t: T = *(self.data + i);
+            memmove((self.data + i) as *u8, (self.data + j) as *u8, sizeof(T));
+            memcpy((self.data + j) as *u8, (&t) as *u8, sizeof(T));
+            i += 1;
+            j -= 1;
+        }
+    }
+
+    fn insert(self, index: i64, value: T) -> void {
+        self.reserve(self.len + 1);
+        if index < self.len {
+            memmove((self.data + index + 1) as *u8, (self.data + index) as *u8, ((self.len - index) as u64) * sizeof(T));
+        }
+        memcpy((self.data + index) as *u8, (&value) as *u8, sizeof(T));
+        self.len += 1;
+    }
+
+    fn remove(self, index: i64) -> T {
+        let r: T = *(self.data + index);
+        if index + 1 < self.len {
+            memmove((self.data + index) as *u8, (self.data + index + 1) as *u8, ((self.len - index - 1) as u64) * sizeof(T));
+        }
+        self.len -= 1;
+        return r;
+    }
+
+    fn data_ptr(self) -> *T {
+        return self.data;
+    }
+
+    fn slice(self, lo: i64, hi: i64) -> []T {
+        return self.data[lo..hi];
+    }
+
+    fn free(self) -> void {
+        if self.data != null {
+            free(self.data as *u8);
+        }
+        self.data = null;
+        self.len = 0;
+        self.cap = 0;
+    }
+}

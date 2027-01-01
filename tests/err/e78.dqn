@@ -1,0 +1,13 @@
+interface Named {
+    fn name(self) const -> *u8;
+}
+
+class A {
+    fn name(self) const -> *u8 { return "a"; }
+}
+
+fn main() -> i32 {
+    let mut a: A = A {};
+    let n: Named = &a as Named;
+    return 0;
+}

@@ -126,3 +126,48 @@ fn sum<T>(s: []T) -> T {
     }
     return acc;
 }
+
+fn filter<T>(input: []T, output: []T, pred: fn(T) -> bool) -> i64 {
+    let mut n: i64 = 0;
+    for i in 0..input.len {
+        if pred(input[i]) {
+            if n < output.len {
+                output[n] = input[i];
+            }
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn fold<T, U>(input: []T, init: U, f: fn(U, T) -> U) -> U {
+    let mut acc: U = init;
+    for i in 0..input.len {
+        acc = f(acc, input[i]);
+    }
+    return acc;
+}
+
+fn each<T>(input: []T, f: fn(T) -> void) -> void {
+    for i in 0..input.len {
+        f(input[i]);
+    }
+}
+
+fn any<T>(input: []T, pred: fn(T) -> bool) -> bool {
+    for i in 0..input.len {
+        if pred(input[i]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn all<T>(input: []T, pred: fn(T) -> bool) -> bool {
+    for i in 0..input.len {
+        if !pred(input[i]) {
+            return false;
+        }
+    }
+    return true;
+}

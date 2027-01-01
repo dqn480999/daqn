@@ -1,0 +1,172 @@
+import "std/io.dqn";
+import "std/vec.dqn";
+import "std/generic.dqn";
+
+type Point = struct {
+    x: i64,
+    y: i64,
+};
+
+let mut g_each_sum: i64 = 0;
+
+fn main() -> i32 {
+    let mut v: Vector<i64> = Vector<i64>.new();
+    println_i64(v.size() * 100 + v.capacity());
+    for i in 0..8 {
+        v.push(i * i);
+    }
+    println_i64(v.size());
+    println_i64(v.capacity());
+    println_i64(v.get(5));
+    v.set(0, 100);
+    v.push(64);
+    println_i64(v.size());
+    println_i64(v.capacity());
+    v.reverse();
+    for i in 0..v.size() {
+        print_i64(v.get(i));
+        print(" ");
+    }
+    println("");
+    let sl: []i64 = v.slice(1, 4);
+    for i in 0..sl.len {
+        print_i64(sl[i]);
+        print(" ");
+    }
+    println("");
+    v.insert(2, 777);
+    println_i64(v.size());
+    println_i64(v.remove(0));
+    println_i64(v.remove(4));
+    v.insert(0, 5);
+    v.insert(v.size(), 999);
+    for i in 0..v.size() {
+        print_i64(v.get(i));
+        print(" ");
+    }
+    println("");
+    let p: *i64 = v.data_ptr();
+    println_i64(*p);
+    println_i64(*(p + 1));
+    println_i64(*(p + v.size() - 1));
+    println_i64(v.pop());
+    v.clear();
+    println_i64(v.size());
+    println_i64(v.capacity());
+    v.push(42);
+    println_i64(v.get(0));
+    v.free();
+    println_i64(v.size() * 100 + v.capacity());
+
+    let mut w: Vector<i64> = Vector<i64>.with_capacity(3);
+    println_i64(w.capacity());
+    w.push(10);
+    w.push(20);
+    w.push(30);
+    println_i64(w.size());
+    println_i64(w.capacity());
+    w.reserve(100);
+    println_i64(w.capacity());
+    w.push(40);
+    println_i64(w.get(3));
+    w.free();
+
+    let mut e: Vector<i64> = Vector<i64>.new();
+    println_i64(e.pop());
+    e.free();
+
+    let mut pts: Vector<Point> = Vector<Point>.new();
+    pts.push(Point { x: 1, y: 2 });
+    pts.push(Point { x: 3, y: 4 });
+    pts.push(Point { x: 5, y: 6 });
+    println_i64(pts.size());
+    println_i64(pts.get(1).x * 10 + pts.get(1).y);
+    pts.set(1, Point { x: 30, y: 40 });
+    pts.insert(1, Point { x: 7, y: 8 });
+    pts.reverse();
+    for i in 0..pts.size() {
+        print_i64(pts.get(i).x);
+        print(",");
+        print_i64(pts.get(i).y);
+        print(" ");
+    }
+    println("");
+    let rem: Point = pts.remove(1);
+    println_i64(rem.x * 100 + rem.y);
+    let psl: []Point = pts.slice(0, 2);
+    println_i64(psl.len);
+    println_i64(psl[0].x + psl[1].y);
+    let hp: *Point = pts.data_ptr();
+    println_i64(hp.x);
+    println_i64((*(hp + 1)).y);
+    let lastp: Point = pts.pop();
+    println_i64(lastp.x);
+    println_i64(pts.size());
+    pts.free();
+    let mut ep: Vector<Point> = Vector<Point>.new();
+    let zp: Point = ep.pop();
+    println_i64(zp.x + zp.y);
+    ep.free();
+
+    let mut ss: Vector<*u8> = Vector<*u8>.with_capacity(2);
+    ss.push("alpha");
+    ss.push("beta");
+    ss.push("gamma");
+    println_i64(ss.size());
+    println_i64(ss.capacity());
+    println(ss.get(1));
+    ss.set(2, "delta");
+    ss.reverse();
+    for i in 0..ss.size() {
+        println(ss.get(i));
+    }
+    let ssl: []*u8 = ss.slice(1, 3);
+    println(ssl[0]);
+    println_i64(ssl.len);
+    let popped: *u8 = ss.pop();
+    println(popped);
+    let removed: *u8 = ss.remove(0);
+    println(removed);
+    println_i64(ss.size());
+    ss.free();
+
+    let mut arr: [i64; 6] = [1, 2, 3, 4, 5, 6];
+    let mut evens: [i64; 6] = [0; 6];
+    let n: i64 = filter(arr[0..6], evens[0..6], fn(x: i64) -> bool { return x % 2 == 0; });
+    println_i64(n);
+    for i in 0..n {
+        print_i64(evens[i]);
+        print(" ");
+    }
+    println("");
+    let total: i64 = fold(arr[0..6], 0, fn(acc: i64, x: i64) -> i64 { return acc + x; });
+    println_i64(total);
+    let prod: i64 = fold(arr[0..6], 1, fn(acc: i64, x: i64) -> i64 { return acc * x; });
+    println_i64(prod);
+    let half: f64 = fold(arr[0..6], 0.0, fn(acc: f64, x: i64) -> f64 { return acc + x as f64 * 0.5; });
+    println_f64(half);
+    each(arr[0..6], fn(x: i64) -> void { g_each_sum += x; });
+    println_i64(g_each_sum);
+    println_i64(any(arr[0..6], fn(x: i64) -> bool { return x % 2 == 0; }) as i64);
+    println_i64(any(arr[0..6], fn(x: i64) -> bool { return x > 10; }) as i64);
+    println_i64(all(arr[0..6], fn(x: i64) -> bool { return x > 0; }) as i64);
+    println_i64(all(arr[0..6], fn(x: i64) -> bool { return x % 2 == 0; }) as i64);
+
+    let mut grid: [Point; 4] = [Point { x: 0, y: 0 }; 4];
+    let mut big: [Point; 4] = [Point { x: 0, y: 0 }; 4];
+    for i in 0..4 {
+        grid[i] = Point { x: (i + 1) * 2, y: (i + 1) * 3 };
+    }
+    let np: i64 = filter(grid[0..4], big[0..4], fn(p: Point) -> bool { return p.x > 4; });
+    println_i64(np);
+    for i in 0..np {
+        print_i64(big[i].x);
+        print(",");
+        print_i64(big[i].y);
+        print(" ");
+    }
+    println("");
+    let sumx: i64 = fold(grid[0..4], 0, fn(acc: i64, p: Point) -> i64 { return acc + p.x; });
+    println_i64(sumx);
+    return 0;
+}

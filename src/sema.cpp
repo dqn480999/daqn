@@ -430,6 +430,8 @@ Func* Sema::instantiate_generic_method(StructDef* sd, Func* genm, std::unordered
     f->ret_tn = genm->ret_tn;
     f->ret = f->ret_tn ? resolve_type(f->ret_tn) : ty_void();
     f->ret_agg = type_is_aggregate(f->ret);
+    f->has_agg_param = false;
+    for (const auto& p : f->params) if (type_is_aggregate(p.ty)) f->has_agg_param = true;
     f->body = clone_stmt(genm->body);
     inst_cache[sname] = f;
     prog.func_map[f->name] = f;
@@ -536,6 +538,8 @@ Func* Sema::instantiate_class_method(StructDef* inst, const std::string& mname) 
     f->ret_tn = genm->ret_tn;
     f->ret = f->ret_tn ? resolve_type(f->ret_tn) : ty_void();
     f->ret_agg = type_is_aggregate(f->ret);
+    f->has_agg_param = false;
+    for (const auto& p : f->params) if (type_is_aggregate(p.ty)) f->has_agg_param = true;
     f->body = clone_stmt(genm->body);
     inst->methods[mname] = f;
     prog.func_map[f->name] = f;
@@ -1250,6 +1254,28 @@ void Sema::check_binary(Expr* e) {
 void Sema::check_cast(Expr* e) {
     Type* target = resolve_type(e->type_node);
     if (target->kind == TypeKind::Void) fail(e->loc, "cannot cast to void");
+    if (target->kind == TypeKind::Struct && target->sdef && target->sdef->is_interface) {
+        Type* src = check_expr_raw(e->lhs);
+        if (src->kind == TypeKind::Null) {
+            e->kind = ExprKind::InterfaceWrap;
+            e->ty = target;
+            e->sdef = target->sdef;
+            e->type_node = nullptr;
+            return;
+        }
+        if (src->kind == TypeKind::Ptr && src->base && src->base->kind == TypeKind::Struct && src->base->sdef && src->base->sdef->is_class) {
+            StructDef* cls = src->base->sdef;
+            if (!class_implements(cls, target->sdef)) {
+                fail(e->loc, "class '" + cls->name + "' does not implement interface '" + target->sdef->name + "'");
+            }
+            e->kind = ExprKind::InterfaceWrap;
+            e->ty = target;
+            e->sdef = target->sdef;
+            e->type_node = nullptr;
+            return;
+        }
+        fail(e->loc, "cannot cast " + type_name(src) + " to interface '" + target->sdef->name + "'");
+    }
     if (type_is_aggregate(target)) fail(e->loc, "cannot cast to aggregate type " + type_name(target));
     Type* src = check_expr_raw(e->lhs);
     Expr* s = e->lhs;

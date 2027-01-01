@@ -4,7 +4,7 @@
 Компилятор написан на C++17, не использует внешний ассемблер и сам
 генерирует машинный код и ELF64-объекты.
 
-Версия: 0.42.0.
+Версия: 0.43.0.
 
 ## Документация
 
@@ -27,7 +27,11 @@
   `Pair<A, B>`, рекурсивные `Node<T>` через указатель).
 - Генерики классов: поля и методы с параметрами-типами (`class Box<T>`,
   `Pair<A, B>`, `Counter<T>`), ассоциированные функции `Box<i64>.new(...)`,
-  ленивая инстанциация методов, weak-символы для методов-инстансов.
+  ленивая инстанциация методов, weak-символы для методов-инстансов. Корректная
+  передача агрегатных параметров `T` в методах и возврат агрегатов.
+- Обобщённые коллекции и строка в стандартной библиотеке: `Vector<T>` в
+  `std/vec.dqn`, `Table<K, V>` в `std/hash.dqn`, владеющая `String` в
+  `std/string.dqn`, обобщённые `filter`/`fold`/`each`/`any`/`all`.
 - Генерик-методы с собственными параметрами-типами (`fn map<U>(...)`),
   вывод типовых аргументов методов, генерик-псевдонимы типов
   (`type PairOf<T> = Pair<T, T>;`) и значения по умолчанию в генерик-функциях
@@ -42,7 +46,8 @@
   интерфейса и динамической диспетчеризацией через таблицу интерфейса.
   Абстрактные виртуальные методы (`virtual fn f(...);`) и абстрактные классы:
   экземпляр абстрактного класса создать нельзя, наследник обязан реализовать
-  все методы. Пустые структуры и классы.
+  все методы. Явное приведение `&obj as Interface` и `null as Interface`.
+  Пустые структуры и классы.
 - Именованные аргументы при вызове функций и методов
   (`f(a: 1, c: 3)`, `Point.new(y: 30)`) и значения по умолчанию для полей
   структур и классов (`port: u16 = 8080`, литерал `Config {}`).
@@ -177,15 +182,15 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 | `std/io.dqn` | печать строк, целых, `f32`/`f64`, срезов; `eprint`, `panic` |
 | `std/mem.dqn` | `malloc`, `calloc`, `realloc`, `free`, `memcpy`, `memset`, `memcmp` |
 | `std/str.dqn` | длина, сравнение, поиск, копирование, разбор чисел, регистр, `trim` |
-| `std/vec.dqn` | `Vec`: динамический массив `i64` |
+| `std/vec.dqn` | `Vec` (динамический массив `i64`) и generic `Vector<T>` |
 | `std/bytes.dqn` | `ByteBuf`: бинарный буфер с little-endian чтением и записью |
 | `std/strbuf.dqn` | `StrBuf`: растущая строка |
 | `std/arena.dqn` | `Arena`: bump-аллокатор |
 | `std/format.dqn` | форматирование целых и hex в буфер |
 | `std/sort.dqn` | быстрая сортировка, бинарный поиск, проверка упорядоченности `[]i64` |
-| `std/generic.dqn` | обобщённые `min`, `max`, `swap`, `reverse`, `sort`, `map`, `sum` |
+| `std/generic.dqn` | обобщённые `min`, `max`, `swap`, `reverse`, `sort`, `map`, `sum`, `filter`, `fold`, `each`, `any`, `all` |
 | `std/func.dqn` | `map`, `filter`, `fold`, `each`, `any`, `all`, `find` для `[]i64` |
-| `std/hash.dqn` | `HashMap` для `i64: i64`, `hash_i64` |
+| `std/hash.dqn` | `HashMap` для `i64: i64`, generic `Table<K, V>` с `hash_fn`/`eq_fn`, `hash_i64` |
 | `std/rand.dqn` | `Rng` (xorshift64*) |
 | `std/fs.dqn` | `File`: открытие, чтение, запись, позиционирование |
 | `std/atomic.dqn` | атомарные load/store/xchg/add/sub/cas/or/and/xor, барьеры |
@@ -201,14 +206,15 @@ qemu-system-x86_64 -kernel kernel.elf -serial stdio -display none
 | `std/thread.dqn` | потоки POSIX: `Thread`, `thread_spawn`, `thread_join`, `thread_detach`, `thread_self`, `thread_yield` |
 | `std/sync.dqn` | синхронизация: `Mutex`, `Cond`, `RwLock`, `Once` |
 | `std/json.dqn` | JSON: `Json`, парсер `json_parse`, доступ к значениям, `json_stringify`, `json_free` |
+| `std/string.dqn` | владеющая строка `String`: `from_cstr`, `concat`, `append`, `slice`, `find`, `to_i64`, `free` |
 
 ## Тесты и примеры
 
-`make test` запускает `tests/run.sh`. Всего 160 тестов:
+`make test` запускает `tests/run.sh`. Всего 165 тестов:
 
-- 65 позитивных программ в `tests/pos`;
+- 69 позитивных программ в `tests/pos`;
 - 5 freestanding-программ в `tests/fs`;
-- 75 негативных тестов диагностики в `tests/err`;
+- 76 негативных тестов диагностики в `tests/err`;
 - 11 специальных проверок: связка с C, несколько объектных файлов, несколько
   исходников, `daqn obj`, защита `--protect`, автономные ELF с базой по
   умолчанию и с `--base`;

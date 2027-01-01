@@ -1,0 +1,135 @@
+import "std/io.dqn";
+import "std/string.dqn";
+
+fn main() -> i32 {
+    let mut empty: String = String.new();
+    println_u64(empty.len());
+    println_u64(empty.capacity());
+    println_i64(empty.is_empty() as i64);
+    println(empty.cstr());
+    println_i64(empty.eq_cstr("") as i64);
+    println_i64(empty.starts_with("") as i64);
+    println_i64(empty.find("x"));
+    println_i64(empty.to_i64());
+    empty.free();
+    empty.free();
+
+    let mut cap: String = String.with_capacity(32);
+    println_u64(cap.len());
+    println_u64(cap.capacity());
+    println_i64(cap.is_empty() as i64);
+    cap.push_byte(97);
+    cap.push_byte(98);
+    cap.push_str("cdef");
+    println(cap.cstr());
+    println_u64(cap.len());
+    println_i64(cap.find("cd"));
+    println_i64(cap.find("zz"));
+    println_i64(cap.find(""));
+    println_i64(cap.starts_with("abc") as i64);
+    println_i64(cap.starts_with("bc") as i64);
+    println_i64(cap.eq_cstr("abcdef") as i64);
+    println_i64(cap.eq_cstr("abc") as i64);
+    let s1: []u8 = cap.slice(1, 4);
+    println_u64(s1.len as u64);
+    for i in 0..s1.len {
+        print_u64(s1[i] as u64);
+        print(" ");
+    }
+    println("");
+    let s2: []u8 = cap.slice(4, 100);
+    println_u64(s2.len as u64);
+    println_i64(s2[0] as i64 * 1000 + s2[1] as i64);
+    let s3: []u8 = cap.slice(9, 2);
+    println_u64(s3.len as u64);
+    cap.set("  -12345xyz");
+    println(cap.cstr());
+    println_u64(cap.len());
+    println_i64(cap.to_i64());
+    cap.set("+42");
+    println_i64(cap.to_i64());
+    cap.set("");
+    println_u64(cap.len());
+    println_i64(cap.is_empty() as i64);
+    println(cap.cstr());
+    cap.push_str("tail");
+    println(cap.cstr());
+    cap.clear();
+    println_u64(cap.len());
+    println(cap.cstr());
+    cap.free();
+
+    let mut a: String = String.from_cstr("hello");
+    let mut b: String = a.dup();
+    println_u64(a.len());
+    println_u64(a.capacity());
+    println(a.cstr());
+    println(b.cstr());
+    a.set("changed");
+    println(a.cstr());
+    println(b.cstr());
+    println_i64(a.eq_cstr(b.cstr()) as i64);
+    let mut c: String = a.concat(&b);
+    println(c.cstr());
+    println_u64(c.len());
+    println_u64(c.capacity());
+    c.append(&b);
+    println(c.cstr());
+    println_u64(c.len());
+
+    let mut d: String = String.from_cstr("ab");
+    let mut e: String = String.from_cstr("cd");
+    d.append(&e);
+    println(d.cstr());
+    let mut f: String = d.concat(&e);
+    println(f.cstr());
+    println_u64(f.len());
+
+    let mut alias: String = String.from_cstr("xy");
+    alias.append(&alias);
+    println(alias.cstr());
+    alias.push_str(alias.cstr());
+    println(alias.cstr());
+    alias.set(alias.cstr());
+    println(alias.cstr());
+    println_u64(alias.len());
+
+    let mut grow: String = String.with_capacity(1);
+    for i in 0..100 {
+        grow.push_byte(65 + (i % 26) as u8);
+    }
+    println_u64(grow.len());
+    println_i64((grow.capacity() >= grow.len() + 1) as i64);
+    println(grow.cstr());
+    let before: u64 = grow.capacity();
+    grow.reserve(1);
+    println_i64((grow.capacity() == before) as i64);
+    grow.reserve(500);
+    println_i64((grow.capacity() >= grow.len() + 501) as i64);
+    let mid: u64 = grow.capacity();
+    grow.reserve(10);
+    println_i64((grow.capacity() == mid) as i64);
+    println_i64(grow.starts_with("ABCDEFGHIJ") as i64);
+
+    let mut empty_ops: String = String.from_cstr("");
+    println_u64(empty_ops.len());
+    println_u64(empty_ops.capacity());
+    println_i64(empty_ops.is_empty() as i64);
+    empty_ops.append(&empty_ops);
+    empty_ops.push_str("");
+    let mut joined: String = empty_ops.concat(&empty_ops);
+    println_u64(joined.len());
+    println(joined.cstr());
+
+    empty_ops.free();
+    joined.free();
+    grow.free();
+    alias.free();
+    f.free();
+    e.free();
+    d.free();
+    c.free();
+    b.free();
+    a.free();
+    return 0;
+}

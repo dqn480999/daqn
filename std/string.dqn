@@ -1,0 +1,185 @@
+import "std/mem.dqn";
+import "std/str.dqn";
+
+class String {
+    data: *u8,
+    length: u64,
+    cap: u64,
+
+    fn new() -> String {
+        return String { data: null, length: 0, cap: 0 };
+    }
+
+    fn with_capacity(cap: u64) -> String {
+        if cap == 0 {
+            return String.new();
+        }
+        let p: *u8 = malloc(cap);
+        p[0] = 0;
+        return String { data: p, length: 0, cap: cap };
+    }
+
+    fn from_cstr(s: *u8) -> String {
+        let n: u64 = str_length(s);
+        let p: *u8 = malloc(n + 1);
+        str_copy(p, s);
+        return String { data: p, length: n, cap: n + 1 };
+    }
+
+    fn dup(self) const -> String {
+        return String.from_cstr(self.cstr());
+    }
+
+    fn len(self) const -> u64 {
+        return self.length;
+    }
+
+    fn capacity(self) const -> u64 {
+        return self.cap;
+    }
+
+    fn cstr(self) const -> *u8 {
+        if self.data == null {
+            return "";
+        }
+        return self.data;
+    }
+
+    fn is_empty(self) const -> bool {
+        return self.length == 0;
+    }
+
+    fn reserve(self, extra: u64) -> void {
+        let need: u64 = self.length + extra + 1;
+        if need <= self.cap {
+            return;
+        }
+        let mut ncap: u64 = self.cap;
+        if ncap < 16 {
+            ncap = 16;
+        }
+        while ncap < need {
+            ncap = ncap * 2;
+        }
+        self.data = realloc(self.data, ncap);
+        self.cap = ncap;
+    }
+
+    fn push_byte(self, b: u8) -> void {
+        self.reserve(1);
+        self.data[self.length] = b;
+        self.length += 1;
+        self.data[self.length] = 0;
+    }
+
+    fn push_str(self, s: *u8) -> void {
+        let n: u64 = str_length(s);
+        if n == 0 {
+            return;
+        }
+        if self.data != null && s == self.data {
+            let old: u64 = self.length;
+            self.reserve(n);
+            let mut i: u64 = 0;
+            while i < n {
+                self.data[old + i] = self.data[i];
+                i += 1;
+            }
+            self.length = old + n;
+            self.data[self.length] = 0;
+            return;
+        }
+        self.reserve(n);
+        let mut i: u64 = 0;
+        while i < n {
+            self.data[self.length + i] = s[i];
+            i += 1;
+        }
+        self.length += n;
+        self.data[self.length] = 0;
+    }
+
+    fn append(self, other: *String) -> void {
+        if other.length == 0 {
+            return;
+        }
+        if other == self {
+            let mut tmp: String = self.dup();
+            self.push_str(tmp.cstr());
+            tmp.free();
+            return;
+        }
+        self.push_str(other.cstr());
+    }
+
+    fn concat(self, other: *String) -> String {
+        let mut r: String = String.with_capacity(self.length + other.length + 1);
+        r.push_str(self.cstr());
+        r.push_str(other.cstr());
+        return r;
+    }
+
+    fn clear(self) -> void {
+        self.length = 0;
+        if self.data != null {
+            self.data[0] = 0;
+        }
+    }
+
+    fn free(self) -> void {
+        if self.data != null {
+            free(self.data);
+        }
+        self.data = null;
+        self.length = 0;
+        self.cap = 0;
+    }
+
+    fn slice(self, lo: u64, hi: u64) const -> []u8 {
+        let mut l: u64 = lo;
+        let mut h: u64 = hi;
+        if l > self.length {
+            l = self.length;
+        }
+        if h > self.length {
+            h = self.length;
+        }
+        if h < l {
+            h = l;
+        }
+        return str_slice(self.cstr(), l, h);
+    }
+
+    fn find(self, needle: *u8) const -> i64 {
+        return str_find(self.cstr(), needle);
+    }
+
+    fn starts_with(self, prefix: *u8) const -> bool {
+        return str_starts_with(self.cstr(), prefix);
+    }
+
+    fn eq_cstr(self, s: *u8) const -> bool {
+        return str_eq(self.cstr(), s);
+    }
+
+    fn to_i64(self) const -> i64 {
+        return parse_i64(self.cstr());
+    }
+
+    fn set(self, s: *u8) -> void {
+        let n: u64 = str_length(s);
+        if self.data != null && s == self.data {
+            self.length = n;
+            self.data[n] = 0;
+            return;
+        }
+        self.reserve(n);
+        let mut i: u64 = 0;
+        while i < n {
+            self.data[i] = s[i];
+            i += 1;
+        }
+        self.length = n;
+        self.data[n] = 0;
+    }
+}

@@ -1,0 +1,249 @@
+import "std/io.dqn";
+import "std/hash.dqn";
+
+type Point = struct {
+    x: i64,
+    y: i64,
+};
+
+fn eq_i64(a: i64, b: i64) -> bool {
+    return a == b;
+}
+
+fn hash_low(k: i64) -> u64 {
+    let mut m: i64 = k % 4;
+    if m < 0 {
+        m += 4;
+    }
+    return m as u64;
+}
+
+fn hash_str(s: *u8) -> u64 {
+    let mut h: u64 = 1469598103934665603;
+    let mut i: i64 = 0;
+    while s[i] != 0 {
+        h = h ^ (s[i] as u64);
+        h = h * 1099511628211;
+        i += 1;
+    }
+    return h;
+}
+
+fn eq_str(a: *u8, b: *u8) -> bool {
+    let mut i: i64 = 0;
+    while true {
+        if a[i] != b[i] {
+            return false;
+        }
+        if a[i] == 0 {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+fn hash_point(p: Point) -> u64 {
+    return hash_i64(p.x) ^ (hash_i64(p.y) * 31);
+}
+
+fn eq_point(a: Point, b: Point) -> bool {
+    return a.x == b.x && a.y == b.y;
+}
+
+fn main() -> i32 {
+    let mut m: Table<i64, i64> = Table<i64, i64>.new(&hash_i64, &eq_i64);
+    println_u64(m.size());
+    println_u64(m.capacity());
+    let mut added: i64 = 0;
+    for i in 0..1000 {
+        if m.put(i * 37 - 5000, i * i) {
+            added += 1;
+        }
+    }
+    println_i64(added);
+    println_u64(m.size());
+    println_u64(m.capacity());
+    let mut out: i64 = 0;
+    println_i64(m.get(0 - 5000, &out) as i64);
+    println_i64(out);
+    println_i64(m.get(999 * 37 - 5000, &out) as i64);
+    println_i64(out);
+    println_i64(m.get(123456, &out) as i64);
+    println_i64(m.get_or(-5000, -1));
+    println_i64(m.get_or(777, -1));
+    println_i64(m.put(999 * 37 - 5000, 4242) as i64);
+    println_i64(m.get_or(999 * 37 - 5000, -1));
+    println_u64(m.size());
+    let mut removed: i64 = 0;
+    for i in 0..1000 {
+        if i % 3 == 0 {
+            if m.remove(i * 37 - 5000) {
+                removed += 1;
+            }
+        }
+    }
+    println_i64(removed);
+    println_i64(m.remove(0 - 5000) as i64);
+    println_u64(m.size());
+    println_i64(m.has(0 - 5000) as i64);
+    println_i64(m.has(3 * 37 - 5000) as i64);
+    println_i64(m.get_or(3 * 37 - 5000, -77));
+    println_i64(m.has(999 * 37 - 5000) as i64);
+    let mut sum: i64 = 0;
+    let mut found: i64 = 0;
+    for i in 0..1000 {
+        let key: i64 = i * 37 - 5000;
+        if m.get(key, &out) {
+            found += 1;
+            sum += out;
+        }
+    }
+    println_i64(found);
+    println_i64(sum);
+    for i in 0..5000 {
+        m.put(i, i * 2);
+    }
+    println_u64(m.size());
+    let mut ok: i64 = 0;
+    for i in 0..1000 {
+        if i % 3 != 0 && i != 999 {
+            if m.get(i * 37 - 5000, &out) && out == i * i {
+                ok += 1;
+            }
+        }
+    }
+    println_i64(ok);
+    println_i64(m.get_or(4999, -1));
+    println_i64(m.get_or(0, -1));
+    m.clear();
+    println_u64(m.size());
+    println_i64(m.has(4999) as i64);
+    m.free();
+    println_u64(m.capacity());
+
+    let mut h: Table<i64, i64> = Table<i64, i64>.with_capacity(3, &hash_i64, &eq_i64);
+    println_u64(h.capacity());
+    h.put(-9223372036854775807 - 1, 11);
+    h.put(9223372036854775807, 22);
+    h.put(0, 33);
+    println_i64(h.get_or(-9223372036854775807 - 1, 0) + h.get_or(9223372036854775807, 0) + h.get_or(0, 0));
+    h.free();
+
+    let mut c: Table<i64, i64> = Table<i64, i64>.with_capacity(4, &hash_low, &eq_i64);
+    println_u64(c.capacity());
+    let mut ins: i64 = 0;
+    for i in 0..30 {
+        if c.put(i, i * 10) {
+            ins += 1;
+        }
+    }
+    println_i64(ins);
+    println_u64(c.size());
+    println_i64(c.put(7, 777) as i64);
+    println_i64(c.get_or(7, -1));
+    println_i64(c.get_or(28, -1));
+    let mut remc: i64 = 0;
+    for i in 0..30 {
+        if i % 2 == 0 {
+            if c.remove(i) {
+                remc += 1;
+            }
+        }
+    }
+    println_i64(remc);
+    println_u64(c.size());
+    let mut oddok: i64 = 0;
+    let mut evenbad: i64 = 0;
+    for i in 0..30 {
+        if i % 2 == 1 {
+            if c.get_or(i, -1) == i * 10 {
+                oddok += 1;
+            }
+        } else {
+            if c.has(i) {
+                evenbad += 1;
+            }
+        }
+    }
+    println_i64(oddok);
+    println_i64(evenbad);
+    for i in 0..30 {
+        if i % 2 == 0 {
+            c.put(i, i * 100);
+        }
+    }
+    println_u64(c.size());
+    println_i64(c.get_or(0, -1));
+    println_i64(c.get_or(14, -1));
+    println_i64(c.get_or(28, -1));
+    c.clear();
+    println_u64(c.size());
+    println_i64(c.has(1) as i64);
+    c.free();
+    println_u64(c.capacity());
+
+    let mut st: Table<*u8, i64> = Table<*u8, i64>.new(&hash_str, &eq_str);
+    println_i64(st.put("alpha", 1) as i64);
+    println_i64(st.put("beta", 2) as i64);
+    println_i64(st.put("gamma", 3) as i64);
+    println_i64(st.put("delta", 4) as i64);
+    println_u64(st.size());
+    println_i64(st.has("beta") as i64);
+    println_i64(st.has("omega") as i64);
+    let mut sv: i64 = 0;
+    println_i64(st.get("gamma", &sv) as i64);
+    println_i64(sv);
+    println_i64(st.get("omega", &sv) as i64);
+    println_i64(st.get_or("beta", -1));
+    println_i64(st.get_or("omega", -1));
+    println_i64(st.put("beta", 20) as i64);
+    println_i64(st.get_or("beta", -1));
+    println_i64(st.remove("alpha") as i64);
+    println_i64(st.remove("alpha") as i64);
+    println_i64(st.has("alpha") as i64);
+    println_u64(st.size());
+    for i in 0..50 {
+        if i % 5 == 0 {
+            st.put("k0", i);
+        } else if i % 5 == 1 {
+            st.put("k1", i);
+        } else if i % 5 == 2 {
+            st.put("k2", i);
+        } else if i % 5 == 3 {
+            st.put("k3", i);
+        } else {
+            st.put("k4", i);
+        }
+    }
+    println_u64(st.size());
+    println_i64(st.get_or("k0", -1) + st.get_or("k1", -1) + st.get_or("k2", -1) + st.get_or("k3", -1) + st.get_or("k4", -1));
+    st.clear();
+    println_u64(st.size());
+    println_i64(st.has("k0") as i64);
+    st.put("z", 9);
+    println_i64(st.get_or("z", -1));
+    st.free();
+    println_u64(st.capacity());
+
+    let mut pt: Table<Point, Point> = Table<Point, Point>.new(&hash_point, &eq_point);
+    let p1: Point = Point { x: 1, y: 2 };
+    let p2: Point = Point { x: 3, y: 4 };
+    println_i64(pt.put(p1, Point { x: 10, y: 20 }) as i64);
+    println_i64(pt.put(p2, Point { x: 30, y: 40 }) as i64);
+    println_i64(pt.put(p1, Point { x: 11, y: 22 }) as i64);
+    println_u64(pt.size());
+    let mut pv: Point = Point { x: 0, y: 0 };
+    println_i64(pt.get(p2, &pv) as i64);
+    println_i64(pv.x + pv.y);
+    let miss: Point = Point { x: 5, y: 6 };
+    println_i64(pt.has(miss) as i64);
+    let got: Point = pt.get_or(p1, Point { x: -1, y: -1 });
+    println_i64(got.x * 100 + got.y);
+    let fb: Point = pt.get_or(miss, Point { x: 9, y: 8 });
+    println_i64(fb.x * 10 + fb.y);
+    println_i64(pt.remove(p1) as i64);
+    let fb2: Point = pt.get_or(p1, Point { x: 7, y: 7 });
+    println_i64(fb2.x);
+    pt.free();
+    return 0;
+}
